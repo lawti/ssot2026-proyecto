@@ -266,27 +266,45 @@ test('the spreadsheet API is for administrators: alumnos and docentes get 403 be
     }
 });
 
-test('alumnos can search docentes and search text stays a SQL parameter', async t => {
+test('alumnos can search docentes by name or username and search text stays a SQL parameter', async t => {
     const calls = [];
     const {request} = await start(t, async (sql, values) => {
         calls.push({sql, values});
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
+        return {rows: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
     });
-    const search = `x'); DROP TABLE "ssot"."usuarios"; --`;
-    const response = await request(`/api/alumnos/docentes?q=${encodeURIComponent(search)}`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {
-        docentes: [{nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+    const searches = [`x'); DROP TABLE "ssot"."usuarios"; --`, 'ffg'];
+    for (const search of searches) {
+        const response = await request(`/api/alumnos/docentes?q=${encodeURIComponent(search)}`);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), {
+            docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+        });
+    }
+    const suggestions = await request('/api/alumnos/docentes?q=ffg&limit=3');
+    assert.equal(suggestions.status, 200);
+    assert.deepEqual(await suggestions.json(), {
+        docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
     });
 
-    const query = calls.find(({sql}) => sql.includes('concat_ws('));
-    assert.ok(query);
-    assert.ok(query.sql.includes('$1'));
-    assert.ok(!query.sql.includes(search));
-    assert.deepEqual(query.values, [search]);
+    const queries = calls.filter(({sql}) => sql.includes('concat_ws('));
+    assert.equal(queries.length, searches.length + 1);
+    for (const [index, query] of queries.slice(0, searches.length).entries()) {
+        assert.ok(query.sql.includes('$1'));
+        assert.ok(query.sql.includes('OR strpos('));
+        assert.ok(query.sql.includes('usuario."usuario"'));
+        assert.ok(!query.sql.includes(searches[index]));
+        assert.deepEqual(query.values, [searches[index]]);
+    }
+    assert.match(queries.at(-1).sql, /LIMIT \$2$/);
+    assert.deepEqual(queries.at(-1).values, ['ffg', 3]);
+
+    const invalidLimit = await request('/api/alumnos/docentes?q=ffg&limit=4');
+    assert.equal(invalidLimit.status, 400);
+    assert.deepEqual(await invalidLimit.json(), {error: 'Límite de sugerencias inválido.'});
+    assert.equal(calls.filter(({sql}) => sql.includes('concat_ws(')).length, searches.length + 1);
 });
 
 test('non-alumnos cannot search docentes before the search query runs', async t => {
