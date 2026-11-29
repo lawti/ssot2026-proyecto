@@ -313,9 +313,49 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
         calls.push({sql, values});
         return {rows: [{...user, rol: 'docente'}], rowCount: 1};
     });
-    const response = await request('/api/alumnos/docentes?q=Ada');
-    assert.equal(response.status, 403);
-    assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
-    assert.equal(calls.length, 1);
-    assert.ok(calls[0].sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"'));
+    for (const path of [
+        '/api/alumnos/docentes?q=Ada',
+        `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}`,
+    ]) {
+        const response = await request(path);
+        assert.equal(response.status, 403);
+        assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
+        assert.equal(calls.length, 1);
+        assert.ok(calls[0].sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"'));
+        calls.length = 0;
+    }
+});
+
+test('alumnos can search docentes by overlapping availability and rank by shared half-hours', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        return {rows: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
+    });
+    const disponibilidad = `1${'0'.repeat(335)}`;
+    const response = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+    });
+
+    const search = calls.find(({sql}) => sql.includes('bit_count('));
+    assert.ok(search);
+    assert.match(search.sql, /::bit\(336\) & \$1::bit\(336\)/);
+    assert.match(search.sql, /ORDER BY bit_count\(docente\."disponibilidad"::bit\(336\) & \$1::bit\(336\)\) DESC/);
+    assert.ok(!search.sql.includes(disponibilidad));
+    assert.deepEqual(search.values, [disponibilidad]);
+
+    const invalid = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'x'.repeat(336)}`);
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), {error: 'Horario de búsqueda inválido.'});
+    assert.equal(calls.filter(({sql}) => sql.includes('bit_count(')).length, 1);
+
+    const empty = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'0'.repeat(336)}`);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), {docentes: []});
+    assert.equal(calls.filter(({sql}) => sql.includes('bit_count(')).length, 1);
 });
