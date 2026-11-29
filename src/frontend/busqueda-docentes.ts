@@ -75,6 +75,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     const horarioResultsTitle = element('h3', 'Docentes compatibles');
     const horarioResults = element('ul');
     let generacionBusquedaHorario = 0;
+    let vistaBusqueda: HTMLElement[] = [];
     const selectorMaterias = crearSelectorMaterias(
         registroMaterias,
         'Elegí una o más materias. Se incluirán docentes que puedan dar cualquiera de ellas; si no elegís ninguna, no se filtra por materia.',
@@ -94,11 +95,56 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         suggestionTimer = undefined;
     }
 
+    function mostrarDetalleDocente(docente: DocenteBusqueda, disponibilidadCoincidente?: string): void {
+        const detalle = element('section');
+        detalle.className = 'docente-detalle';
+        const volver = element('button', 'Volver a resultados');
+        volver.type = 'button';
+        volver.onclick = () => container.replaceChildren(...vistaBusqueda);
+        detalle.append(volver, element('h1', `${docente.nombre} ${docente.apellido}`));
+        detalle.append(element('p', `Usuario: ${docente.usuario}`));
+
+        const descripcion = element('section');
+        descripcion.append(element('h2', 'Descripción'));
+        descripcion.append(element('p', docente.descripcion || 'Este docente todavía no agregó una descripción.'));
+        detalle.append(descripcion);
+
+        const seccionMaterias = element('section');
+        seccionMaterias.append(element('h2', 'Materias que puede dar'));
+        const listaMaterias = element('ul');
+        listaMaterias.replaceChildren(...docente.materias.map(materia => element('li', materia)));
+        if (!docente.materias.length) listaMaterias.append(element('li', 'No tiene materias registradas.'));
+        seccionMaterias.append(listaMaterias);
+        detalle.append(seccionMaterias);
+
+        let grilla: Grilla | undefined;
+        if (disponibilidadCoincidente !== undefined) {
+            detalle.append(element('h2', 'Coincidencia de horarios'));
+            grilla = crearGrilla(disponibilidadCoincidente, {soloLectura: true});
+            detalle.append(grilla.elemento);
+        }
+
+        const acciones = element('div');
+        acciones.className = 'actions';
+        const solicitar = element('button', 'Solicitar clase');
+        solicitar.type = 'button';
+        solicitar.disabled = true;
+        solicitar.title = 'Esta acción estará disponible más adelante.';
+        acciones.append(solicitar);
+        detalle.append(acciones);
+
+        container.replaceChildren(detalle);
+        grilla?.mostrar();
+    }
+
     function renderResults(target: HTMLUListElement, docentes: readonly DocenteBusqueda[]): void {
         target.replaceChildren(...docentes.map(docente => {
             const item = element('li');
             item.append(element('h3', nombreVisible(docente)));
-            if (docente.descripcion) item.append(element('p', docente.descripcion));
+            const verDocente = element('button', 'Ver docente');
+            verDocente.type = 'button';
+            verDocente.onclick = () => mostrarDetalleDocente(docente);
+            item.append(verDocente);
             return item;
         }));
     }
@@ -106,14 +152,18 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     function renderHorarioResults(docentes: readonly DocenteBusquedaHorario[], duracionElegida: number): void {
         horarioResults.replaceChildren(...docentes.map(docente => {
             const item = element('li');
-            item.append(element('h3', nombreVisible(docente)));
             const alcanzaDuracion = docente.duracionDisponibleMinutos >= duracionElegida;
-            const detalleDuracion = element('p', alcanzaDuracion
+            const detalleDuracion = element('span', alcanzaDuracion
                 ? `Duración de clase: ${formatoDuracion(docente.duracionDisponibleMinutos)} (alcanza lo elegido)`
                 : `Duración máxima: ${formatoDuracion(docente.duracionDisponibleMinutos)} (menor a lo elegido)`);
             detalleDuracion.className = `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`;
-            item.append(detalleDuracion);
-            if (docente.descripcion) item.append(element('p', docente.descripcion));
+            const encabezado = element('h3', nombreVisible(docente));
+            encabezado.append(document.createTextNode(' — '), detalleDuracion);
+            item.append(encabezado);
+            const verDocente = element('button', 'Ver docente');
+            verDocente.type = 'button';
+            verDocente.onclick = () => mostrarDetalleDocente(docente, docente.disponibilidadCoincidente);
+            item.append(verDocente);
             return item;
         }));
     }
@@ -247,7 +297,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }
     }
 
-    container.replaceChildren(heading, form, status, resultsTitle, results, horarioSection);
+    vistaBusqueda = [heading, form, status, resultsTitle, results, horarioSection];
+    container.replaceChildren(...vistaBusqueda);
     void loadScheduleOptions();
     selectorMaterias.mostrar();
 

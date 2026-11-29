@@ -13,8 +13,8 @@ const primeraVisible = 16; // la grilla abre mostrando las 08:00
 
 const hora = (slot: number): string => `${String(Math.floor(slot / 2)).padStart(2, '0')}:${slot % 2 ? '30' : '00'}`;
 type OpcionesGrilla =
-    | {duracionMinutos?: number; seleccionarBloques?: false}
-    | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig};
+    | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean}
+    | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig; soloLectura?: false};
 
 // las franjas de un día, como "09:00–13:00, 16:00–21:00"
 function franjas(value: string, dia: number): string {
@@ -55,15 +55,19 @@ export function resumenDisponibilidad(value: string): string {
 export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}) {
     const marcados = [...(value?.length === largoDisponibilidad ? value : '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
     const seleccionarBloques = opciones.seleccionarBloques ?? false;
-    const ayuda = element('p', seleccionarBloques
+    const soloLectura = opciones.soloLectura ?? false;
+    const ayuda = element('p', soloLectura
+        ? 'En verde se muestran los horarios que coinciden con lo que pediste.'
+        : seleccionarBloques
         ? 'Cada casilla es un posible inicio. Hacé clic o arrastrá para marcar bloques de la duración elegida; el área clara muestra lo que se va a marcar. Con el teclado: flechas para moverte y espacio o Enter para marcar.'
         : 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.');
     ayuda.className = 'muted';
 
     const tabla = element('table');
     tabla.className = 'disponibilidad-grilla';
+    tabla.classList.toggle('solo-lectura', soloLectura);
     tabla.setAttribute('role', 'grid');
-    tabla.tabIndex = 0;
+    tabla.tabIndex = soloLectura ? -1 : 0;
     const filaDias = tabla.createTHead().insertRow();
     filaDias.append(element('th'));
     for (const dia of dias) filaDias.append(element('th', dia));
@@ -130,68 +134,69 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
             if (seleccionada) pintar(indice, valor);
         });
     };
-    tabla.onpointerdown = event => {
-        const celda = celdaEn(event.target);
-        if (!celda) return;
-        event.preventDefault();
-        enFoco = Number(celda.dataset['slot']);
-        if (!inicioValido(enFoco)) {
-            limpiarPrevisualizacion();
-            return;
-        }
-        arrastre = {ancla: enFoco, hasta: enFoco, valor: !bloqueCompleto(enFoco)};
-        tabla.setPointerCapture(event.pointerId); // soltar fuera de la grilla también cierra el arrastre
-        previsualizarArrastre(enFoco);
-        tabla.focus({preventScroll: true});
-    };
-    tabla.onpointermove = event => {
-        const celda = celdaEn(event.target) ??
-            (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLTableCellElement>('td[data-slot]');
-        if (arrastre && celda) previsualizarArrastre(Number(celda.dataset['slot']));
-        else if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
-        else if (!arrastre) limpiarPrevisualizacion();
-    };
-    tabla.onpointerover = event => {
-        const celda = celdaEn(event.target);
-        if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
-    };
     const soltar = (confirmar: boolean) => {
         if (!arrastre) return;
         if (confirmar) aplicarSeleccion(arrastre.ancla, arrastre.hasta, arrastre.valor);
         arrastre = undefined;
         limpiarPrevisualizacion();
     };
-    tabla.onpointerup = event => {
-        const ultimoInicio = arrastre?.hasta;
-        soltar(true);
-        if (event.pointerType === 'mouse' && ultimoInicio !== undefined) previsualizarInicio(ultimoInicio);
-    };
-    tabla.onpointercancel = () => soltar(false);
-    tabla.onpointerleave = () => { if (!arrastre) limpiarPrevisualizacion(); };
-
     let enFoco = primeraVisible;
-    const mostrarFoco = () => {
-        celdas.forEach(celda => celda.classList.remove('foco'));
-        celdas[enFoco]!.classList.add('foco');
-        celdas[enFoco]!.scrollIntoView({block: 'nearest'});
-        tabla.setAttribute('aria-activedescendant', celdas[enFoco]!.id ||= `slot-${crypto.randomUUID()}`);
-    };
-    tabla.onfocus = mostrarFoco;
-    tabla.onblur = () => celdas[enFoco]!.classList.remove('foco');
-    tabla.onkeydown = event => {
-        const dia = Math.floor(enFoco / porDia), slot = enFoco % porDia;
-        const destino = {ArrowUp: [dia, slot - 1], ArrowDown: [dia, slot + 1], ArrowLeft: [dia - 1, slot], ArrowRight: [dia + 1, slot]}[event.key];
-        if (destino) {
-            const [d, s] = destino as [number, number];
-            if (d >= 0 && d < dias.length && s >= 0 && s < porDia) enFoco = d * porDia + s;
-            mostrarFoco();
-        } else if (event.key === ' ' || event.key === 'Enter') {
-            if (inicioValido(enFoco)) {
-                aplicarSeleccion(enFoco, enFoco, !bloqueCompleto(enFoco));
+    if (!soloLectura) {
+        tabla.onpointerdown = event => {
+            const celda = celdaEn(event.target);
+            if (!celda) return;
+            event.preventDefault();
+            enFoco = Number(celda.dataset['slot']);
+            if (!inicioValido(enFoco)) {
+                limpiarPrevisualizacion();
+                return;
             }
-        } else return;
-        event.preventDefault();
-    };
+            arrastre = {ancla: enFoco, hasta: enFoco, valor: !bloqueCompleto(enFoco)};
+            tabla.setPointerCapture(event.pointerId); // soltar fuera de la grilla también cierra el arrastre
+            previsualizarArrastre(enFoco);
+            tabla.focus({preventScroll: true});
+        };
+        tabla.onpointermove = event => {
+            const celda = celdaEn(event.target) ??
+                (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLTableCellElement>('td[data-slot]');
+            if (arrastre && celda) previsualizarArrastre(Number(celda.dataset['slot']));
+            else if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
+            else if (!arrastre) limpiarPrevisualizacion();
+        };
+        tabla.onpointerover = event => {
+            const celda = celdaEn(event.target);
+            if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
+        };
+        tabla.onpointerup = event => {
+            const ultimoInicio = arrastre?.hasta;
+            soltar(true);
+            if (event.pointerType === 'mouse' && ultimoInicio !== undefined) previsualizarInicio(ultimoInicio);
+        };
+        tabla.onpointercancel = () => soltar(false);
+        tabla.onpointerleave = () => { if (!arrastre) limpiarPrevisualizacion(); };
+        const mostrarFoco = () => {
+            celdas.forEach(celda => celda.classList.remove('foco'));
+            celdas[enFoco]!.classList.add('foco');
+            celdas[enFoco]!.scrollIntoView({block: 'nearest'});
+            tabla.setAttribute('aria-activedescendant', celdas[enFoco]!.id ||= `slot-${crypto.randomUUID()}`);
+        };
+        tabla.onfocus = mostrarFoco;
+        tabla.onblur = () => celdas[enFoco]!.classList.remove('foco');
+        tabla.onkeydown = event => {
+            const dia = Math.floor(enFoco / porDia), slot = enFoco % porDia;
+            const destino = {ArrowUp: [dia, slot - 1], ArrowDown: [dia, slot + 1], ArrowLeft: [dia - 1, slot], ArrowRight: [dia + 1, slot]}[event.key];
+            if (destino) {
+                const [d, s] = destino as [number, number];
+                if (d >= 0 && d < dias.length && s >= 0 && s < porDia) enFoco = d * porDia + s;
+                mostrarFoco();
+            } else if (event.key === ' ' || event.key === 'Enter') {
+                if (inicioValido(enFoco)) {
+                    aplicarSeleccion(enFoco, enFoco, !bloqueCompleto(enFoco));
+                }
+            } else return;
+            event.preventDefault();
+        };
+    }
 
     const contenedor = element('div');
     contenedor.className = 'disponibilidad-scroll';
