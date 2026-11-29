@@ -13,8 +13,10 @@ type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {duracionDisponibleMinutos
 
 const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
+const dictados = entitySql('dictados');
 const largoMaximoBusqueda = 64;
 const maximoSugerencias = 3;
+const maximoMateriasBusqueda = 30;
 const largoDisponibilidad = 336;
 const duracionClaseConfig = {
     minimoMinutos: 30,
@@ -60,6 +62,20 @@ function leerDuracion(value: unknown): number {
     return duracion;
 }
 
+function leerMaterias(value: unknown): string[] {
+    let materias: string[];
+    if (value === undefined) materias = [];
+    else if (typeof value === 'string') materias = [value];
+    else if (Array.isArray(value) && value.every((materia): materia is string => typeof materia === 'string')) materias = value;
+    else throw new ApiFailure(400, 'Materias de búsqueda inválidas.');
+
+    if (materias.length > maximoMateriasBusqueda || materias.some(materia => !materia.trim()) ||
+        new Set(materias).size !== materias.length) {
+        throw new ApiFailure(400, 'Materias de búsqueda inválidas.');
+    }
+    return materias;
+}
+
 export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>, auth: Authentication): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
@@ -69,6 +85,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
     router.get('/docentes/horarios', async (req, res) => {
         const disponibilidad = leerDisponibilidad(req.query['disponibilidad']);
         const duracion = leerDuracion(req.query['duracion']);
+        const materias = leerMaterias(req.query['materia']);
         if (!disponibilidad.includes('1')) {
             res.json({docentes: []} satisfies DocentesBusquedaHorarioResponse);
             return;
@@ -82,6 +99,8 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
         const idDocente = `docente.${docentes.column('id')}`;
         const rolDocente = `docente.${docentes.column('rol')}`;
         const disponibilidadDocente = `docente.${docentes.column('disponibilidad')}`;
+        const dictadoDocente = `dictado.${dictados.column('docente')}`;
+        const dictadoMateria = `dictado.${dictados.column('materia')}`;
         const interseccion = `(${disponibilidadDocente}::bit(336) & $1::bit(336))`;
         const {rows} = await pool.query<DocenteBusquedaHorarioRow>(
             `WITH candidatos AS (` +
@@ -89,7 +108,10 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
             `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion ` +
             `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
             `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
-            `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0` +
+            `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
+            `AND (cardinality($3::text[]) = 0 OR EXISTS (` +
+            `SELECT 1 FROM ${dictados.table} AS dictado WHERE ${dictadoDocente} = ${idDocente} ` +
+            `AND ${dictadoMateria} = ANY($3::text[])))` +
             `), clasificados AS (` +
             `SELECT candidato.*, ` +
             `(SELECT count(*) FROM generate_series(0, 336 - $2::integer) AS inicio(slot) ` +
@@ -107,7 +129,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
             `total_bloques DESC, apellido COLLATE "C", nombre COLLATE "C", usuario`,
-            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos],
+            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias],
         );
         res.json({docentes: rows} satisfies DocentesBusquedaHorarioResponse);
     });
