@@ -1,13 +1,18 @@
-import type {DocenteBusqueda} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario} from './api.js';
+import type {DocenteBusqueda, DocenteBusquedaHorario} from '../backend/browser-contract.js';
+import {buscarDocentes, buscarDocentesPorHorario, obtenerDuracionClaseConfig} from './api.js';
 import {element} from './dom.js';
-import {crearGrilla} from './disponibilidad.js';
+import {crearGrilla, type Grilla} from './disponibilidad.js';
 
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
 const maximoSugerencias = 3;
 const nombreVisible = (docente: DocenteBusqueda): string =>
     `${docente.nombre} ${docente.apellido} (${docente.usuario})`;
+const formatoDuracion = (minutos: number): string => {
+    const horas = Math.floor(minutos / 60);
+    const resto = minutos % 60;
+    return `${horas ? `${horas} h` : ''}${horas && resto ? ' ' : ''}${resto ? `${resto} min` : ''}`;
+};
 
 export function crearBuscadorDocentes(container: HTMLElement): void {
     const heading = element('h1', 'Buscar docentes');
@@ -45,17 +50,28 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     const horarioSection = element('section');
     const horarioTitle = element('h2', 'Buscar por horario');
     const horarioForm = element('form');
-    const grilla = crearGrilla();
+    const duracionField = element('div');
+    duracionField.className = 'field';
+    const duracionLabel = element('label', 'Duración de clase');
+    const duracion = element('select');
+    duracion.id = 'docente-duration';
+    duracion.disabled = true;
+    duracionLabel.htmlFor = duracion.id;
+    duracionField.append(duracionLabel, duracion);
+    const grillaContainer = element('div');
+    let grilla: Grilla | undefined;
     const horarioActions = element('div');
     horarioActions.className = 'actions';
     const buscarHorario = element('button', 'Buscar por horario');
     buscarHorario.type = 'submit';
     buscarHorario.className = 'primary';
-    horarioActions.append(grilla.limpiar, buscarHorario);
-    horarioForm.append(grilla.elemento, horarioActions);
+    buscarHorario.disabled = true;
+    horarioActions.append(buscarHorario);
+    horarioForm.append(duracionField, grillaContainer, horarioActions);
     const horarioStatus = element('p');
     horarioStatus.setAttribute('role', 'status');
     horarioStatus.setAttribute('aria-live', 'polite');
+    horarioStatus.textContent = 'Cargando opciones de duración…';
     const horarioResultsTitle = element('h3', 'Docentes compatibles');
     const horarioResults = element('ul');
     horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
@@ -71,6 +87,21 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         target.replaceChildren(...docentes.map(docente => {
             const item = element('li');
             item.append(element('h3', nombreVisible(docente)));
+            if (docente.descripcion) item.append(element('p', docente.descripcion));
+            return item;
+        }));
+    }
+
+    function renderHorarioResults(docentes: readonly DocenteBusquedaHorario[], duracionElegida: number): void {
+        horarioResults.replaceChildren(...docentes.map(docente => {
+            const item = element('li');
+            item.append(element('h3', nombreVisible(docente)));
+            const alcanzaDuracion = docente.duracionDisponibleMinutos >= duracionElegida;
+            const detalleDuracion = element('p', alcanzaDuracion
+                ? `Duración de clase: ${formatoDuracion(docente.duracionDisponibleMinutos)} (alcanza lo elegido)`
+                : `Duración máxima: ${formatoDuracion(docente.duracionDisponibleMinutos)} (menor a lo elegido)`);
+            detalleDuracion.className = `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`;
+            item.append(detalleDuracion);
             if (docente.descripcion) item.append(element('p', docente.descripcion));
             return item;
         }));
@@ -168,9 +199,16 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         event.preventDefault();
         void searchBySchedule();
     });
+    duracion.addEventListener('change', () => {
+        grilla?.setDuracion(Number(duracion.value));
+        horarioResults.replaceChildren();
+        horarioStatus.textContent = '';
+    });
 
     async function searchBySchedule(): Promise<void> {
+        if (!grilla) return;
         const disponibilidad = grilla.valor();
+        const duracionMinutos = Number(duracion.value);
         horarioResults.replaceChildren();
         if (grilla.vacia()) {
             horarioStatus.textContent = 'Marcá al menos una casilla del calendario para buscar.';
@@ -180,14 +218,14 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         buscarHorario.disabled = true;
         horarioStatus.textContent = 'Buscando docentes con esos horarios…';
         try {
-            const response = await buscarDocentesPorHorario(disponibilidad);
-            if (grilla.valor() !== disponibilidad) return;
+            const response = await buscarDocentesPorHorario(disponibilidad, duracionMinutos);
+            if (grilla.valor() !== disponibilidad || Number(duracion.value) !== duracionMinutos) return;
             if (!response.docentes.length) {
                 horarioStatus.textContent = 'No hay docentes disponibles en los horarios marcados.';
                 return;
             }
             horarioStatus.textContent = `Se encontraron ${response.docentes.length} docentes compatibles.`;
-            renderResults(horarioResults, response.docentes);
+            renderHorarioResults(response.docentes, duracionMinutos);
         } catch (error) {
             horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda por horario.';
         } finally {
@@ -196,4 +234,29 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     }
 
     container.replaceChildren(heading, form, status, resultsTitle, results, horarioSection);
+    void loadScheduleOptions();
+
+    async function loadScheduleOptions(): Promise<void> {
+        try {
+            const config = await obtenerDuracionClaseConfig();
+            for (let minutos = config.minimoMinutos; minutos <= config.maximoMinutos; minutos += config.pasoMinutos) {
+                const opcion = element('option', formatoDuracion(minutos));
+                opcion.value = String(minutos);
+                duracion.append(opcion);
+            }
+            duracion.value = String(config.minimoMinutos);
+            grilla = crearGrilla(undefined, {
+                duracionMinutos: config.minimoMinutos,
+                seleccionarBloques: true,
+                duracionClaseConfig: config,
+            });
+            grillaContainer.replaceChildren(grilla.elemento);
+            horarioActions.insertBefore(grilla.limpiar, buscarHorario);
+            duracion.disabled = false;
+            buscarHorario.disabled = false;
+            horarioStatus.textContent = '';
+        } catch (error) {
+            horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las opciones de duración.';
+        }
+    }
 }

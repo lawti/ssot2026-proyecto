@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DuracionClaseConfig, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -122,9 +122,24 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
 }
-export async function buscarDocentesPorHorario(disponibilidad: string): Promise<DocentesBusquedaResponse> {
-    const query = new URLSearchParams({disponibilidad});
-    return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+export async function buscarDocentesPorHorario(disponibilidad: string, duracionMinutos: number): Promise<DocentesBusquedaHorarioResponse> {
+    const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
+    return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaHorarioResponse>;
+}
+function esDuracionClaseConfig(value: unknown): value is DuracionClaseConfig {
+    if (typeof value !== 'object' || value === null ||
+        !('minimoMinutos' in value) || !('maximoMinutos' in value) || !('pasoMinutos' in value)) return false;
+    const {minimoMinutos, maximoMinutos, pasoMinutos} = value;
+    const esEnteroSeguro = (numero: unknown): numero is number =>
+        typeof numero === 'number' && Number.isSafeInteger(numero);
+    return esEnteroSeguro(minimoMinutos) && esEnteroSeguro(maximoMinutos) &&
+        esEnteroSeguro(pasoMinutos) && minimoMinutos > 0 && maximoMinutos >= minimoMinutos &&
+        pasoMinutos > 0 && minimoMinutos % pasoMinutos === 0 && (maximoMinutos - minimoMinutos) % pasoMinutos === 0;
+}
+export async function obtenerDuracionClaseConfig(): Promise<DuracionClaseConfig> {
+    const config: unknown = await (await request('/api/alumnos/docentes/horarios/configuracion')).json();
+    if (!esDuracionClaseConfig(config)) throw new Error('El servidor devolvió una configuración de duración inválida.');
+    return config;
 }
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {

@@ -3,6 +3,7 @@
    con la grilla semanal, pintando con el mouse, el dedo o el teclado. */
 
 import {element} from './dom.js';
+import type {DuracionClaseConfig} from '../backend/browser-contract.js';
 
 const dias = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 const diasLargos = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const;
@@ -11,6 +12,9 @@ export const largoDisponibilidad = dias.length * porDia;
 const primeraVisible = 16; // la grilla abre mostrando las 08:00
 
 const hora = (slot: number): string => `${String(Math.floor(slot / 2)).padStart(2, '0')}:${slot % 2 ? '30' : '00'}`;
+type OpcionesGrilla =
+    | {duracionMinutos?: number; seleccionarBloques?: false}
+    | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig};
 
 // las franjas de un día, como "09:00–13:00, 16:00–21:00"
 function franjas(value: string, dia: number): string {
@@ -48,9 +52,12 @@ export function resumenDisponibilidad(value: string): string {
 
 /** La grilla semanal, para dibujar en la página o en el diálogo. `mostrar` la lleva a las 08:00
     y se llama cuando ya está visible (antes no tiene tamaño). Sin valor, arranca sin horarios. */
-export function crearGrilla(value?: string | null) {
+export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}) {
     const marcados = [...(value?.length === largoDisponibilidad ? value : '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
-    const ayuda = element('p', 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.');
+    const seleccionarBloques = opciones.seleccionarBloques ?? false;
+    const ayuda = element('p', seleccionarBloques
+        ? 'Cada casilla es un posible inicio. Hacé clic o arrastrá para marcar bloques de la duración elegida; el área clara muestra lo que se va a marcar. Con el teclado: flechas para moverte y espacio o Enter para marcar.'
+        : 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.');
     ayuda.className = 'muted';
 
     const tabla = element('table');
@@ -83,39 +90,84 @@ export function crearGrilla(value?: string | null) {
     };
     marcados.forEach((valor, indice) => pintar(indice, valor));
 
-    /* Arrastrar selecciona el rectángulo entre la celda donde empezó y la actual (días × horarios),
-       y le aplica el valor opuesto al de esa primera celda. Mientras se arrastra, lo que queda fuera
-       del rectángulo vuelve a como estaba al empezar. */
-    let arrastre: {ancla: number; valor: boolean; antes: boolean[]} | undefined;
-    const celdaEn = (event: PointerEvent) =>
-        (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLElement>('td[data-slot]');
-    const seleccionar = (hasta: number) => {
-        const {ancla, valor, antes} = arrastre!;
+    let bloquesPorClase = opciones.seleccionarBloques
+        ? bloquesDesdeMinutos(opciones.duracionMinutos, opciones.duracionClaseConfig) : 1;
+    let arrastre: {ancla: number; hasta: number; valor: boolean} | undefined;
+    const celdaEn = (target: EventTarget | null): HTMLTableCellElement | null =>
+        target instanceof Element ? target.closest<HTMLTableCellElement>('td[data-slot]') : null;
+    const inicioValido = (indice: number): boolean =>
+        indice % porDia + bloquesPorClase <= porDia;
+    const bloqueCompleto = (indice: number): boolean =>
+        inicioValido(indice) && Array.from({length: bloquesPorClase}, (_, offset) => marcados[indice + offset]).every(Boolean);
+    const casillasDelArrastre = (ancla: number, hasta: number): boolean[] => {
+        const seleccionadas = new Array<boolean>(largoDisponibilidad).fill(false);
         const [d0, d1] = [Math.floor(ancla / porDia), Math.floor(hasta / porDia)].sort((a, b) => a - b) as [number, number];
         const [s0, s1] = [ancla % porDia, hasta % porDia].sort((a, b) => a - b) as [number, number];
-        antes.forEach((previo, indice) => {
-            const dia = Math.floor(indice / porDia), slot = indice % porDia;
-            const nuevo = dia >= d0 && dia <= d1 && slot >= s0 && slot <= s1 ? valor : previo;
-            if (marcados[indice] !== nuevo) pintar(indice, nuevo);
+        for (let dia = d0; dia <= d1; dia++) {
+            for (let inicio = s0; inicio <= s1 && inicio + bloquesPorClase <= porDia; inicio++) {
+                for (let offset = 0; offset < bloquesPorClase; offset++) {
+                    seleccionadas[dia * porDia + inicio + offset] = true;
+                }
+            }
+        }
+        return seleccionadas;
+    };
+    const limpiarPrevisualizacion = () => celdas.forEach(celda => celda.classList.remove('previsualizacion'));
+    const previsualizarArrastre = (hasta: number) => {
+        if (!arrastre) return;
+        arrastre.hasta = hasta;
+        const seleccionadas = casillasDelArrastre(arrastre.ancla, hasta);
+        celdas.forEach((celda, indice) => celda.classList.toggle('previsualizacion', seleccionadas[indice]!));
+    };
+    const previsualizarInicio = (inicio: number) => {
+        limpiarPrevisualizacion();
+        if (!inicioValido(inicio)) return;
+        const seleccionadas = casillasDelArrastre(inicio, inicio);
+        celdas.forEach((celda, indice) => celda.classList.toggle('previsualizacion', seleccionadas[indice]!));
+    };
+    const aplicarSeleccion = (ancla: number, hasta: number, valor: boolean) => {
+        casillasDelArrastre(ancla, hasta).forEach((seleccionada, indice) => {
+            if (seleccionada) pintar(indice, valor);
         });
     };
     tabla.onpointerdown = event => {
-        const celda = celdaEn(event);
+        const celda = celdaEn(event.target);
         if (!celda) return;
         event.preventDefault();
         enFoco = Number(celda.dataset['slot']);
-        arrastre = {ancla: enFoco, valor: !marcados[enFoco], antes: [...marcados]};
+        if (!inicioValido(enFoco)) {
+            limpiarPrevisualizacion();
+            return;
+        }
+        arrastre = {ancla: enFoco, hasta: enFoco, valor: !bloqueCompleto(enFoco)};
         tabla.setPointerCapture(event.pointerId); // soltar fuera de la grilla también cierra el arrastre
-        seleccionar(enFoco);
+        previsualizarArrastre(enFoco);
         tabla.focus({preventScroll: true});
     };
     tabla.onpointermove = event => {
-        const celda = arrastre && celdaEn(event);
-        if (celda) seleccionar(Number(celda.dataset['slot']));
+        const celda = celdaEn(event.target) ??
+            (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLTableCellElement>('td[data-slot]');
+        if (arrastre && celda) previsualizarArrastre(Number(celda.dataset['slot']));
+        else if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
+        else if (!arrastre) limpiarPrevisualizacion();
     };
-    const soltar = () => { arrastre = undefined; };
-    tabla.onpointerup = soltar;
-    tabla.onpointercancel = soltar;
+    tabla.onpointerover = event => {
+        const celda = celdaEn(event.target);
+        if (!arrastre && event.pointerType === 'mouse' && celda) previsualizarInicio(Number(celda.dataset['slot']));
+    };
+    const soltar = (confirmar: boolean) => {
+        if (!arrastre) return;
+        if (confirmar) aplicarSeleccion(arrastre.ancla, arrastre.hasta, arrastre.valor);
+        arrastre = undefined;
+        limpiarPrevisualizacion();
+    };
+    tabla.onpointerup = event => {
+        const ultimoInicio = arrastre?.hasta;
+        soltar(true);
+        if (event.pointerType === 'mouse' && ultimoInicio !== undefined) previsualizarInicio(ultimoInicio);
+    };
+    tabla.onpointercancel = () => soltar(false);
+    tabla.onpointerleave = () => { if (!arrastre) limpiarPrevisualizacion(); };
 
     let enFoco = primeraVisible;
     const mostrarFoco = () => {
@@ -134,7 +186,9 @@ export function crearGrilla(value?: string | null) {
             if (d >= 0 && d < dias.length && s >= 0 && s < porDia) enFoco = d * porDia + s;
             mostrarFoco();
         } else if (event.key === ' ' || event.key === 'Enter') {
-            pintar(enFoco, !marcados[enFoco]);
+            if (inicioValido(enFoco)) {
+                aplicarSeleccion(enFoco, enFoco, !bloqueCompleto(enFoco));
+            }
         } else return;
         event.preventDefault();
     };
@@ -145,7 +199,10 @@ export function crearGrilla(value?: string | null) {
 
     const limpiar = element('button', 'Borrar todo');
     limpiar.type = 'button';
-    limpiar.onclick = () => marcados.forEach((_, indice) => pintar(indice, false));
+    limpiar.onclick = () => {
+        soltar(false);
+        marcados.forEach((_, indice) => pintar(indice, false));
+    };
 
     const elemento = element('div');
     elemento.className = 'disponibilidad-editor';
@@ -154,10 +211,25 @@ export function crearGrilla(value?: string | null) {
         elemento, limpiar,
         valor: () => marcados.map(valor => valor ? '1' : '0').join(''),
         vacia: () => !marcados.includes(true),
+        setDuracion: (minutos: number) => {
+            bloquesPorClase = opciones.seleccionarBloques
+                ? bloquesDesdeMinutos(minutos, opciones.duracionClaseConfig) : 1;
+            soltar(false);
+        },
         mostrar: () => { contenedor.scrollTop = celdas[primeraVisible]!.offsetTop - tabla.tHead!.offsetHeight; },
     };
 }
 export type Grilla = ReturnType<typeof crearGrilla>;
+
+function bloquesDesdeMinutos(minutos: number, config: DuracionClaseConfig): number {
+    if (!Number.isInteger(minutos) || minutos < config.minimoMinutos ||
+        minutos > config.maximoMinutos || minutos % config.pasoMinutos !== 0) {
+        throw new RangeError(
+            `La duración debe ser de ${config.minimoMinutos} a ${config.maximoMinutos} minutos, en múltiplos de ${config.pasoMinutos}.`,
+        );
+    }
+    return minutos / config.pasoMinutos;
+}
 
 /** Abre la grilla en un diálogo; devuelve el valor nuevo, o undefined si se cancela. */
 export function editarDisponibilidad(value: string, titulo: string): Promise<string | undefined> {
