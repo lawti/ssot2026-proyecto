@@ -4,6 +4,7 @@ import express from 'express';
 import {SignJWT, decodeJwt} from 'jose';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
+import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {hashPassword, verifyPassword, createRecoveryCodes, hashRecoveryCode} from '../dist/backend/credentials.js';
 import {myContext} from '../dist/backend/system.js';
 import {entityResult} from './helpers/entity-result.mjs';
@@ -24,6 +25,7 @@ async function start(t, query = async sql => sql.startsWith('WITH stats') ? enti
     const auth = createAuthentication(pool, secret);
     registerAuthApi(app, pool, auth);
     registerEntityApi(app, pool, auth);
+    registerDocenteSearchApi(app, pool, auth);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -255,11 +257,47 @@ test('the spreadsheet API is for administrators: alumnos and docentes get 403 be
         ]) {
             const response = await request(path, method, body);
             assert.equal(response.status, 403, `${rol} ${method} ${path}`);
-            assert.deepEqual(await response.json(), {error: 'Esta sección es solo para administradores.'});
+            assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
         }
         // only the session lookup ran; the role is read from the database on every request
         assert.ok(queries.every(sql => /^SELECT .* FROM "ssot"\."usuarios" WHERE "id" = \$1$/.test(sql)), queries.join('\n'));
         // their own account operations stay available
         assert.equal((await request('/api/auth/me')).status, 200);
     }
+});
+
+test('alumnos can search docentes and search text stays a SQL parameter', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        return {rows: [{nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
+    });
+    const search = `x'); DROP TABLE "ssot"."usuarios"; --`;
+    const response = await request(`/api/alumnos/docentes?q=${encodeURIComponent(search)}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        docentes: [{nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+    });
+
+    const query = calls.find(({sql}) => sql.includes('concat_ws('));
+    assert.ok(query);
+    assert.ok(query.sql.includes('$1'));
+    assert.ok(!query.sql.includes(search));
+    assert.deepEqual(query.values, [search]);
+});
+
+test('non-alumnos cannot search docentes before the search query runs', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        return {rows: [{...user, rol: 'docente'}], rowCount: 1};
+    });
+    const response = await request('/api/alumnos/docentes?q=Ada');
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"'));
 });
