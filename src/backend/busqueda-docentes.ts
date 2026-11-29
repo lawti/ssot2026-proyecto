@@ -8,8 +8,11 @@ import type {DocentesBusquedaHorarioResponse, DuracionClaseConfig} from './brows
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
-    Pick<StoredRow<'docentes'>, 'descripcion'>;
-type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {duracionDisponibleMinutos: number};
+    Pick<StoredRow<'docentes'>, 'descripcion'> & {materias: string[]};
+type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
+    duracionDisponibleMinutos: number;
+    disponibilidadCoincidente: string;
+};
 
 const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
@@ -102,10 +105,14 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
         const dictadoDocente = `dictado.${dictados.column('docente')}`;
         const dictadoMateria = `dictado.${dictados.column('materia')}`;
         const interseccion = `(${disponibilidadDocente}::bit(336) & $1::bit(336))`;
+        const materiasDocente = `ARRAY(SELECT ${dictadoMateria} FROM ${dictados.table} AS dictado ` +
+            `WHERE ${dictadoDocente} = ${idDocente} AND (cardinality($3::text[]) = 0 OR ` +
+            `${dictadoMateria} = ANY($3::text[])) ORDER BY ${dictadoMateria} COLLATE "C")`;
         const {rows} = await pool.query<DocenteBusquedaHorarioRow>(
             `WITH candidatos AS (` +
             `SELECT ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion ` +
+            `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion, ` +
+            `${materiasDocente} AS materias ` +
             `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
             `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
             `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
@@ -125,7 +132,8 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
             `) AS tramo(coincidencia)` +
             `) AS maximo_tramo_bloques, bit_count(candidato.interseccion::bit(336)) AS total_bloques ` +
             `FROM candidatos AS candidato` +
-            `) SELECT usuario, nombre, apellido, descripcion, ` +
+            `) SELECT usuario, nombre, apellido, descripcion, materias, ` +
+            `interseccion AS "disponibilidadCoincidente", ` +
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
             `total_bloques DESC, apellido COLLATE "C", nombre COLLATE "C", usuario`,
@@ -149,9 +157,13 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
         const idUsuario = `usuario.${usuarios.column('id')}`;
         const idDocente = `docente.${docentes.column('id')}`;
         const rolDocente = `docente.${docentes.column('rol')}`;
+        const dictadoDocente = `dictado.${dictados.column('docente')}`;
+        const dictadoMateria = `dictado.${dictados.column('materia')}`;
         const {rows} = await pool.query<DocenteBusquedaRow>(
             `SELECT ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion ` +
+            `docente.${docentes.column('descripcion')} AS descripcion, ` +
+            `ARRAY(SELECT ${dictadoMateria} FROM ${dictados.table} AS dictado ` +
+            `WHERE ${dictadoDocente} = ${idDocente} ORDER BY ${dictadoMateria} COLLATE "C") AS materias ` +
             `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
             `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
             `WHERE (strpos(${textoBuscable(nombreCompleto)}, ${textoBuscable('$1')}) > 0 ` +

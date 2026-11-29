@@ -47,8 +47,17 @@ export type RegistroRequest = {rol: RolRegistrable; usuario: EntityRow; perfil: 
    la búsqueda `q` (hasta browsing.clientRows) y hay que volver a pedir al cambiarla */
 export type RegistroMaterias = {materias: string[]; completo: boolean};
 export type RegistroResponse = LoginResponse & RecoveryCodesResponse;
-export type DocenteBusqueda = {usuario: string; nombre: string; apellido: string; descripcion: string | null};
+export type DocenteBusqueda = {
+    usuario: string;
+    nombre: string;
+    apellido: string;
+    descripcion: string | null;
+    materias: string[];
+};
 export type DocentesBusquedaResponse = {docentes: DocenteBusqueda[]};
 export type DuracionClaseConfig = {minimoMinutos: number; maximoMinutos: number; pasoMinutos: number};
-export type DocenteBusquedaHorario = DocenteBusqueda & {duracionDisponibleMinutos: number};
+export type DocenteBusquedaHorario = DocenteBusqueda & {
+    duracionDisponibleMinutos: number;
+    disponibilidadCoincidente: string;
+};
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
