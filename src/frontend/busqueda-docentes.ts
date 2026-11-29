@@ -1,6 +1,7 @@
 import type {DocenteBusqueda} from '../backend/browser-contract.js';
-import {buscarDocentes} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario} from './api.js';
 import {element} from './dom.js';
+import {crearGrilla} from './disponibilidad.js';
 
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
@@ -41,6 +42,23 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     status.setAttribute('aria-live', 'polite');
     const resultsTitle = element('h2', 'Resultados');
     const results = element('ul');
+    const horarioSection = element('section');
+    const horarioTitle = element('h2', 'Buscar por horario');
+    const horarioForm = element('form');
+    const grilla = crearGrilla();
+    const horarioActions = element('div');
+    horarioActions.className = 'actions';
+    const buscarHorario = element('button', 'Buscar por horario');
+    buscarHorario.type = 'submit';
+    buscarHorario.className = 'primary';
+    horarioActions.append(grilla.limpiar, buscarHorario);
+    horarioForm.append(grilla.elemento, horarioActions);
+    const horarioStatus = element('p');
+    horarioStatus.setAttribute('role', 'status');
+    horarioStatus.setAttribute('aria-live', 'polite');
+    const horarioResultsTitle = element('h3', 'Docentes compatibles');
+    const horarioResults = element('ul');
+    horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
     let suggestionTimer: number | undefined;
     let requestGeneration = 0;
 
@@ -49,8 +67,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         suggestionTimer = undefined;
     }
 
-    function renderResults(docentes: readonly DocenteBusqueda[]): void {
-        results.replaceChildren(...docentes.map(docente => {
+    function renderResults(target: HTMLUListElement, docentes: readonly DocenteBusqueda[]): void {
+        target.replaceChildren(...docentes.map(docente => {
             const item = element('li');
             item.append(element('h3', nombreVisible(docente)));
             if (docente.descripcion) item.append(element('p', docente.descripcion));
@@ -64,7 +82,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         suggestions.replaceChildren();
         suggestions.hidden = true;
         input.value = docente.usuario;
-        renderResults([docente]);
+        renderResults(results, [docente]);
         status.textContent = 'Docente seleccionado.';
     }
 
@@ -100,7 +118,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         const query = input.value.trim();
         suggestions.replaceChildren();
         suggestions.hidden = true;
-        renderResults([]);
+        renderResults(results, []);
         status.textContent = '';
         if (query.length < minimoCaracteresSugerencia) return;
         suggestionTimer = window.setTimeout(() => {
@@ -137,7 +155,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 return;
             }
             status.textContent = `Se encontraron ${response.docentes.length} docentes.`;
-            renderResults(response.docentes);
+            renderResults(results, response.docentes);
         } catch (error) {
             if (generation !== requestGeneration) return;
             status.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda.';
@@ -146,5 +164,36 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }
     }
 
-    container.replaceChildren(heading, form, status, resultsTitle, results);
+    horarioForm.addEventListener('submit', event => {
+        event.preventDefault();
+        void searchBySchedule();
+    });
+
+    async function searchBySchedule(): Promise<void> {
+        const disponibilidad = grilla.valor();
+        horarioResults.replaceChildren();
+        if (grilla.vacia()) {
+            horarioStatus.textContent = 'Marcá al menos una casilla del calendario para buscar.';
+            return;
+        }
+
+        buscarHorario.disabled = true;
+        horarioStatus.textContent = 'Buscando docentes con esos horarios…';
+        try {
+            const response = await buscarDocentesPorHorario(disponibilidad);
+            if (grilla.valor() !== disponibilidad) return;
+            if (!response.docentes.length) {
+                horarioStatus.textContent = 'No hay docentes disponibles en los horarios marcados.';
+                return;
+            }
+            horarioStatus.textContent = `Se encontraron ${response.docentes.length} docentes compatibles.`;
+            renderResults(horarioResults, response.docentes);
+        } catch (error) {
+            horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda por horario.';
+        } finally {
+            buscarHorario.disabled = false;
+        }
+    }
+
+    container.replaceChildren(heading, form, status, resultsTitle, results, horarioSection);
 }

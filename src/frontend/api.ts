@@ -122,6 +122,10 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
 }
+export async function buscarDocentesPorHorario(disponibilidad: string): Promise<DocentesBusquedaResponse> {
+    const query = new URLSearchParams({disponibilidad});
+    return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+}
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {
     const result = await (await request('/api/registro', 'POST', registro, undefined, {requiresAuthentication: false})).json() as RegistroResponse;
