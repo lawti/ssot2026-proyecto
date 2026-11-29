@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -24,8 +24,10 @@ function storeToken(value: string | undefined): void {
 export const isAuthenticated = (): boolean => token !== undefined;
 export function clearSession(): void { storeToken(undefined); }
 
-async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<Response> {
-    const requestToken = token;
+type RequestPolicy = {requiresAuthentication?: boolean};
+async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, policy: RequestPolicy = {}): Promise<Response> {
+    const requiresAuthentication = policy.requiresAuthentication ?? true;
+    const requestToken = requiresAuthentication ? token : undefined;
     const response = await fetch(path, {
         method,
         headers: {'Content-Type': 'application/json', ...(requestToken ? {Authorization: `Bearer ${requestToken}`} : {})},
@@ -34,7 +36,7 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
         ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
     if (!response.ok) {
-        if (response.status === 401 && token === requestToken && (path.startsWith('/api/entities') || path === '/api/events' || path === '/api/auth/me')) {
+        if (response.status === 401 && requiresAuthentication && token === requestToken) {
             clearSession();
             window.dispatchEvent(new Event('sessionexpired'));
         }
@@ -105,19 +107,22 @@ export async function deleteRows(name: EntityName, keys: EntityKey[]): Promise<v
 }
 
 export async function login(usuario: string, contrasena: string): Promise<LoginResponse> {
-    const session = await (await request('/api/auth/login', 'POST', {usuario, contrasena})).json() as LoginResponse;
+    const session = await (await request('/api/auth/login', 'POST', {usuario, contrasena}, undefined, {requiresAuthentication: false})).json() as LoginResponse;
     storeToken(session.token);
     return session;
 }
 export async function registroCampos(): Promise<RegistroCampos> {
-    return (await request('/api/registro')).json() as Promise<RegistroCampos>;
+    return (await request('/api/registro', 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroCampos>;
 }
 export async function registroMaterias(q?: string): Promise<RegistroMaterias> {
-    return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`)).json() as Promise<RegistroMaterias>;
+    return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroMaterias>;
+}
+export async function buscarDocentes(q: string): Promise<DocentesBusquedaResponse> {
+    return (await request(`/api/alumnos/docentes?q=${encodeURIComponent(q)}`)).json() as Promise<DocentesBusquedaResponse>;
 }
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {
-    const result = await (await request('/api/registro', 'POST', registro)).json() as RegistroResponse;
+    const result = await (await request('/api/registro', 'POST', registro, undefined, {requiresAuthentication: false})).json() as RegistroResponse;
     storeToken(result.token);
     return result;
 }
@@ -132,7 +137,7 @@ export async function logout(): Promise<void> {
     await pending;
 }
 export async function recover(usuario: string, codigo: string, contrasena: string): Promise<RecoveryCodesResponse> {
-    return (await request('/api/auth/recover', 'POST', {usuario, codigo, contrasena})).json() as Promise<RecoveryCodesResponse>;
+    return (await request('/api/auth/recover', 'POST', {usuario, codigo, contrasena}, undefined, {requiresAuthentication: false})).json() as Promise<RecoveryCodesResponse>;
 }
 export async function generateRecoveryCodes(contrasena: string): Promise<RecoveryCodesResponse> {
     return (await request('/api/auth/recovery-codes', 'POST', {contrasena})).json() as Promise<RecoveryCodesResponse>;
