@@ -1,7 +1,8 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario, obtenerDuracionClaseConfig} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario, obtenerDuracionClaseConfig, registroMaterias} from './api.js';
 import {element} from './dom.js';
 import {crearGrilla, type Grilla} from './disponibilidad.js';
+import {crearSelectorMaterias} from './selector-materias.js';
 
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
@@ -67,13 +68,23 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     buscarHorario.className = 'primary';
     buscarHorario.disabled = true;
     horarioActions.append(buscarHorario);
-    horarioForm.append(duracionField, grillaContainer, horarioActions);
     const horarioStatus = element('p');
     horarioStatus.setAttribute('role', 'status');
     horarioStatus.setAttribute('aria-live', 'polite');
     horarioStatus.textContent = 'Cargando opciones de duración…';
     const horarioResultsTitle = element('h3', 'Docentes compatibles');
     const horarioResults = element('ul');
+    let generacionBusquedaHorario = 0;
+    const selectorMaterias = crearSelectorMaterias(
+        registroMaterias,
+        'Elegí una o más materias. Se incluirán docentes que puedan dar cualquiera de ellas; si no elegís ninguna, no se filtra por materia.',
+        () => {
+            generacionBusquedaHorario++;
+            horarioResults.replaceChildren();
+            horarioStatus.textContent = '';
+        },
+    );
+    horarioForm.append(selectorMaterias.elemento, duracionField, grillaContainer, horarioActions);
     horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
     let suggestionTimer: number | undefined;
     let requestGeneration = 0;
@@ -207,8 +218,10 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
 
     async function searchBySchedule(): Promise<void> {
         if (!grilla) return;
+        const generation = ++generacionBusquedaHorario;
         const disponibilidad = grilla.valor();
         const duracionMinutos = Number(duracion.value);
+        const materias = selectorMaterias.elegidas();
         horarioResults.replaceChildren();
         if (grilla.vacia()) {
             horarioStatus.textContent = 'Marcá al menos una casilla del calendario para buscar.';
@@ -218,8 +231,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         buscarHorario.disabled = true;
         horarioStatus.textContent = 'Buscando docentes con esos horarios…';
         try {
-            const response = await buscarDocentesPorHorario(disponibilidad, duracionMinutos);
-            if (grilla.valor() !== disponibilidad || Number(duracion.value) !== duracionMinutos) return;
+            const response = await buscarDocentesPorHorario(disponibilidad, duracionMinutos, materias);
+            if (generation !== generacionBusquedaHorario || grilla.valor() !== disponibilidad ||
+                Number(duracion.value) !== duracionMinutos) return;
             if (!response.docentes.length) {
                 horarioStatus.textContent = 'No hay docentes disponibles en los horarios marcados.';
                 return;
@@ -235,6 +249,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
 
     container.replaceChildren(heading, form, status, resultsTitle, results, horarioSection);
     void loadScheduleOptions();
+    selectorMaterias.mostrar();
 
     async function loadScheduleOptions(): Promise<void> {
         try {

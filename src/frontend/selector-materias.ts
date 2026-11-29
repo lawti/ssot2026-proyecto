@@ -8,11 +8,15 @@ import {textoBuscable} from './texto.js';
 
 export const maximoMaterias = 30; // el mismo tope que valida el servidor
 
-export function crearSelectorMaterias(buscar: (q?: string) => Promise<RegistroMaterias>) {
+export function crearSelectorMaterias(
+    buscar: (q?: string) => Promise<RegistroMaterias>,
+    ayudaTexto = 'Elegí las materias que enseñás. Es opcional.',
+    alCambiar: () => void = () => {},
+) {
     const elegidas = new Set<string>();
     const elemento = element('div');
     elemento.className = 'selector-materias';
-    const ayuda = element('p', 'Elegí las materias que enseñás. Es opcional.');
+    const ayuda = element('p', ayudaTexto);
     ayuda.className = 'muted';
     const chips = element('div');
     chips.className = 'materias-elegidas';
@@ -41,7 +45,7 @@ export function crearSelectorMaterias(buscar: (q?: string) => Promise<RegistroMa
             const quitar = element('button', '×');
             quitar.type = 'button';
             quitar.setAttribute('aria-label', `Quitar ${materia}`);
-            quitar.onclick = () => { elegidas.delete(materia); dibujar(); };
+            quitar.onclick = () => { elegidas.delete(materia); dibujar(); alCambiar(); };
             chip.append(quitar);
             return chip;
         }));
@@ -52,7 +56,12 @@ export function crearSelectorMaterias(buscar: (q?: string) => Promise<RegistroMa
             casilla.type = 'checkbox';
             casilla.checked = elegidas.has(materia);
             casilla.disabled = lleno && !casilla.checked;
-            casilla.onchange = () => { if (casilla.checked) elegidas.add(materia); else elegidas.delete(materia); dibujar(); };
+            casilla.onchange = () => {
+                if (casilla.checked) elegidas.add(materia);
+                else elegidas.delete(materia);
+                dibujar();
+                alCambiar();
+            };
             const label = element('label');
             label.append(casilla, document.createTextNode(` ${materia}`));
             return label;

@@ -122,8 +122,11 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
 }
-export async function buscarDocentesPorHorario(disponibilidad: string, duracionMinutos: number): Promise<DocentesBusquedaHorarioResponse> {
+export async function buscarDocentesPorHorario(
+    disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
+): Promise<DocentesBusquedaHorarioResponse> {
     const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
+    for (const materia of materias) query.append('materia', materia);
     return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaHorarioResponse>;
 }
 function esDuracionClaseConfig(value: unknown): value is DuracionClaseConfig {
