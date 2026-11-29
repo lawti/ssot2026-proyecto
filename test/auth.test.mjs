@@ -359,9 +359,20 @@ test('alumnos can search docentes by class duration and receive the validated du
     assert.match(search.sql, /inicio\.slot % 48 <= 48 - \$2::integer/);
     assert.match(search.sql, /substring\(candidato\.interseccion FROM dia\.indice \* 48 \+ 1 FOR 48\)/);
     assert.match(search.sql, /regexp_matches\(/);
+    assert.match(search.sql, /cardinality\(\$3::text\[\]\) = 0 OR EXISTS/);
+    assert.match(search.sql, /"dictados" AS dictado WHERE dictado\."docente" = docente\."id" AND dictado\."materia" = ANY\(\$3::text\[\]\)/);
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
-    assert.deepEqual(search.values, [disponibilidad, 3]);
+    assert.deepEqual(search.values, [disponibilidad, 3, []]);
+
+    const filteredQuery = new URLSearchParams({disponibilidad, duracion: '90'});
+    filteredQuery.append('materia', 'Álgebra');
+    filteredQuery.append('materia', 'Física');
+    const filtered = await request(`/api/alumnos/docentes/horarios?${filteredQuery}`);
+    assert.equal(filtered.status, 200);
+    const filteredSearch = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
+    assert.ok(filteredSearch);
+    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física']]);
 
     for (const duracion of ['29', '241', '45', 'abc']) {
         const invalid = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=${duracion}`);
@@ -371,10 +382,13 @@ test('alumnos can search docentes by class duration and receive the validated du
     const invalidSchedule = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'x'.repeat(336)}&duracion=90`);
     assert.equal(invalidSchedule.status, 400);
     assert.deepEqual(await invalidSchedule.json(), {error: 'Horario de búsqueda inválido.'});
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 1);
+    const invalidMateria = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=90&materia=`);
+    assert.equal(invalidMateria.status, 400);
+    assert.deepEqual(await invalidMateria.json(), {error: 'Materias de búsqueda inválidas.'});
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
 
     const empty = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'0'.repeat(336)}&duracion=30`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 1);
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
 });
