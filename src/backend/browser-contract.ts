@@ -49,3 +49,6 @@ export type RegistroMaterias = {materias: string[]; completo: boolean};
 export type RegistroResponse = LoginResponse & RecoveryCodesResponse;
 export type DocenteBusqueda = {usuario: string; nombre: string; apellido: string; descripcion: string | null};
 export type DocentesBusquedaResponse = {docentes: DocenteBusqueda[]};
+export type DuracionClaseConfig = {minimoMinutos: number; maximoMinutos: number; pasoMinutos: number};
+export type DocenteBusquedaHorario = DocenteBusqueda & {duracionDisponibleMinutos: number};
+export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};

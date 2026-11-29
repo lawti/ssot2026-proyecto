@@ -4,16 +4,23 @@ import type {Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {textoBuscable} from './entity-query.js';
+import type {DocentesBusquedaHorarioResponse, DuracionClaseConfig} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
     Pick<StoredRow<'docentes'>, 'descripcion'>;
+type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {duracionDisponibleMinutos: number};
 
 const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
 const largoMaximoBusqueda = 64;
 const maximoSugerencias = 3;
 const largoDisponibilidad = 336;
+const duracionClaseConfig = {
+    minimoMinutos: 30,
+    maximoMinutos: 240,
+    pasoMinutos: 30,
+} as const satisfies DuracionClaseConfig;
 
 function leerBusqueda(value: unknown): string {
     if (value !== undefined && (typeof value !== 'string' || value.length > largoMaximoBusqueda)) {
@@ -41,13 +48,29 @@ function leerDisponibilidad(value: unknown): string {
     return value;
 }
 
+function leerDuracion(value: unknown): number {
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+        throw new ApiFailure(400, 'Duración de clase inválida.');
+    }
+    const duracion = Number(value);
+    if (!Number.isSafeInteger(duracion) || duracion < duracionClaseConfig.minimoMinutos ||
+        duracion > duracionClaseConfig.maximoMinutos || duracion % duracionClaseConfig.pasoMinutos !== 0) {
+        throw new ApiFailure(400, 'Duración de clase inválida.');
+    }
+    return duracion;
+}
+
 export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>, auth: Authentication): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
+    router.get('/docentes/horarios/configuracion', (_req, res) => {
+        res.json(duracionClaseConfig satisfies DuracionClaseConfig);
+    });
     router.get('/docentes/horarios', async (req, res) => {
         const disponibilidad = leerDisponibilidad(req.query['disponibilidad']);
+        const duracion = leerDuracion(req.query['duracion']);
         if (!disponibilidad.includes('1')) {
-            res.json({docentes: []} satisfies DocentesBusquedaResponse);
+            res.json({docentes: []} satisfies DocentesBusquedaHorarioResponse);
             return;
         }
 
@@ -59,17 +82,34 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
         const idDocente = `docente.${docentes.column('id')}`;
         const rolDocente = `docente.${docentes.column('rol')}`;
         const disponibilidadDocente = `docente.${docentes.column('disponibilidad')}`;
-        const coincidencias = `bit_count(${disponibilidadDocente}::bit(336) & $1::bit(336))`;
-        const {rows} = await pool.query<DocenteBusquedaRow>(
+        const interseccion = `(${disponibilidadDocente}::bit(336) & $1::bit(336))`;
+        const {rows} = await pool.query<DocenteBusquedaHorarioRow>(
+            `WITH candidatos AS (` +
             `SELECT ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion ` +
+            `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion ` +
             `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
             `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
-            `WHERE ${disponibilidadDocente} IS NOT NULL AND ${coincidencias} > 0 ` +
-            `ORDER BY ${coincidencias} DESC, ${apellido} COLLATE "C", ${nombre} COLLATE "C", ${idUsuario}`,
-            [disponibilidad],
+            `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0` +
+            `), clasificados AS (` +
+            `SELECT candidato.*, ` +
+            `(SELECT count(*) FROM generate_series(0, 336 - $2::integer) AS inicio(slot) ` +
+            `WHERE inicio.slot % 48 <= 48 - $2::integer ` +
+            `AND substring(candidato.interseccion FROM inicio.slot + 1 FOR $2::integer) = repeat('1', $2::integer)` +
+            `) AS cantidad_bloques_completos, ` +
+            `(SELECT coalesce(max(length(tramo.coincidencia[1])), 0) ` +
+            `FROM generate_series(0, 6) AS dia(indice) ` +
+            `CROSS JOIN LATERAL regexp_matches(` +
+            `substring(candidato.interseccion FROM dia.indice * 48 + 1 FOR 48), '1+', 'g'` +
+            `) AS tramo(coincidencia)` +
+            `) AS maximo_tramo_bloques, bit_count(candidato.interseccion::bit(336)) AS total_bloques ` +
+            `FROM candidatos AS candidato` +
+            `) SELECT usuario, nombre, apellido, descripcion, ` +
+            `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
+            `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
+            `total_bloques DESC, apellido COLLATE "C", nombre COLLATE "C", usuario`,
+            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos],
         );
-        res.json({docentes: rows} satisfies DocentesBusquedaResponse);
+        res.json({docentes: rows} satisfies DocentesBusquedaHorarioResponse);
     });
     router.get('/docentes', async (req, res) => {
         const busqueda = leerBusqueda(req.query['q']);
