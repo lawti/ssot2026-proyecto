@@ -315,7 +315,8 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
     });
     for (const path of [
         '/api/alumnos/docentes?q=Ada',
-        `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}`,
+        '/api/alumnos/docentes/horarios/configuracion',
+        `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}&duracion=30`,
     ]) {
         const response = await request(path);
         assert.equal(response.status, 403);
@@ -326,36 +327,54 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
     }
 });
 
-test('alumnos can search docentes by overlapping availability and rank by shared half-hours', async t => {
+test('alumnos can search docentes by class duration and receive the validated duration configuration', async t => {
     const calls = [];
     const {request} = await start(t, async (sql, values) => {
         calls.push({sql, values});
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
+        return {rows: [{
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, duracionDisponibleMinutos: 90,
+        }], rowCount: 1};
     });
+    const configResponse = await request('/api/alumnos/docentes/horarios/configuracion');
+    assert.equal(configResponse.status, 200);
+    assert.deepEqual(await configResponse.json(), {minimoMinutos: 30, maximoMinutos: 240, pasoMinutos: 30});
+
     const disponibilidad = `1${'0'.repeat(335)}`;
-    const response = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}`);
+    const response = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=90`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
-        docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+        docentes: [{
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, duracionDisponibleMinutos: 90,
+        }],
     });
 
-    const search = calls.find(({sql}) => sql.includes('bit_count('));
+    const search = calls.find(({sql}) => sql.includes('WITH candidatos AS'));
     assert.ok(search);
     assert.match(search.sql, /::bit\(336\) & \$1::bit\(336\)/);
-    assert.match(search.sql, /ORDER BY bit_count\(docente\."disponibilidad"::bit\(336\) & \$1::bit\(336\)\) DESC/);
+    assert.match(search.sql, /bit_count\(\(docente\."disponibilidad"::bit\(336\) & \$1::bit\(336\)\)\) > 0/);
+    assert.match(search.sql, /generate_series\(0, 336 - \$2::integer\)/);
+    assert.match(search.sql, /inicio\.slot % 48 <= 48 - \$2::integer/);
+    assert.match(search.sql, /substring\(candidato\.interseccion FROM dia\.indice \* 48 \+ 1 FOR 48\)/);
+    assert.match(search.sql, /regexp_matches\(/);
+    assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
-    assert.deepEqual(search.values, [disponibilidad]);
+    assert.deepEqual(search.values, [disponibilidad, 3]);
 
-    const invalid = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'x'.repeat(336)}`);
-    assert.equal(invalid.status, 400);
-    assert.deepEqual(await invalid.json(), {error: 'Horario de búsqueda inválido.'});
-    assert.equal(calls.filter(({sql}) => sql.includes('bit_count(')).length, 1);
+    for (const duracion of ['29', '241', '45', 'abc']) {
+        const invalid = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=${duracion}`);
+        assert.equal(invalid.status, 400, `duracion=${duracion}`);
+        assert.deepEqual(await invalid.json(), {error: 'Duración de clase inválida.'});
+    }
+    const invalidSchedule = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'x'.repeat(336)}&duracion=90`);
+    assert.equal(invalidSchedule.status, 400);
+    assert.deepEqual(await invalidSchedule.json(), {error: 'Horario de búsqueda inválido.'});
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 1);
 
-    const empty = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'0'.repeat(336)}`);
+    const empty = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'0'.repeat(336)}&duracion=30`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
-    assert.equal(calls.filter(({sql}) => sql.includes('bit_count(')).length, 1);
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 1);
 });
