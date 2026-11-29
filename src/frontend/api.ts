@@ -117,8 +117,10 @@ export async function registroCampos(): Promise<RegistroCampos> {
 export async function registroMaterias(q?: string): Promise<RegistroMaterias> {
     return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroMaterias>;
 }
-export async function buscarDocentes(q: string): Promise<DocentesBusquedaResponse> {
-    return (await request(`/api/alumnos/docentes?q=${encodeURIComponent(q)}`)).json() as Promise<DocentesBusquedaResponse>;
+export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
+    const query = new URLSearchParams({q});
+    if (limit !== undefined) query.set('limit', String(limit));
+    return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
 }
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {
