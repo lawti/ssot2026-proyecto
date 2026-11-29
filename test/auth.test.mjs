@@ -273,20 +273,22 @@ test('alumnos can search docentes by name or username and search text stays a SQ
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}], rowCount: 1};
+        return {rows: [{
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
+        }], rowCount: 1};
     });
     const searches = [`x'); DROP TABLE "ssot"."usuarios"; --`, 'ffg'];
     for (const search of searches) {
         const response = await request(`/api/alumnos/docentes?q=${encodeURIComponent(search)}`);
         assert.equal(response.status, 200);
         assert.deepEqual(await response.json(), {
-            docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+            docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra']}],
         });
     }
     const suggestions = await request('/api/alumnos/docentes?q=ffg&limit=3');
     assert.equal(suggestions.status, 200);
     assert.deepEqual(await suggestions.json(), {
-        docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null}],
+        docentes: [{usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra']}],
     });
 
     const queries = calls.filter(({sql}) => sql.includes('concat_ws('));
@@ -300,6 +302,7 @@ test('alumnos can search docentes by name or username and search text stays a SQ
     }
     assert.match(queries.at(-1).sql, /LIMIT \$2$/);
     assert.deepEqual(queries.at(-1).values, ['ffg', 3]);
+    assert.match(queries[0].sql, /ARRAY\(SELECT dictado\."materia" FROM "ssot"\."dictados" AS dictado WHERE dictado\."docente" = docente\."id" ORDER BY dictado\."materia" COLLATE "C"\) AS materias/);
 
     const invalidLimit = await request('/api/alumnos/docentes?q=ffg&limit=4');
     assert.equal(invalidLimit.status, 400);
@@ -335,7 +338,8 @@ test('alumnos can search docentes by class duration and receive the validated du
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
         return {rows: [{
-            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, duracionDisponibleMinutos: 90,
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
+            disponibilidadCoincidente: `1${'0'.repeat(335)}`, duracionDisponibleMinutos: 90,
         }], rowCount: 1};
     });
     const configResponse = await request('/api/alumnos/docentes/horarios/configuracion');
@@ -347,7 +351,8 @@ test('alumnos can search docentes by class duration and receive the validated du
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
         docentes: [{
-            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, duracionDisponibleMinutos: 90,
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
+            disponibilidadCoincidente: disponibilidad, duracionDisponibleMinutos: 90,
         }],
     });
 
@@ -359,8 +364,10 @@ test('alumnos can search docentes by class duration and receive the validated du
     assert.match(search.sql, /inicio\.slot % 48 <= 48 - \$2::integer/);
     assert.match(search.sql, /substring\(candidato\.interseccion FROM dia\.indice \* 48 \+ 1 FOR 48\)/);
     assert.match(search.sql, /regexp_matches\(/);
+    assert.match(search.sql, /ARRAY\(SELECT dictado\."materia" FROM "ssot"\."dictados" AS dictado WHERE dictado\."docente" = docente\."id" AND \(cardinality\(\$3::text\[\]\) = 0 OR dictado\."materia" = ANY\(\$3::text\[\]\)\) ORDER BY dictado\."materia" COLLATE "C"\) AS materias/);
     assert.match(search.sql, /cardinality\(\$3::text\[\]\) = 0 OR EXISTS/);
     assert.match(search.sql, /"dictados" AS dictado WHERE dictado\."docente" = docente\."id" AND dictado\."materia" = ANY\(\$3::text\[\]\)/);
+    assert.match(search.sql, /interseccion AS "disponibilidadCoincidente"/);
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
     assert.deepEqual(search.values, [disponibilidad, 3, []]);
