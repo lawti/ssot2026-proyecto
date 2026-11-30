@@ -162,6 +162,16 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .docente-detalle section h2 { margin-bottom: 6px; }
 .docente-detalle ul { margin: 6px 0; padding-left: 24px; }
 .docente-detalle .actions { margin-top: 14px; }
+.reserva-clase { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--divider); }
+.reserva-clase form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
+.reserva-clase .field { min-width: 0; }
+.reserva-clase label { display: block; font-weight: 600; }
+.reserva-clase input, .reserva-clase select { width: 100%; margin-top: 4px; }
+.reserva-horarios > section { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.reserva-horarios h4 { margin: 0 0 8px; text-transform: capitalize; }
+.reserva-horario { margin: 4px; background: var(--surface-alt); }
+.reserva-horario:hover:not(:disabled) { border-color: var(--accent-border); background: var(--hover); }
+.reserva-horario.pendiente { border-color: var(--border); background: var(--warning-soft); color: var(--text); }
 .table-scroll .field { position: relative; margin: 0; min-width: var(--field-width); }
 .table-scroll .field > label:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .null-option { display: flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--text-muted); }

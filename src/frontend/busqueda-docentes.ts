@@ -1,10 +1,11 @@
-import type {DocenteBusqueda, DocenteBusquedaHorario} from '../backend/browser-contract.js';
+import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario, obtenerDuracionClaseConfig, registroMaterias} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
 import {crearGrilla, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 
+type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
 const maximoSugerencias = 3;
@@ -20,6 +21,13 @@ const formatoDuracion = (minutos: number): string => {
     const resto = minutos % 60;
     return `${horas ? `${horas} h` : ''}${horas && resto ? ' ' : ''}${resto ? `${resto} min` : ''}`;
 };
+const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
+    const fecha = new Date(`${fechaInicio}T00:00:00.000Z`);
+    const diaInicio = (fecha.getUTCDay() + 6) % 7;
+    return sumarDiasIso(fechaInicio, (dia - diaInicio + 7) % 7);
+};
+const formatoHora = (minutos: number): string =>
+    `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`;
 
 export function crearBuscadorDocentes(container: HTMLElement): void {
     const heading = element('h1', 'Buscar docentes');
@@ -190,7 +198,10 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     }
 
     function mostrarDetalleDocente(
-        docente: DocenteBusqueda, disponibilidadCoincidente?: string, disponibilidadPendiente?: string,
+        docente: DocenteBusqueda,
+        disponibilidadCoincidente?: string,
+        disponibilidadPendiente?: string,
+        contextoReserva?: ContextoReserva,
     ): void {
         const detalle = element('section');
         detalle.className = 'docente-detalle';
@@ -226,13 +237,227 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         acciones.className = 'actions';
         const solicitar = element('button', 'Solicitar clase');
         solicitar.type = 'button';
-        solicitar.disabled = true;
-        solicitar.title = 'Esta acción estará disponible más adelante.';
+        solicitar.disabled = contextoReserva === undefined;
+        if (contextoReserva === undefined) solicitar.title = 'Para reservar, primero buscá por horario.';
         acciones.append(solicitar);
         detalle.append(acciones);
+        const estadoReserva = element('p');
+        estadoReserva.setAttribute('role', 'status');
+        estadoReserva.setAttribute('aria-live', 'polite');
+        if (contextoReserva === undefined) {
+            estadoReserva.textContent = 'Para reservar una clase, primero buscá por horario.';
+        }
+        detalle.append(estadoReserva);
 
         container.replaceChildren(detalle);
         grilla?.mostrar();
+
+        if (contextoReserva) solicitar.addEventListener('click', () => { void abrirOpcionesReserva(); });
+
+        let panelReserva: HTMLElement | undefined;
+        async function abrirOpcionesReserva(): Promise<void> {
+            if (!contextoReserva) return;
+            if (panelReserva) {
+                panelReserva.scrollIntoView({block: 'nearest'});
+                return;
+            }
+            solicitar.disabled = true;
+            estadoReserva.textContent = 'Cargando opciones de reserva…';
+            const panel = element('section');
+            panel.className = 'reserva-clase';
+            panelReserva = panel;
+            detalle.append(panel);
+            panel.append(element('h2', 'Elegí una opción para reservar'));
+            panel.append(element('p',
+                `La clase dura ${formatoDuracion(contextoReserva.duracionMinutos)} y se repetirá ` +
+                `${contextoReserva.periodicidad.intervaloSemanas === 1 ? 'cada semana' : `cada ${contextoReserva.periodicidad.intervaloSemanas} semanas`}` +
+                `${contextoReserva.periodicidad.repeticiones === null ? ' sin fecha de fin.' : `, ${contextoReserva.periodicidad.repeticiones} veces.`}`));
+
+            try {
+                const {direccion} = await obtenerDireccionDocenteReserva(docente.usuario);
+                if (!detalle.isConnected) return;
+                const lugarDocente = direccion?.trim() || null;
+                const formulario = element('form');
+                formulario.addEventListener('submit', event => event.preventDefault());
+                const materiaField = element('div');
+                materiaField.className = 'field';
+                const materiaLabel = element('label', 'Materia de la clase');
+                const materiaSelect = element('select');
+                materiaSelect.required = true;
+                const materiaVacia = element('option', 'Elegí una materia');
+                materiaVacia.value = '';
+                materiaVacia.disabled = true;
+                materiaVacia.selected = true;
+                materiaSelect.append(materiaVacia, ...docente.materias.map(materia => {
+                    const opcion = element('option', materia);
+                    opcion.value = materia;
+                    return opcion;
+                }));
+                if (docente.materias.length === 1) materiaSelect.value = docente.materias[0]!;
+                materiaLabel.htmlFor = 'reserva-materia';
+                materiaSelect.id = 'reserva-materia';
+                materiaField.append(materiaLabel, materiaSelect);
+
+                const modalidadField = element('div');
+                modalidadField.className = 'field';
+                const modalidadLabel = element('label', 'Modalidad');
+                const modalidadSelect = element('select');
+                modalidadSelect.id = 'reserva-modalidad';
+                modalidadSelect.required = true;
+                const modalidadVacia = element('option', 'Elegí una modalidad');
+                modalidadVacia.value = '';
+                modalidadVacia.disabled = true;
+                modalidadVacia.selected = true;
+                const presencialOption = element('option', 'Presencial');
+                presencialOption.value = 'presencial';
+                const virtualOption = element('option', 'Virtual');
+                virtualOption.value = 'virtual';
+                modalidadSelect.append(modalidadVacia, presencialOption, virtualOption);
+                modalidadLabel.htmlFor = modalidadSelect.id;
+                modalidadField.append(modalidadLabel, modalidadSelect);
+
+                const ubicacionField = element('div');
+                ubicacionField.className = 'field';
+                const renderizarUbicacion = (): void => {
+                    ubicacionField.replaceChildren();
+                    if (modalidadSelect.value === 'virtual') {
+                        ubicacionField.append(element('p', 'El docente te facilitará la URL cuando acepte la clase.'));
+                        return;
+                    }
+                    if (modalidadSelect.value !== 'presencial') return;
+                    if (lugarDocente) {
+                        const lugarLabel = element('label', 'Dónde será la clase');
+                        const lugarSelect = element('select');
+                        lugarSelect.required = true;
+                        const lugarVacio = element('option', 'Elegí una ubicación');
+                        lugarVacio.value = '';
+                        lugarVacio.disabled = true;
+                        lugarVacio.selected = true;
+                        const lugarDelDocente = element('option', `En la dirección del docente: ${lugarDocente}`);
+                        lugarDelDocente.value = 'docente';
+                        const otroLugar = element('option', 'En otra dirección');
+                        otroLugar.value = 'alumno';
+                        lugarSelect.append(lugarVacio, lugarDelDocente, otroLugar);
+                        lugarLabel.htmlFor = 'reserva-lugar';
+                        lugarSelect.id = 'reserva-lugar';
+                        const otraDireccionField = element('div');
+                        const otraDireccionLabel = element('label', 'Dirección de la clase');
+                        const otraDireccion = element('input');
+                        otraDireccion.type = 'text';
+                        otraDireccion.maxLength = 500;
+                        otraDireccion.hidden = true;
+                        otraDireccionLabel.htmlFor = 'reserva-otra-direccion';
+                        otraDireccion.id = 'reserva-otra-direccion';
+                        otraDireccionField.append(otraDireccionLabel, otraDireccion);
+                        lugarSelect.addEventListener('change', () => {
+                            otraDireccion.hidden = lugarSelect.value !== 'alumno';
+                            otraDireccion.required = lugarSelect.value === 'alumno';
+                        });
+                        ubicacionField.append(lugarLabel, lugarSelect, otraDireccionField);
+                    } else {
+                        const lugarLabel = element('label', 'Dirección donde será la clase');
+                        const lugarInput = element('input');
+                        lugarInput.type = 'text';
+                        lugarInput.maxLength = 500;
+                        lugarInput.required = true;
+                        lugarLabel.htmlFor = 'reserva-lugar';
+                        lugarInput.id = 'reserva-lugar';
+                        ubicacionField.append(lugarLabel, lugarInput);
+                    }
+                };
+                modalidadSelect.addEventListener('change', renderizarUbicacion);
+                formulario.append(materiaField, modalidadField, ubicacionField);
+                panel.append(formulario);
+
+                const opciones = element('div');
+                opciones.className = 'reserva-horarios';
+                panel.append(element('h3', 'Fechas y horarios disponibles'), opciones);
+                const bloques = contextoReserva.duracionMinutos / 30;
+                let cantidadOpciones = 0;
+                const botonesReserva: HTMLButtonElement[] = [];
+                for (let dia = 0; dia < 7; dia++) {
+                    const fecha = fechaPrimeraOcurrencia(contextoReserva.fechaInicio, dia);
+                    if (!fechaInicioMaxima || fecha > fechaInicioMaxima ||
+                        fecha < contextoReserva.fechaInicio) continue;
+                    let grupo: HTMLElement | undefined;
+                    for (let inicio = 0; inicio + bloques <= 48; inicio++) {
+                        const indice = dia * 48 + inicio;
+                        if (disponibilidadCoincidente?.slice(indice, indice + bloques) !== '1'.repeat(bloques)) continue;
+                        if (!grupo) {
+                            grupo = element('section');
+                            grupo.append(element('h4', formatoFechaCompleta(fecha)));
+                            opciones.append(grupo);
+                        }
+                        const fin = inicio + bloques;
+                        const hayPendiente = disponibilidadPendiente?.slice(indice, indice + bloques).includes('1') ?? false;
+                        const reservar = element('button',
+                            `${formatoHora(inicio * 30)}–${formatoHora(fin * 30)} · Reservar${hayPendiente ? ' (hay una solicitud pendiente)' : ''}`);
+                        reservar.type = 'button';
+                        reservar.className = `reserva-horario${hayPendiente ? ' pendiente' : ''}`;
+                        reservar.addEventListener('click', () => { void confirmarReserva(fecha, inicio, reservar); });
+                        botonesReserva.push(reservar);
+                        grupo.append(reservar);
+                        cantidadOpciones++;
+                    }
+                }
+                if (!cantidadOpciones) opciones.append(element('p', 'No hay inicios de clase disponibles para la duración elegida.'));
+                const confirmarReserva = async (fecha: string, inicioBloque: number, boton: HTMLButtonElement): Promise<void> => {
+                    if (!formulario.reportValidity()) return;
+                    const presencial = modalidadSelect.value === 'presencial';
+                    let ubicacion: string | null = null;
+                    if (presencial) {
+                        const lugarSelect = formulario.querySelector<HTMLSelectElement>('select#reserva-lugar');
+                        const direccionOtra = formulario.querySelector<HTMLInputElement>('#reserva-otra-direccion');
+                        const lugarInput = formulario.querySelector<HTMLInputElement>('input#reserva-lugar');
+                        if (lugarSelect && lugarSelect.value === 'docente') ubicacion = lugarDocente;
+                        else if (direccionOtra && !direccionOtra.hidden) ubicacion = direccionOtra.value.trim();
+                        else if (lugarInput && !lugarSelect) ubicacion = lugarInput.value.trim();
+                        if (!ubicacion) {
+                            estadoReserva.textContent = 'Indicá dónde será la clase presencial.';
+                            return;
+                        }
+                    } else if (modalidadSelect.value !== 'virtual') {
+                        estadoReserva.textContent = 'Elegí una modalidad para la clase.';
+                        return;
+                    }
+                    boton.disabled = true;
+                    estadoReserva.textContent = 'Enviando la solicitud…';
+                    try {
+                        const reserva = {
+                            docenteUsuario: docente.usuario,
+                            materia: materiaSelect.value,
+                            fechaInicio: fecha,
+                            horaInicio: formatoHora(inicioBloque * 30),
+                            duracionMinutos: contextoReserva.duracionMinutos,
+                            periodicidad: contextoReserva.periodicidad,
+                            presencial,
+                            ubicacion,
+                        } satisfies ReservaClaseRequest;
+                        const creada = await reservarClase(reserva);
+                        estadoReserva.textContent = `Solicitud enviada. La clase está ${creada.estado}.`;
+                        panel.remove();
+                        panelReserva = undefined;
+                        solicitar.disabled = true;
+                    } catch (error) {
+                        estadoReserva.textContent = error instanceof Error
+                            ? error.message : 'No se pudo enviar la solicitud de clase.';
+                        panel.remove();
+                        panelReserva = undefined;
+                        boton.disabled = false;
+                    }
+                };
+                estadoReserva.textContent = '';
+            } catch (error) {
+                if (detalle.isConnected) {
+                    estadoReserva.textContent = error instanceof Error
+                        ? error.message : 'No se pudieron cargar las opciones de reserva.';
+                    panel.remove();
+                    panelReserva = undefined;
+                }
+            } finally {
+                if (detalle.isConnected) solicitar.disabled = false;
+            }
+        }
     }
 
     function renderResults(target: HTMLUListElement, docentes: readonly DocenteBusqueda[]): void {
@@ -247,10 +472,13 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }));
     }
 
-    function renderHorarioResults(docentes: readonly DocenteBusquedaHorario[], duracionElegida: number): void {
+    function renderHorarioResults(
+        docentes: readonly DocenteBusquedaHorario[],
+        contextoReserva: ContextoReserva,
+    ): void {
         horarioResults.replaceChildren(...docentes.map(docente => {
             const item = element('li');
-            const alcanzaDuracion = docente.duracionDisponibleMinutos >= duracionElegida;
+            const alcanzaDuracion = docente.duracionDisponibleMinutos >= contextoReserva.duracionMinutos;
             const detalleDuracion = element('span', alcanzaDuracion
                 ? `Duración de clase: ${formatoDuracion(docente.duracionDisponibleMinutos)} (alcanza lo elegido)`
                 : `Duración máxima: ${formatoDuracion(docente.duracionDisponibleMinutos)} (menor a lo elegido)`);
@@ -262,6 +490,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             verDocente.type = 'button';
             verDocente.onclick = () => mostrarDetalleDocente(
                 docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
+                contextoReserva,
             );
             item.append(verDocente);
             return item;
@@ -495,7 +724,11 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 return;
             }
             horarioStatus.textContent = `Se encontraron ${response.docentes.length} docentes compatibles.`;
-            renderHorarioResults(response.docentes, duracionMinutos);
+            renderHorarioResults(response.docentes, {
+                fechaInicio: fechaInicioElegida,
+                duracionMinutos,
+                periodicidad,
+            });
         } catch (error) {
             horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda por horario.';
         } finally {

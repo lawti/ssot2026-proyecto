@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -121,6 +121,28 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
     const query = new URLSearchParams({q});
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+}
+function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
+    return typeof value === 'object' && value !== null && 'direccion' in value &&
+        (typeof value.direccion === 'string' || value.direccion === null);
+}
+export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
+    const response: unknown = await (await request(
+        `/api/alumnos/docentes/${encodeURIComponent(usuario)}/reserva`,
+    )).json();
+    if (!esDocenteReservaResponse(response)) throw new Error('El servidor devolvió datos de docente inválidos.');
+    return response;
+}
+function esReservaClaseResponse(value: unknown): value is ReservaClaseResponse {
+    return typeof value === 'object' && value !== null &&
+        'clase' in value && typeof value.clase === 'string' &&
+        'estado' in value && value.estado === 'pendiente' &&
+        'estadoParticipante' in value && value.estadoParticipante === 'aceptado';
+}
+export async function reservarClase(reserva: ReservaClaseRequest): Promise<ReservaClaseResponse> {
+    const response: unknown = await (await request('/api/alumnos/reservas', 'POST', reserva)).json();
+    if (!esReservaClaseResponse(response)) throw new Error('El servidor devolvió una confirmación de reserva inválida.');
+    return response;
 }
 export async function buscarDocentesPorHorario(
     disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
