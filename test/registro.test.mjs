@@ -11,7 +11,8 @@ const password = 'una-contrasena-larga';
 const usuario = {usuario: 'Sofia.Lopez', nombre: 'Sofía', apellido: 'López', email: 'sofia@ejemplo.com', telefono: null,
     fecha_nacimiento: '2008-05-14', contrasena: password};
 const alumno = {rol: 'alumno', usuario, perfil: {nivel_academico: 'secundario'}};
-const docente = {rol: 'docente', usuario: {...usuario, usuario: 'pia.rios'}, perfil: {disponibilidad: null, descripcion: null}};
+const docente = {rol: 'docente', usuario: {...usuario, usuario: 'pia.rios'},
+    perfil: {disponibilidad: null, descripcion: null, direccion: null}};
 
 // `fail` lets a test make one INSERT throw, as the database would; it returns the error code
 async function start(t, fail, catalogo = ['Álgebra', 'Física']) {
@@ -74,7 +75,7 @@ test('the registration form fields come from the SSOT, without what the server a
     assert.deepEqual(names(campos.usuario), ['usuario', 'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'contrasena']);
     assert.deepEqual(Object.keys(campos.perfiles), ['alumno', 'docente']);
     assert.deepEqual(names(campos.perfiles.alumno), ['nivel_academico']);
-    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion']);
+    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion', 'direccion']);
     assert.deepEqual(campos.eligenMaterias, ['docente']);
     assert.deepEqual(campos.perfiles.alumno[0].constraints.options, ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro']);
     assert.equal(campos.usuario.at(-1).type, 'password');
@@ -102,11 +103,13 @@ test('an alumno registers with the user and the subtype row in one transaction, 
     assert.deepEqual(await me.json(), body.user);
 });
 
-test('a docente can register without availability or description yet', async t => {
+test('a docente can register without availability, description or address yet', async t => {
     const {request, inserted} = await start(t);
     const response = await request('/api/registro', 'POST', docente);
     assert.equal(response.status, 201);
-    assert.deepEqual(inserted('docentes'), {id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null});
+    assert.deepEqual(inserted('docentes'), {
+        id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null,
+    });
     assert.equal(inserted('alumnos'), undefined);
 });
 

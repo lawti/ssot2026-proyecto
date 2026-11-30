@@ -355,6 +355,8 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
         '/api/alumnos/docentes?q=Ada',
         '/api/alumnos/docentes/horarios/configuracion',
         `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}&duracion=30`,
+        '/api/alumnos/docentes/ffg/reserva',
+        '/api/alumnos/reservas',
     ]) {
         const response = await request(path);
         assert.equal(response.status, 403);
@@ -363,6 +365,83 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
         assert.ok(calls[0].sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"'));
         calls.length = 0;
     }
+});
+
+test('alumnos can retrieve the selected teacher address', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        return {rows: [{direccion: 'Calle 123'}], rowCount: 1};
+    });
+    const response = await request('/api/alumnos/docentes/pia.rios/reserva');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {direccion: 'Calle 123'});
+    assert.deepEqual(calls.at(-1).values, ['pia.rios']);
+    assert.match(calls.at(-1).sql, /docente\."direccion" AS direccion/);
+});
+
+test('class reservation rechecks availability in its transaction before inserting', async t => {
+    const fechaInicio = Temporal.Now.plainDateISO().add({days: 1}).toString();
+    const fecha = Temporal.PlainDate.from(fechaInicio);
+    const disponibilidad = mascaraHorario(fecha.dayOfWeek - 1, 36, 2);
+    const requestBody = {
+        docenteUsuario: 'pia.rios',
+        materia: 'Álgebra',
+        fechaInicio,
+        horaInicio: '18:00',
+        duracionMinutos: 60,
+        periodicidad: {intervaloSemanas: 2, repeticiones: 4},
+        presencial: false,
+        ubicacion: null,
+    };
+    async function reservar(reglas) {
+        const statements = [];
+        const connect = async () => ({
+            async query(sql, values) {
+                statements.push({sql, values});
+                if (sql.includes('FOR UPDATE OF docente')) {
+                    return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+                }
+                if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
+                if (sql.includes('AS "fechaInicio"')) return {rows: reglas, rowCount: reglas.length};
+                return {rows: [], rowCount: 1};
+            },
+            release() {},
+        });
+        const {request} = await start(t, async sql => {
+            if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+                return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+            }
+            throw new Error(`Consulta inesperada fuera de la transacción: ${sql}`);
+        }, connect);
+        const response = await request('/api/alumnos/reservas', 'POST', requestBody);
+        return {response, statements};
+    }
+
+    const reservada = await reservar([]);
+    assert.equal(reservada.response.status, 201, JSON.stringify(await reservada.response.clone().json()));
+    const body = await reservada.response.json();
+    assert.match(body.clase, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(body, {clase: body.clase, estado: 'pendiente', estadoParticipante: 'aceptado'});
+    const inicio = reservada.statements.findIndex(({sql}) => sql === 'BEGIN');
+    const bloqueo = reservada.statements.findIndex(({sql}) => sql.includes('FOR UPDATE OF docente'));
+    const verificacion = reservada.statements.findIndex(({sql}) => sql.includes('AS "fechaInicio"'));
+    const primeraInsercion = reservada.statements.findIndex(({sql}) => sql.startsWith('INSERT INTO'));
+    assert.ok(inicio < bloqueo && bloqueo < verificacion && verificacion < primeraInsercion);
+    assert.ok(reservada.statements.find(({sql}) => sql.includes('"ssot"."clases"') && sql.startsWith('INSERT')).values.includes('pendiente'));
+    assert.ok(reservada.statements.find(({sql}) => sql.includes('"ssot"."participantes"') && sql.startsWith('INSERT')).values.includes('aceptado'));
+    assert.equal(reservada.statements.at(-1).sql, 'COMMIT');
+
+    const ocupada = await reservar([{
+        docente: 'docente-1', estado: 'aceptada', fechaInicio, horaInicio: '18:00', horaFin: '19:00',
+        intervalo: 1, repeticiones: null, cancelaciones: [],
+    }]);
+    assert.equal(ocupada.response.status, 409);
+    assert.ok(!ocupada.statements.some(({sql}) => sql.startsWith('INSERT INTO')));
+    assert.equal(ocupada.statements.at(-1).sql, 'ROLLBACK');
 });
 
 test('alumnos receive the backend date configuration and search periodic schedules', async t => {
