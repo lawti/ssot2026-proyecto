@@ -13,7 +13,7 @@ const primeraVisible = 16; // la grilla abre mostrando las 08:00
 
 const hora = (slot: number): string => `${String(Math.floor(slot / 2)).padStart(2, '0')}:${slot % 2 ? '30' : '00'}`;
 type OpcionesGrilla =
-    | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean}
+    | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean; disponibilidadPendiente?: string}
     | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig; soloLectura?: false};
 
 // las franjas de un día, como "09:00–13:00, 16:00–21:00"
@@ -56,8 +56,14 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     const marcados = [...(value?.length === largoDisponibilidad ? value : '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
     const seleccionarBloques = opciones.seleccionarBloques ?? false;
     const soloLectura = opciones.soloLectura ?? false;
+    const disponibilidadPendiente = 'disponibilidadPendiente' in opciones ? opciones.disponibilidadPendiente : undefined;
+    if (disponibilidadPendiente !== undefined &&
+        (disponibilidadPendiente.length !== largoDisponibilidad || !/^[01]{336}$/.test(disponibilidadPendiente))) {
+        throw new RangeError('La máscara de disponibilidad pendiente es inválida.');
+    }
+    const pendientes = [...(disponibilidadPendiente ?? '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
     const ayuda = element('p', soloLectura
-        ? 'En verde se muestran los horarios que coinciden con lo que pediste.'
+        ? 'En verde se muestran los horarios compatibles; en amarillo, los que coinciden con una clase pendiente.'
         : seleccionarBloques
         ? 'Cada casilla es un posible inicio. Hacé clic o arrastrá para marcar bloques de la duración elegida; el área clara muestra lo que se va a marcar. Con el teclado: flechas para moverte y espacio o Enter para marcar.'
         : 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.');
@@ -83,7 +89,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
             const indice = dia * porDia + slot;
             celda.dataset['slot'] = String(indice);
             celda.setAttribute('role', 'gridcell');
-            celda.setAttribute('aria-label', `${diasLargos[dia]} ${hora(slot)}`);
+            celda.setAttribute('aria-label', `${diasLargos[dia]} ${hora(slot)}${pendientes[indice] ? ', coincide con una clase pendiente' : ''}`);
             celdas[indice] = celda;
         });
     }
@@ -93,6 +99,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
         celdas[indice]!.setAttribute('aria-selected', String(valor));
     };
     marcados.forEach((valor, indice) => pintar(indice, valor));
+    pendientes.forEach((valor, indice) => celdas[indice]!.classList.toggle('pendiente', valor));
 
     let bloquesPorClase = opciones.seleccionarBloques
         ? bloquesDesdeMinutos(opciones.duracionMinutos, opciones.duracionClaseConfig) : 1;

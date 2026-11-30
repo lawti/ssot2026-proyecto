@@ -1,4 +1,5 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario} from '../backend/browser-contract.js';
+import type {PeriodicidadClase} from '../backend/browser-contract.js';
 import {buscarDocentes, buscarDocentesPorHorario, obtenerDuracionClaseConfig, registroMaterias} from './api.js';
 import {element} from './dom.js';
 import {crearGrilla, type Grilla} from './disponibilidad.js';
@@ -7,6 +8,11 @@ import {crearSelectorMaterias} from './selector-materias.js';
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
 const maximoSugerencias = 3;
+const sumarDiasIso = (fechaIso: string, dias: number): string => {
+    const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
+    fecha.setUTCDate(fecha.getUTCDate() + dias);
+    return fecha.toISOString().slice(0, 10);
+};
 const nombreVisible = (docente: DocenteBusqueda): string =>
     `${docente.nombre} ${docente.apellido} (${docente.usuario})`;
 const formatoDuracion = (minutos: number): string => {
@@ -51,6 +57,51 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     const horarioSection = element('section');
     const horarioTitle = element('h2', 'Buscar por horario');
     const horarioForm = element('form');
+    const fechaInicioField = element('div');
+    fechaInicioField.className = 'field';
+    const fechaInicioLabel = element('span', 'Fecha de inicio');
+    fechaInicioLabel.id = 'docente-date-start-label';
+    fechaInicioLabel.className = 'field-label';
+    const fechaInicio = element('input');
+    fechaInicio.type = 'hidden';
+    fechaInicio.id = 'docente-date-start';
+    fechaInicio.name = 'fechaInicio';
+    fechaInicio.disabled = true;
+    const elegirFecha = element('button', 'Elegir fecha');
+    elegirFecha.type = 'button';
+    elegirFecha.disabled = true;
+    elegirFecha.setAttribute('aria-haspopup', 'dialog');
+    elegirFecha.setAttribute('aria-label', 'Elegir fecha de inicio');
+    const calendarioDialog = element('dialog');
+    calendarioDialog.className = 'fecha-calendario-dialog';
+    const encabezadoCalendario = element('div');
+    encabezadoCalendario.className = 'fecha-calendario-encabezado';
+    const mesAnterior = element('button', '‹');
+    mesAnterior.type = 'button';
+    mesAnterior.setAttribute('aria-label', 'Mes anterior');
+    const tituloMes = element('h2');
+    tituloMes.id = 'docente-calendar-month';
+    const mesSiguiente = element('button', '›');
+    mesSiguiente.type = 'button';
+    mesSiguiente.setAttribute('aria-label', 'Mes siguiente');
+    encabezadoCalendario.append(mesAnterior, tituloMes, mesSiguiente);
+    const tablaCalendario = element('table');
+    tablaCalendario.className = 'fecha-calendario-grilla';
+    tablaCalendario.setAttribute('role', 'grid');
+    const filaDiasCalendario = tablaCalendario.createTHead().insertRow();
+    for (const dia of ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']) {
+        filaDiasCalendario.append(element('th', dia));
+    }
+    const cuerpoCalendario = tablaCalendario.createTBody();
+    const cerrarCalendario = element('button', 'Cerrar');
+    cerrarCalendario.type = 'button';
+    cerrarCalendario.className = 'fecha-calendario-cerrar';
+    calendarioDialog.setAttribute('aria-labelledby', tituloMes.id);
+    calendarioDialog.append(encabezadoCalendario, tablaCalendario, cerrarCalendario);
+    fechaInicioField.append(fechaInicioLabel, elegirFecha, fechaInicio, calendarioDialog);
+    let fechaInicioMinima = '';
+    let fechaInicioMaxima = '';
+    let mesCalendario = '';
     const duracionField = element('div');
     duracionField.className = 'field';
     const duracionLabel = element('label', 'Duración de clase');
@@ -59,6 +110,46 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     duracion.disabled = true;
     duracionLabel.htmlFor = duracion.id;
     duracionField.append(duracionLabel, duracion);
+    const intervaloField = element('div');
+    intervaloField.className = 'field';
+    const intervaloLabel = element('label', 'Repetir cada cuántas semanas');
+    const intervaloSemanas = element('input');
+    intervaloSemanas.type = 'number';
+    intervaloSemanas.id = 'docente-interval-weeks';
+    intervaloSemanas.name = 'intervaloSemanas';
+    intervaloSemanas.min = '1';
+    intervaloSemanas.max = '2147483647';
+    intervaloSemanas.step = '1';
+    intervaloSemanas.value = '1';
+    intervaloSemanas.required = true;
+    intervaloSemanas.disabled = true;
+    intervaloLabel.htmlFor = intervaloSemanas.id;
+    intervaloField.append(intervaloLabel, intervaloSemanas);
+    const repeticionesField = element('div');
+    repeticionesField.className = 'field';
+    const repeticionesLabel = element('label', 'Cantidad total de encuentros');
+    const repeticiones = element('input');
+    repeticiones.type = 'number';
+    repeticiones.id = 'docente-repetitions';
+    repeticiones.name = 'repeticiones';
+    repeticiones.min = '1';
+    repeticiones.max = '2147483647';
+    repeticiones.step = '1';
+    repeticiones.value = '1';
+    repeticiones.required = true;
+    repeticiones.disabled = true;
+    repeticionesLabel.htmlFor = repeticiones.id;
+    repeticionesField.append(repeticionesLabel, repeticiones);
+    const sinFinField = element('div');
+    sinFinField.className = 'field';
+    const sinFin = element('input');
+    sinFin.type = 'checkbox';
+    sinFin.id = 'docente-no-end';
+    sinFin.name = 'sinFin';
+    sinFin.disabled = true;
+    const sinFinLabel = element('label', 'Sin fecha de fin');
+    sinFinLabel.htmlFor = sinFin.id;
+    sinFinField.append(sinFin, sinFinLabel);
     const grillaContainer = element('div');
     let grilla: Grilla | undefined;
     const horarioActions = element('div');
@@ -85,7 +176,10 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             horarioStatus.textContent = '';
         },
     );
-    horarioForm.append(selectorMaterias.elemento, duracionField, grillaContainer, horarioActions);
+    horarioForm.append(
+        selectorMaterias.elemento, fechaInicioField, duracionField, intervaloField,
+        repeticionesField, sinFinField, grillaContainer, horarioActions,
+    );
     horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
     let suggestionTimer: number | undefined;
     let requestGeneration = 0;
@@ -95,7 +189,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         suggestionTimer = undefined;
     }
 
-    function mostrarDetalleDocente(docente: DocenteBusqueda, disponibilidadCoincidente?: string): void {
+    function mostrarDetalleDocente(
+        docente: DocenteBusqueda, disponibilidadCoincidente?: string, disponibilidadPendiente?: string,
+    ): void {
         const detalle = element('section');
         detalle.className = 'docente-detalle';
         const volver = element('button', 'Volver a resultados');
@@ -120,7 +216,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         let grilla: Grilla | undefined;
         if (disponibilidadCoincidente !== undefined) {
             detalle.append(element('h2', 'Coincidencia de horarios'));
-            grilla = crearGrilla(disponibilidadCoincidente, {soloLectura: true});
+            grilla = crearGrilla(disponibilidadCoincidente, disponibilidadPendiente === undefined
+                ? {soloLectura: true}
+                : {soloLectura: true, disponibilidadPendiente});
             detalle.append(grilla.elemento);
         }
 
@@ -162,7 +260,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             item.append(encabezado);
             const verDocente = element('button', 'Ver docente');
             verDocente.type = 'button';
-            verDocente.onclick = () => mostrarDetalleDocente(docente, docente.disponibilidadCoincidente);
+            verDocente.onclick = () => mostrarDetalleDocente(
+                docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
+            );
             item.append(verDocente);
             return item;
         }));
@@ -265,6 +365,86 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         horarioResults.replaceChildren();
         horarioStatus.textContent = '';
     });
+    const invalidarBusquedaHorario = (): void => {
+        generacionBusquedaHorario++;
+        horarioResults.replaceChildren();
+        horarioStatus.textContent = '';
+    };
+    const formatoFechaCompleta = (fechaIso: string): string =>
+        new Intl.DateTimeFormat('es-AR', {dateStyle: 'full', timeZone: 'UTC'})
+            .format(new Date(`${fechaIso}T00:00:00.000Z`));
+    const mesConDesplazamiento = (mes: string, desplazamiento: number): string => {
+        const [yearText, monthText] = mes.split('-');
+        const fecha = new Date(Date.UTC(Number(yearText), Number(monthText) - 1 + desplazamiento, 1));
+        return `${fecha.getUTCFullYear()}-${String(fecha.getUTCMonth() + 1).padStart(2, '0')}`;
+    };
+    const renderizarCalendario = (): void => {
+        if (!mesCalendario || !fechaInicioMinima || !fechaInicioMaxima) return;
+        const [yearText, monthText] = mesCalendario.split('-');
+        const year = Number(yearText);
+        const month = Number(monthText);
+        const primerDiaMes = new Date(Date.UTC(year, month - 1, 1));
+        tituloMes.textContent = new Intl.DateTimeFormat('es-AR', {
+            month: 'long', year: 'numeric', timeZone: 'UTC',
+        }).format(primerDiaMes);
+        mesAnterior.disabled = mesCalendario <= fechaInicioMinima.slice(0, 7);
+        mesSiguiente.disabled = mesCalendario >= fechaInicioMaxima.slice(0, 7);
+        cuerpoCalendario.replaceChildren();
+
+        const desplazamiento = (primerDiaMes.getUTCDay() + 6) % 7;
+        const diasDelMes = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const filas = Math.ceil((desplazamiento + diasDelMes) / 7);
+        for (let fila = 0; fila < filas; fila++) {
+            const tr = cuerpoCalendario.insertRow();
+            for (let columna = 0; columna < 7; columna++) {
+                const dia = fila * 7 + columna - desplazamiento + 1;
+                const celda = tr.insertCell();
+                celda.setAttribute('role', 'gridcell');
+                if (dia < 1 || dia > diasDelMes) {
+                    celda.setAttribute('aria-hidden', 'true');
+                    continue;
+                }
+                const fechaIso = `${mesCalendario}-${String(dia).padStart(2, '0')}`;
+                const fecha = element('button', String(dia));
+                fecha.type = 'button';
+                fecha.dataset['fecha'] = fechaIso;
+                fecha.disabled = fechaIso < fechaInicioMinima || fechaIso > fechaInicioMaxima;
+                fecha.setAttribute('aria-label', formatoFechaCompleta(fechaIso));
+                fecha.setAttribute('aria-pressed', String(fechaIso === fechaInicio.value));
+                fecha.addEventListener('click', () => {
+                    fechaInicio.value = fechaIso;
+                    elegirFecha.textContent = formatoFechaCompleta(fechaIso);
+                    elegirFecha.setAttribute('aria-label', `Fecha de inicio: ${formatoFechaCompleta(fechaIso)}. Cambiar fecha.`);
+                    calendarioDialog.close();
+                    invalidarBusquedaHorario();
+                    elegirFecha.focus();
+                });
+                celda.append(fecha);
+            }
+        }
+    };
+    elegirFecha.addEventListener('click', () => {
+        renderizarCalendario();
+        calendarioDialog.showModal();
+        calendarioDialog.querySelector<HTMLButtonElement>(`button[data-fecha="${fechaInicio.value}"]`)?.focus();
+    });
+    mesAnterior.addEventListener('click', () => {
+        mesCalendario = mesConDesplazamiento(mesCalendario, -1);
+        renderizarCalendario();
+    });
+    mesSiguiente.addEventListener('click', () => {
+        mesCalendario = mesConDesplazamiento(mesCalendario, 1);
+        renderizarCalendario();
+    });
+    cerrarCalendario.addEventListener('click', () => calendarioDialog.close());
+    calendarioDialog.addEventListener('close', () => elegirFecha.focus());
+    intervaloSemanas.addEventListener('input', invalidarBusquedaHorario);
+    repeticiones.addEventListener('input', invalidarBusquedaHorario);
+    sinFin.addEventListener('change', () => {
+        repeticiones.disabled = sinFin.checked;
+        if (!sinFin.checked && !repeticiones.value) repeticiones.value = '1';
+        invalidarBusquedaHorario();
+    });
 
     async function searchBySchedule(): Promise<void> {
         if (!grilla) return;
@@ -272,18 +452,44 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         const disponibilidad = grilla.valor();
         const duracionMinutos = Number(duracion.value);
         const materias = selectorMaterias.elegidas();
+        const fechaInicioElegida = fechaInicio.value;
+        const intervaloElegido = Number(intervaloSemanas.value);
+        const repeticionesElegidas = sinFin.checked ? null : Number(repeticiones.value);
         horarioResults.replaceChildren();
+        if (!fechaInicioElegida || fechaInicioElegida < fechaInicioMinima || fechaInicioElegida > fechaInicioMaxima) {
+            horarioStatus.textContent = 'Elegí una fecha de inicio válida dentro del calendario disponible.';
+            elegirFecha.focus();
+            return;
+        }
+        if (!intervaloSemanas.checkValidity()) {
+            horarioStatus.textContent = 'Elegí un intervalo válido en semanas.';
+            intervaloSemanas.focus();
+            return;
+        }
+        if (!sinFin.checked && !repeticiones.checkValidity()) {
+            horarioStatus.textContent = 'Elegí una cantidad válida de encuentros.';
+            repeticiones.focus();
+            return;
+        }
         if (grilla.vacia()) {
             horarioStatus.textContent = 'Marcá al menos una casilla del calendario para buscar.';
             return;
         }
 
+        const periodicidad: PeriodicidadClase = {
+            intervaloSemanas: intervaloElegido,
+            repeticiones: repeticionesElegidas,
+        };
         buscarHorario.disabled = true;
         horarioStatus.textContent = 'Buscando docentes con esos horarios…';
         try {
-            const response = await buscarDocentesPorHorario(disponibilidad, duracionMinutos, materias);
+            const response = await buscarDocentesPorHorario(
+                disponibilidad, duracionMinutos, materias, periodicidad, fechaInicioElegida,
+            );
             if (generation !== generacionBusquedaHorario || grilla.valor() !== disponibilidad ||
-                Number(duracion.value) !== duracionMinutos) return;
+                Number(duracion.value) !== duracionMinutos || fechaInicio.value !== fechaInicioElegida ||
+                Number(intervaloSemanas.value) !== intervaloElegido ||
+                (sinFin.checked ? null : Number(repeticiones.value)) !== repeticionesElegidas) return;
             if (!response.docentes.length) {
                 horarioStatus.textContent = 'No hay docentes disponibles en los horarios marcados.';
                 return;
@@ -305,6 +511,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     async function loadScheduleOptions(): Promise<void> {
         try {
             const config = await obtenerDuracionClaseConfig();
+            fechaInicioMinima = sumarDiasIso(config.fechaHoy, 1);
+            fechaInicioMaxima = sumarDiasIso(config.fechaHoy, config.semanasVisibles * 7);
+            mesCalendario = fechaInicioMinima.slice(0, 7);
+            fechaInicio.value = fechaInicioMinima;
+            elegirFecha.textContent = formatoFechaCompleta(fechaInicioMinima);
+            elegirFecha.setAttribute('aria-label', `Fecha de inicio: ${formatoFechaCompleta(fechaInicioMinima)}. Cambiar fecha.`);
             for (let minutos = config.minimoMinutos; minutos <= config.maximoMinutos; minutos += config.pasoMinutos) {
                 const opcion = element('option', formatoDuracion(minutos));
                 opcion.value = String(minutos);
@@ -318,7 +530,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             });
             grillaContainer.replaceChildren(grilla.elemento);
             horarioActions.insertBefore(grilla.limpiar, buscarHorario);
+            fechaInicio.disabled = false;
+            elegirFecha.disabled = false;
             duracion.disabled = false;
+            intervaloSemanas.disabled = false;
+            repeticiones.disabled = false;
+            sinFin.disabled = false;
             buscarHorario.disabled = false;
             horarioStatus.textContent = '';
         } catch (error) {

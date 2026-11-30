@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DuracionClaseConfig, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -124,24 +124,33 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
 }
 export async function buscarDocentesPorHorario(
     disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
+    periodicidad?: PeriodicidadClase, fechaInicio?: string,
 ): Promise<DocentesBusquedaHorarioResponse> {
     const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
     for (const materia of materias) query.append('materia', materia);
+    if (periodicidad) {
+        query.set('intervaloSemanas', String(periodicidad.intervaloSemanas));
+        query.set('repeticiones', periodicidad.repeticiones === null ? 'null' : String(periodicidad.repeticiones));
+    }
+    if (fechaInicio) query.set('fechaInicio', fechaInicio);
     return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaHorarioResponse>;
 }
-function esDuracionClaseConfig(value: unknown): value is DuracionClaseConfig {
+function esDuracionClaseConfig(value: unknown): value is ConfiguracionBusquedaHorario {
     if (typeof value !== 'object' || value === null ||
-        !('minimoMinutos' in value) || !('maximoMinutos' in value) || !('pasoMinutos' in value)) return false;
-    const {minimoMinutos, maximoMinutos, pasoMinutos} = value;
+        !('minimoMinutos' in value) || !('maximoMinutos' in value) || !('pasoMinutos' in value) ||
+        !('fechaHoy' in value) || !('semanasVisibles' in value)) return false;
+    const {minimoMinutos, maximoMinutos, pasoMinutos, fechaHoy, semanasVisibles} = value;
     const esEnteroSeguro = (numero: unknown): numero is number =>
         typeof numero === 'number' && Number.isSafeInteger(numero);
     return esEnteroSeguro(minimoMinutos) && esEnteroSeguro(maximoMinutos) &&
         esEnteroSeguro(pasoMinutos) && minimoMinutos > 0 && maximoMinutos >= minimoMinutos &&
-        pasoMinutos > 0 && minimoMinutos % pasoMinutos === 0 && (maximoMinutos - minimoMinutos) % pasoMinutos === 0;
+        pasoMinutos > 0 && minimoMinutos % pasoMinutos === 0 && (maximoMinutos - minimoMinutos) % pasoMinutos === 0 &&
+        typeof fechaHoy === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaHoy) && !fechaHoy.startsWith('0000') &&
+        esEnteroSeguro(semanasVisibles) && semanasVisibles > 0;
 }
-export async function obtenerDuracionClaseConfig(): Promise<DuracionClaseConfig> {
+export async function obtenerDuracionClaseConfig(): Promise<ConfiguracionBusquedaHorario> {
     const config: unknown = await (await request('/api/alumnos/docentes/horarios/configuracion')).json();
-    if (!esDuracionClaseConfig(config)) throw new Error('El servidor devolvió una configuración de duración inválida.');
+    if (!esDuracionClaseConfig(config)) throw new Error('El servidor devolvió una configuración de búsqueda inválida.');
     return config;
 }
 // el alta deja la sesión iniciada, igual que login()
