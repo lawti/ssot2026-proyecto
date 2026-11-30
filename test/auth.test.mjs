@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
+import {Temporal} from '@js-temporal/polyfill';
 import {SignJWT, decodeJwt} from 'jose';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
@@ -39,6 +40,40 @@ async function start(t, query = async sql => sql.startsWith('WITH stats') ? enti
             ...(body === undefined ? {} : {body: JSON.stringify(body)}),
         }),
     };
+}
+
+function mascaraHorario(dia, bloque, cantidad = 1) {
+    const mascara = new Array(336).fill('0');
+    for (let offset = 0; offset < cantidad; offset++) mascara[dia * 48 + bloque + offset] = '1';
+    return mascara.join('');
+}
+
+async function buscarPorHorarioMockeado(t, {fechaInicio, disponibilidad, intervaloSemanas, repeticiones, reglas = [], duracion = 30}) {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        if (sql.includes('WITH candidatos AS')) {
+            return {rows: [{
+                idDocente: 'docente-1', usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace',
+                descripcion: null, materias: ['Álgebra'],
+                disponibilidadCoincidente: disponibilidad, duracionDisponibleMinutos: duracion,
+            }], rowCount: 1};
+        }
+        if (sql.includes('AS "fechaInicio"')) return {rows: reglas, rowCount: reglas.length};
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    });
+    const query = new URLSearchParams({
+        fechaInicio,
+        disponibilidad,
+        duracion: String(duracion),
+        intervaloSemanas: String(intervaloSemanas),
+        repeticiones: String(repeticiones),
+    });
+    const response = await request(`/api/alumnos/docentes/horarios?${query}`);
+    return {response, calls};
 }
 
 test('passwords are salted, verifiable and never stored as plaintext; recovery codes have 128 random bits', async () => {
@@ -330,34 +365,49 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
     }
 });
 
-test('alumnos can search docentes by class duration and receive the validated duration configuration', async t => {
+test('alumnos receive the backend date configuration and search periodic schedules', async t => {
     const calls = [];
     const {request} = await start(t, async (sql, values) => {
         calls.push({sql, values});
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{
-            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
-            disponibilidadCoincidente: `1${'0'.repeat(335)}`, duracionDisponibleMinutos: 90,
-        }], rowCount: 1};
+        if (sql.includes('WITH candidatos AS')) {
+            return {rows: [{
+                idDocente: 'docente-1', usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace',
+                descripcion: null, materias: ['Álgebra'],
+                disponibilidadCoincidente: `111${'0'.repeat(333)}`, duracionDisponibleMinutos: 90,
+            }], rowCount: 1};
+        }
+        if (sql.includes('AS "fechaInicio"')) return {rows: [], rowCount: 0};
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
     });
     const configResponse = await request('/api/alumnos/docentes/horarios/configuracion');
     assert.equal(configResponse.status, 200);
-    assert.deepEqual(await configResponse.json(), {minimoMinutos: 30, maximoMinutos: 240, pasoMinutos: 30});
+    const config = await configResponse.json();
+    assert.deepEqual(config, {
+        minimoMinutos: 30, maximoMinutos: 240, pasoMinutos: 30,
+        fechaHoy: Temporal.Now.plainDateISO().toString(), semanasVisibles: 2,
+    });
 
-    const disponibilidad = `1${'0'.repeat(335)}`;
-    const response = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=90`);
+    const fechaInicio = Temporal.PlainDate.from(config.fechaHoy).add({days: 1}).toString();
+    const disponibilidad = `111${'0'.repeat(333)}`;
+    const query = new URLSearchParams({
+        fechaInicio, disponibilidad, duracion: '90', intervaloSemanas: '2', repeticiones: '8',
+    });
+    const response = await request(`/api/alumnos/docentes/horarios?${query}`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
         docentes: [{
             usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
-            disponibilidadCoincidente: disponibilidad, duracionDisponibleMinutos: 90,
+            disponibilidadCoincidente: disponibilidad, disponibilidadPendiente: '0'.repeat(336),
+            duracionDisponibleMinutos: 90,
         }],
     });
 
     const search = calls.find(({sql}) => sql.includes('WITH candidatos AS'));
     assert.ok(search);
+    assert.match(search.sql, /"idDocente"/);
     assert.match(search.sql, /::bit\(336\) & \$1::bit\(336\)/);
     assert.match(search.sql, /bit_count\(\(docente\."disponibilidad"::bit\(336\) & \$1::bit\(336\)\)\) > 0/);
     assert.match(search.sql, /generate_series\(0, 336 - \$2::integer\)/);
@@ -371,8 +421,14 @@ test('alumnos can search docentes by class duration and receive the validated du
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
     assert.deepEqual(search.values, [disponibilidad, 3, []]);
+    const classRules = calls.find(({sql}) => sql.includes('AS "fechaInicio"'));
+    assert.ok(classRules);
+    assert.match(classRules.sql, /IN \('aceptada', 'pendiente'\)/);
+    assert.deepEqual(classRules.values, [['docente-1']]);
 
-    const filteredQuery = new URLSearchParams({disponibilidad, duracion: '90'});
+    const filteredQuery = new URLSearchParams({
+        fechaInicio, disponibilidad, duracion: '90', intervaloSemanas: '2', repeticiones: '8',
+    });
     filteredQuery.append('materia', 'Álgebra');
     filteredQuery.append('materia', 'Física');
     const filtered = await request(`/api/alumnos/docentes/horarios?${filteredQuery}`);
@@ -382,20 +438,99 @@ test('alumnos can search docentes by class duration and receive the validated du
     assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física']]);
 
     for (const duracion of ['29', '241', '45', 'abc']) {
-        const invalid = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=${duracion}`);
+        const invalidQuery = new URLSearchParams({
+            fechaInicio, disponibilidad, duracion, intervaloSemanas: '2', repeticiones: '8',
+        });
+        const invalid = await request(`/api/alumnos/docentes/horarios?${invalidQuery}`);
         assert.equal(invalid.status, 400, `duracion=${duracion}`);
         assert.deepEqual(await invalid.json(), {error: 'Duración de clase inválida.'});
     }
-    const invalidSchedule = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'x'.repeat(336)}&duracion=90`);
+    const invalidScheduleQuery = new URLSearchParams({
+        fechaInicio, disponibilidad: 'x'.repeat(336), duracion: '90', intervaloSemanas: '2', repeticiones: '8',
+    });
+    const invalidSchedule = await request(`/api/alumnos/docentes/horarios?${invalidScheduleQuery}`);
     assert.equal(invalidSchedule.status, 400);
     assert.deepEqual(await invalidSchedule.json(), {error: 'Horario de búsqueda inválido.'});
-    const invalidMateria = await request(`/api/alumnos/docentes/horarios?disponibilidad=${disponibilidad}&duracion=90&materia=`);
+    const invalidMateriaQuery = new URLSearchParams({
+        fechaInicio, disponibilidad, duracion: '90', intervaloSemanas: '2', repeticiones: '8', materia: '',
+    });
+    const invalidMateria = await request(`/api/alumnos/docentes/horarios?${invalidMateriaQuery}`);
     assert.equal(invalidMateria.status, 400);
     assert.deepEqual(await invalidMateria.json(), {error: 'Materias de búsqueda inválidas.'});
+
+    const hoy = Temporal.PlainDate.from(config.fechaHoy);
+    for (const fecha of [hoy.toString(), hoy.subtract({days: 1}).toString(), '2026-02-31']) {
+        const invalidDateQuery = new URLSearchParams({
+            fechaInicio: fecha, disponibilidad, duracion: '90', intervaloSemanas: '2', repeticiones: '8',
+        });
+        const invalidDate = await request(`/api/alumnos/docentes/horarios?${invalidDateQuery}`);
+        assert.equal(invalidDate.status, 400);
+        assert.deepEqual(await invalidDate.json(), {
+            error: fecha === '2026-02-31' ? 'Fecha de inicio inválida.' : 'La fecha de inicio debe ser posterior a hoy.',
+        });
+    }
+    for (const [intervaloSemanas, repeticiones] of [['0', '8'], ['2', '0'], ['2', 'infinito']]) {
+        const invalidPeriodQuery = new URLSearchParams({
+            fechaInicio, disponibilidad, duracion: '90', intervaloSemanas, repeticiones,
+        });
+        const invalidPeriod = await request(`/api/alumnos/docentes/horarios?${invalidPeriodQuery}`);
+        assert.equal(invalidPeriod.status, 400);
+    }
     assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
 
-    const empty = await request(`/api/alumnos/docentes/horarios?disponibilidad=${'0'.repeat(336)}&duracion=30`);
+    const emptyQuery = new URLSearchParams({
+        fechaInicio, disponibilidad: '0'.repeat(336), duracion: '30', intervaloSemanas: '1', repeticiones: 'null',
+    });
+    const empty = await request(`/api/alumnos/docentes/horarios?${emptyQuery}`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
     assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
+});
+
+test('accepted series block periodic slots while pending and cancelled occurrences are handled separately', async t => {
+    const fecha = Temporal.Now.plainDateISO().add({days: 1});
+    const disponibilidad = mascaraHorario(fecha.dayOfWeek - 1, 18);
+    const regla = {
+        docente: 'docente-1', estado: 'aceptada', fechaInicio: fecha.toString(),
+        horaInicio: '09:00:00', horaFin: '10:00:00', intervalo: 2, repeticiones: null, cancelaciones: [],
+    };
+
+    const bloqueada = await buscarPorHorarioMockeado(t, {
+        fechaInicio: fecha.toString(), disponibilidad, intervaloSemanas: 1, repeticiones: 4, reglas: [regla],
+    });
+    assert.equal(bloqueada.response.status, 200);
+    assert.deepEqual(await bloqueada.response.json(), {docentes: []});
+
+    const pendiente = await buscarPorHorarioMockeado(t, {
+        fechaInicio: fecha.toString(), disponibilidad, intervaloSemanas: 1, repeticiones: 4,
+        reglas: [{...regla, estado: 'pendiente'}],
+    });
+    assert.equal(pendiente.response.status, 200);
+    assert.deepEqual(await pendiente.response.json(), {
+        docentes: [{
+            usuario: 'ffg', nombre: 'Ada', apellido: 'Lovelace', descripcion: null, materias: ['Álgebra'],
+            disponibilidadCoincidente: disponibilidad, disponibilidadPendiente: disponibilidad,
+            duracionDisponibleMinutos: 30,
+        }],
+    });
+
+    const cancelada = await buscarPorHorarioMockeado(t, {
+        fechaInicio: fecha.toString(), disponibilidad, intervaloSemanas: 1, repeticiones: 1,
+        reglas: [{
+            ...regla, intervalo: 1, repeticiones: 1, cancelaciones: [fecha.toString()],
+        }],
+    });
+    assert.equal(cancelada.response.status, 200);
+    assert.equal((await cancelada.response.json()).docentes.length, 1);
+
+    const faseAlternada = await buscarPorHorarioMockeado(t, {
+        fechaInicio: fecha.toString(), disponibilidad, intervaloSemanas: 2, repeticiones: 'null',
+        reglas: [{
+            ...regla,
+            fechaInicio: fecha.add({weeks: 1}).toString(),
+            repeticiones: null,
+        }],
+    });
+    assert.equal(faseAlternada.response.status, 200);
+    assert.equal((await faseAlternada.response.json()).docentes.length, 1);
 });
