@@ -12,7 +12,7 @@ import { defineTypes, type CoreFieldDef, completeCoreField, defineRecord,
     withValidators
 } from 'system-definition'
 import { humanBehaviours } from "system-definition/examples";
-import {appTypeDefs, appTypeBehaviours, inputConstraints} from './value-types.js';
+import {appTypeDefs, appTypeBehaviours, inputConstraints, slotsPorSemana} from './value-types.js';
 import {validadores} from './validators.js';
 export {migrationAuthoring} from './migration-authoring.js';
 
@@ -143,7 +143,7 @@ const alumno = defineRecord(myTypes, {
 const docente = defineRecord(myTypes, {
     id: {...extractPk(usuarios).id, ...comoReferencia, label: 'Usuario'},
     rol: {...usuario.rol, description: 'siempre docente'},
-    disponibilidad: {type: 'disponibilidad', label: 'Disponibilidad', maxLength: 336,
+    disponibilidad: {type: 'disponibilidad', label: 'Disponibilidad', maxLength: slotsPorSemana,
         description: "un '0'/'1' por media hora de la semana, desde el lunes 00:00"},
     descripcion: {type: 'text', label: 'Descripción', maxLength: 500},
     direccion: {type: 'text', label: 'Dirección para clases',

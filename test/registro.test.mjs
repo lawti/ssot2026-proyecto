@@ -117,7 +117,7 @@ test('the subject catalog is public and comes complete while it fits the client 
     const {request} = await start(t);
     const response = await request('/api/registro/materias');
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física'], completo: true});
+    assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física'], completo: true, maximo: 30});
 });
 
 test('a large subject catalog is searched on the server, like the spreadsheet', async t => {
@@ -127,7 +127,7 @@ test('a large subject catalog is searched on the server, like the spreadsheet', 
     assert.equal(sinBuscar.completo, false);
     assert.equal(sinBuscar.materias.length, 200);
     assert.deepEqual(await (await request('/api/registro/materias?q=%20materia%2012')).json(),
-        {materias: [...Array.from({length: 10}, (_, i) => `Materia 12${i}`)], completo: false});
+        {materias: [...Array.from({length: 10}, (_, i) => `Materia 12${i}`)], completo: false, maximo: 30});
     assert.deepEqual(catalogQueries.at(-1), [200, 'materia 12']);
     for (const q of ['?q=a&q=b', `?q=${'x'.repeat(65)}`]) assert.equal((await request(`/api/registro/materias${q}`)).status, 400);
 });

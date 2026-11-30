@@ -2,7 +2,7 @@ import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from 
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
 import {buscarDocentes, buscarDocentesPorHorario, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
-import {crearGrilla, type Grilla} from './disponibilidad.js';
+import {crearGrilla, diasPorSemana, formatoHora, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
@@ -26,8 +26,6 @@ const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
     const diaInicio = (fecha.getUTCDay() + 6) % 7;
     return sumarDiasIso(fechaInicio, (dia - diaInicio + 7) % 7);
 };
-const formatoHora = (minutos: number): string =>
-    `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`;
 
 export function crearBuscadorDocentes(container: HTMLElement): void {
     const heading = element('h1', 'Buscar docentes');
@@ -39,7 +37,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     input.type = 'search';
     input.id = 'docente-search';
     input.name = 'q';
-    input.maxLength = 64;
     input.required = true;
     label.htmlFor = input.id;
     const suggestions = element('ul');
@@ -372,16 +369,16 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const opciones = element('div');
                 opciones.className = 'reserva-horarios';
                 panel.append(element('h3', 'Fechas y horarios disponibles'), opciones);
-                const bloques = contextoReserva.duracionMinutos / 30;
+                const bloques = contextoReserva.duracionMinutos / minutosPorSlot;
                 let cantidadOpciones = 0;
                 const botonesReserva: HTMLButtonElement[] = [];
-                for (let dia = 0; dia < 7; dia++) {
+                for (let dia = 0; dia < diasPorSemana; dia++) {
                     const fecha = fechaPrimeraOcurrencia(contextoReserva.fechaInicio, dia);
                     if (!fechaInicioMaxima || fecha > fechaInicioMaxima ||
                         fecha < contextoReserva.fechaInicio) continue;
                     let grupo: HTMLElement | undefined;
-                    for (let inicio = 0; inicio + bloques <= 48; inicio++) {
-                        const indice = dia * 48 + inicio;
+                    for (let inicio = 0; inicio + bloques <= slotsPorDia; inicio++) {
+                        const indice = dia * slotsPorDia + inicio;
                         if (disponibilidadCoincidente?.slice(indice, indice + bloques) !== '1'.repeat(bloques)) continue;
                         if (!grupo) {
                             grupo = element('section');
@@ -391,7 +388,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         const fin = inicio + bloques;
                         const hayPendiente = disponibilidadPendiente?.slice(indice, indice + bloques).includes('1') ?? false;
                         const reservar = element('button',
-                            `${formatoHora(inicio * 30)}–${formatoHora(fin * 30)} · Reservar${hayPendiente ? ' (hay una solicitud pendiente)' : ''}`);
+                            `${formatoHora(inicio * minutosPorSlot)}–${formatoHora(fin * minutosPorSlot)} · Reservar${hayPendiente ? ' (hay una solicitud pendiente)' : ''}`);
                         reservar.type = 'button';
                         reservar.className = `reserva-horario${hayPendiente ? ' pendiente' : ''}`;
                         reservar.addEventListener('click', () => { void confirmarReserva(fecha, inicio, reservar); });
@@ -427,7 +424,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             docenteUsuario: docente.usuario,
                             materia: materiaSelect.value,
                             fechaInicio: fecha,
-                            horaInicio: formatoHora(inicioBloque * 30),
+                            horaInicio: formatoHora(inicioBloque * minutosPorSlot),
                             duracionMinutos: contextoReserva.duracionMinutos,
                             periodicidad: contextoReserva.periodicidad,
                             presencial,
@@ -744,6 +741,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     async function loadScheduleOptions(): Promise<void> {
         try {
             const config = await obtenerDuracionClaseConfig();
+            input.maxLength = config.largoBusqueda; // el mismo tope que valida el servidor
             fechaInicioMinima = sumarDiasIso(config.fechaHoy, 1);
             fechaInicioMaxima = sumarDiasIso(config.fechaHoy, config.semanasVisibles * 7);
             mesCalendario = fechaInicioMinima.slice(0, 7);

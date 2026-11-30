@@ -15,6 +15,7 @@ import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {entitySql} from './entity-sql.js';
 import {browsing} from './browsing.js';
 import {textoBuscable} from './entity-query.js';
+import {leerMaterias, maximoMaterias} from './materias.js';
 import {createRecoveryCodes} from './credentials.js';
 import type {RegistroCampos, RegistroMaterias, RegistroResponse, RolRegistrable, StoredRow} from './api-contract.js';
 
@@ -29,32 +30,27 @@ const esRolRegistrable = (rol: unknown): rol is RolRegistrable => typeof rol ===
 const ofertas: Partial<Record<RolRegistrable, {entity: EntityInfo<typeof myContext>; campo: string}>> = {
     docente: {entity: completeEntity(myContext, myEntities.dictados), campo: 'docente'},
 };
-const maximoMaterias = 30;
 const catalogo = entitySql('materias');
-const largoBusqueda = 64;
 
 /* El catálogo sigue la regla de la planilla (browsing.ts): si entra en browsing.clientRows filas
    viene completo y el navegador filtra; si no, se busca en el servidor por `q` y vuelven a lo sumo
    esas filas. Una sola sentencia, para que el total y las filas salgan de la misma foto. */
 async function buscarMaterias(pool: Pick<Pool, 'query'>, q: unknown): Promise<RegistroMaterias> {
-    if (q !== undefined && (typeof q !== 'string' || q.length > largoBusqueda)) throw new ApiFailure(400, 'Búsqueda inválida.');
+    if (q !== undefined && (typeof q !== 'string' || q.length > browsing.largoBusqueda)) throw new ApiFailure(400, 'Búsqueda inválida.');
     const materia = catalogo.column('materia');
     const {rows} = await pool.query<{materia: string; total: number}>(
         `WITH total AS (SELECT count(*)::int AS n FROM ${catalogo.table}) ` +
         `SELECT ${materia} AS materia, (SELECT n FROM total) AS total FROM ${catalogo.table} ` +
         `WHERE (SELECT n FROM total) <= $1 OR strpos(${textoBuscable(materia)}, ${textoBuscable('$2')}) > 0 ` +
         `ORDER BY ${materia} LIMIT $1`, [browsing.clientRows, q?.trim() ?? '']);
-    return {materias: rows.map(row => row.materia), completo: (rows[0]?.total ?? 0) <= browsing.clientRows};
+    return {materias: rows.map(row => row.materia), completo: (rows[0]?.total ?? 0) <= browsing.clientRows, maximo: maximoMaterias};
 }
 
-function leerMaterias(value: unknown, rol: RolRegistrable): string[] {
+// la lista se lee con la regla común (materias.ts); acá solo se decide si el rol puede mandarla
+function leerOfertas(value: unknown, rol: RolRegistrable): string[] {
     if (value === undefined) return [];
     if (!ofertas[rol]) throw new ApiFailure(400, 'Solo los docentes eligen materias al registrarse.');
-    if (!Array.isArray(value) || value.some(materia => typeof materia !== 'string') || new Set(value).size !== value.length) {
-        throw new ApiFailure(400, 'Las materias se envían como una lista de nombres, sin repetir.');
-    }
-    if (value.length > maximoMaterias) throw new ApiFailure(400, `Se pueden elegir hasta ${maximoMaterias} materias.`);
-    return value;
+    return leerMaterias(value);
 }
 const fijadosPorElServidor = {usuario: ['rol'], perfil: ['id', 'rol']} as const;
 
@@ -84,7 +80,7 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
         const rol = body['rol'];
         if (!esRolRegistrable(rol)) throw new ApiFailure(400, 'Elegí si te registrás como alumno o como docente.');
         const subtipo = subtipos[rol];
-        const elegidas = leerMaterias(body['materias'], rol);
+        const elegidas = leerOfertas(body['materias'], rol);
         // se prepara todo antes de abrir la transacción: un dato inválido no llega a la base
         const usuario = await prepareEntityWrite(usuarios, {...leerParte(body['usuario'], 'usuario'), rol}, 'create');
         const perfil = await prepareEntityWrite(subtipo, {...leerParte(body['perfil'], 'perfil'), id: usuario['id'], rol}, 'create');

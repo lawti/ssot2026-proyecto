@@ -12,6 +12,7 @@ import {ApiFailure, apiErrorHandler, explainKeyChangeFailure, readObject} from '
 import type {Authentication} from './auth.js';
 import {allowedFields, entityInputs} from './column-security.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {condicionFk} from './entity-sql.js';
 
 function readRow(fields: EntityInfo<typeof myContext>['fields'], value: unknown): Record<string, unknown> {
     const row = readObject(value, Object.keys(fields));
@@ -87,9 +88,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                 const dependent = entities.get(dependentDefinition.name)!;
                 for (const [relationship, foreignKey] of Object.entries(dependent.fks)) {
                     if (foreignKey.entity !== entity.name) continue;
-                    const pairs = Object.entries(foreignKey.fields);
-                    const join = pairs.map(([source, target]) =>
-                        `dependent.${quote(source)} = target.${quote(target)}`).join(' AND ');
+                    const join = condicionFk(foreignKey.fields, 'dependent', 'target');
                     const dependentKeys = dependent.pk.map(name => `dependent.${quote(name)}`).join(', ');
                     const keyOrder = dependent.pk.map(quote).join(', ');
                     const result = await executor.query<{count: number | string; keys: Record<string, unknown>[]}>(

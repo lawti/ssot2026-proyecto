@@ -7,11 +7,19 @@ import type {DuracionClaseConfig} from '../backend/browser-contract.js';
 
 const dias = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 const diasLargos = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const;
-const porDia = 48;
-export const largoDisponibilidad = dias.length * porDia;
-const primeraVisible = 16; // la grilla abre mostrando las 08:00
+/* La forma de la disponibilidad, igual que en value-types.ts (el navegador no importa el back):
+   test/disponibilidad.test.mjs verifica que coincidan. El resto del front las toma de acá. */
+export const diasPorSemana = dias.length;
+export const minutosPorSlot = 30;
+export const slotsPorDia = 24 * 60 / minutosPorSlot;
+export const largoDisponibilidad = diasPorSemana * slotsPorDia;
+export const disponibilidadValida = (value: string): boolean => value.length === largoDisponibilidad && /^[01]*$/.test(value);
+const primeraVisible = 8 * 60 / minutosPorSlot; // la grilla abre mostrando las 08:00
 
-const hora = (slot: number): string => `${String(Math.floor(slot / 2)).padStart(2, '0')}:${slot % 2 ? '30' : '00'}`;
+/** "HH:MM" a partir de los minutos desde las 00:00. */
+export const formatoHora = (minutos: number): string =>
+    `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`;
+const hora = (slot: number): string => formatoHora(slot * minutosPorSlot);
 type OpcionesGrilla =
     | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean; disponibilidadPendiente?: string}
     | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig; soloLectura?: false};
@@ -19,11 +27,11 @@ type OpcionesGrilla =
 // las franjas de un día, como "09:00–13:00, 16:00–21:00"
 function franjas(value: string, dia: number): string {
     const tramos: string[] = [];
-    for (let slot = 0; slot < porDia; slot++) {
-        if (value[dia * porDia + slot] !== '1') continue;
+    for (let slot = 0; slot < slotsPorDia; slot++) {
+        if (value[dia * slotsPorDia + slot] !== '1') continue;
         const desde = slot;
-        while (slot < porDia && value[dia * porDia + slot] === '1') slot++;
-        tramos.push(`${hora(desde)}–${slot === porDia ? '24:00' : hora(slot)}`);
+        while (slot < slotsPorDia && value[dia * slotsPorDia + slot] === '1') slot++;
+        tramos.push(`${hora(desde)}–${slot === slotsPorDia ? '24:00' : hora(slot)}`);
     }
     return tramos.join(', ');
 }
@@ -58,7 +66,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     const soloLectura = opciones.soloLectura ?? false;
     const disponibilidadPendiente = 'disponibilidadPendiente' in opciones ? opciones.disponibilidadPendiente : undefined;
     if (disponibilidadPendiente !== undefined &&
-        (disponibilidadPendiente.length !== largoDisponibilidad || !/^[01]{336}$/.test(disponibilidadPendiente))) {
+        !disponibilidadValida(disponibilidadPendiente)) {
         throw new RangeError('La máscara de disponibilidad pendiente es inválida.');
     }
     const pendientes = [...(disponibilidadPendiente ?? '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
@@ -79,14 +87,14 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     for (const dia of dias) filaDias.append(element('th', dia));
     const cuerpo = tabla.createTBody();
     const celdas: HTMLTableCellElement[] = new Array(largoDisponibilidad);
-    for (let slot = 0; slot < porDia; slot++) {
+    for (let slot = 0; slot < slotsPorDia; slot++) {
         const fila = cuerpo.insertRow();
-        const etiqueta = element('th', slot % 2 ? '' : hora(slot));
+        const etiqueta = element('th', (slot * minutosPorSlot) % 60 ? '' : hora(slot)); // solo las horas en punto
         etiqueta.scope = 'row';
         fila.append(etiqueta);
         dias.forEach((_, dia) => {
             const celda = fila.insertCell();
-            const indice = dia * porDia + slot;
+            const indice = dia * slotsPorDia + slot;
             celda.dataset['slot'] = String(indice);
             celda.setAttribute('role', 'gridcell');
             celda.setAttribute('aria-label', `${diasLargos[dia]} ${hora(slot)}${pendientes[indice] ? ', coincide con una clase pendiente' : ''}`);
@@ -107,17 +115,17 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     const celdaEn = (target: EventTarget | null): HTMLTableCellElement | null =>
         target instanceof Element ? target.closest<HTMLTableCellElement>('td[data-slot]') : null;
     const inicioValido = (indice: number): boolean =>
-        indice % porDia + bloquesPorClase <= porDia;
+        indice % slotsPorDia + bloquesPorClase <= slotsPorDia;
     const bloqueCompleto = (indice: number): boolean =>
         inicioValido(indice) && Array.from({length: bloquesPorClase}, (_, offset) => marcados[indice + offset]).every(Boolean);
     const casillasDelArrastre = (ancla: number, hasta: number): boolean[] => {
         const seleccionadas = new Array<boolean>(largoDisponibilidad).fill(false);
-        const [d0, d1] = [Math.floor(ancla / porDia), Math.floor(hasta / porDia)].sort((a, b) => a - b) as [number, number];
-        const [s0, s1] = [ancla % porDia, hasta % porDia].sort((a, b) => a - b) as [number, number];
+        const [d0, d1] = [Math.floor(ancla / slotsPorDia), Math.floor(hasta / slotsPorDia)].sort((a, b) => a - b) as [number, number];
+        const [s0, s1] = [ancla % slotsPorDia, hasta % slotsPorDia].sort((a, b) => a - b) as [number, number];
         for (let dia = d0; dia <= d1; dia++) {
-            for (let inicio = s0; inicio <= s1 && inicio + bloquesPorClase <= porDia; inicio++) {
+            for (let inicio = s0; inicio <= s1 && inicio + bloquesPorClase <= slotsPorDia; inicio++) {
                 for (let offset = 0; offset < bloquesPorClase; offset++) {
-                    seleccionadas[dia * porDia + inicio + offset] = true;
+                    seleccionadas[dia * slotsPorDia + inicio + offset] = true;
                 }
             }
         }
@@ -190,11 +198,11 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
         tabla.onfocus = mostrarFoco;
         tabla.onblur = () => celdas[enFoco]!.classList.remove('foco');
         tabla.onkeydown = event => {
-            const dia = Math.floor(enFoco / porDia), slot = enFoco % porDia;
+            const dia = Math.floor(enFoco / slotsPorDia), slot = enFoco % slotsPorDia;
             const destino = {ArrowUp: [dia, slot - 1], ArrowDown: [dia, slot + 1], ArrowLeft: [dia - 1, slot], ArrowRight: [dia + 1, slot]}[event.key];
             if (destino) {
                 const [d, s] = destino as [number, number];
-                if (d >= 0 && d < dias.length && s >= 0 && s < porDia) enFoco = d * porDia + s;
+                if (d >= 0 && d < dias.length && s >= 0 && s < slotsPorDia) enFoco = d * slotsPorDia + s;
                 mostrarFoco();
             } else if (event.key === ' ' || event.key === 'Enter') {
                 if (inicioValido(enFoco)) {

@@ -6,8 +6,6 @@ import type {RegistroMaterias} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {textoBuscable} from './texto.js';
 
-export const maximoMaterias = 30; // el mismo tope que valida el servidor
-
 export function crearSelectorMaterias(
     buscar: (q?: string) => Promise<RegistroMaterias>,
     ayudaTexto = 'Elegí las materias que enseñás. Es opcional.',
@@ -50,7 +48,9 @@ export function crearSelectorMaterias(
             return chip;
         }));
         chips.hidden = !elegidas.size;
-        const lleno = elegidas.size >= maximoMaterias;
+        // el tope lo manda el servidor con el catálogo (RegistroMaterias.maximo)
+        const maximo = catalogo?.maximo;
+        const lleno = maximo !== undefined && elegidas.size >= maximo;
         lista.replaceChildren(...resultados.map(materia => {
             const casilla = element('input');
             casilla.type = 'checkbox';
@@ -67,7 +67,7 @@ export function crearSelectorMaterias(
             return label;
         }));
         lista.hidden = !resultados.length;
-        estado.textContent = lleno ? `Llegaste al máximo de ${maximoMaterias} materias.`
+        estado.textContent = lleno ? `Llegaste al máximo de ${maximo} materias.`
             : !catalogo ? 'Cargando materias…'
             : catalogo.completo && !catalogo.materias.length ? 'Todavía no hay materias cargadas.'
             : !resultados.length ? 'No hay materias que coincidan con la búsqueda.'

@@ -7,7 +7,11 @@ import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {textoBuscable} from './entity-query.js';
-import type {ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, ReservaClaseRequest, ReservaClaseResponse} from './browser-contract.js';
+import {browsing} from './browsing.js';
+import {readUsername} from './credentials.js';
+import {leerMaterias} from './materias.js';
+import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
+import type {ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -54,21 +58,43 @@ const cancelaciones = entitySql('cancelaciones');
 const claseEntity = completeEntity(myContext, myEntities.clases);
 const reglaHorariaEntity = completeEntity(myContext, myEntities.reglas_horarias);
 const participanteEntity = completeEntity(myContext, myEntities.participantes);
-const largoMaximoBusqueda = 64;
+
+/* Los joins siguen las fks del SSOT (entitySql().joinFk): el docente con su usuario por (id, rol),
+   la regla con su clase, la cancelación con su regla. */
+const docenteConUsuario = `${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
+    `ON ${docentes.joinFk('usuario', 'docente', 'usuario')}`;
+// las materias que ofrece cada docente (alias docente), como subconsulta correlacionada
+const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk('docente', 'dictado', 'docente')}`;
+/* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
+   canceladas de cada regla. La usan la reserva y la búsqueda por horario. */
+const sqlReglasDeClases = (filtro: string): string =>
+    `SELECT clase.${clases.column('docente')} AS docente, clase.${clases.column('estado')} AS estado, ` +
+    `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
+    `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
+    `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
+    `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
+    `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
+    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
+    `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
+    `WHERE ${filtro}`;
 const maximoSugerencias = 3;
-const maximoMateriasBusqueda = 30;
-const largoDisponibilidad = 336;
+// posInteger se guarda como integer de Postgres: este es su tope, no una regla del negocio
 const maximoEnteroSql = 2_147_483_647;
 const semanasVisibles = 2;
 const duracionClaseConfig = {
     minimoMinutos: 30,
     maximoMinutos: 240,
-    pasoMinutos: 30,
+    pasoMinutos: minutosPorSlot,
 } as const satisfies DuracionClaseConfig;
 const lunesEpoca = Temporal.PlainDate.from('1970-01-05');
+// "hoy" en la zona de los usuarios (value-types.ts), no en la del servidor
+const hoy = (): Temporal.PlainDate => Temporal.Now.plainDateISO(zonaHoraria);
+// el mismo orden alfabético que la base, sin mandar los acentos al final
+const compararTexto = new Intl.Collator('es').compare;
 
 function leerBusqueda(value: unknown): string {
-    if (value !== undefined && (typeof value !== 'string' || value.length > largoMaximoBusqueda)) {
+    if (value !== undefined && (typeof value !== 'string' || value.length > browsing.largoBusqueda)) {
         throw new ApiFailure(400, 'Búsqueda inválida.');
     }
     return typeof value === 'string' ? value.trim() : '';
@@ -87,9 +113,7 @@ function leerLimite(value: unknown): number | undefined {
 }
 
 function leerDisponibilidad(value: unknown): string {
-    if (typeof value !== 'string' || value.length !== largoDisponibilidad || !/^[01]{336}$/.test(value)) {
-        throw new ApiFailure(400, 'Horario de búsqueda inválido.');
-    }
+    if (!appTypeBehaviours.disponibilidad.check(value)) throw new ApiFailure(400, 'Horario de búsqueda inválido.');
     return value;
 }
 
@@ -105,34 +129,21 @@ function leerDuracion(value: unknown): number {
     return duracion;
 }
 
+// la forma la decide el tipo fecha del SSOT; acá solo la regla de la reserva: empieza después de hoy
 function leerFechaInicio(value: unknown, fechaHoy: Temporal.PlainDate): Temporal.PlainDate {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) {
-        throw new ApiFailure(400, 'Fecha de inicio inválida.');
-    }
-
-    let fecha: Temporal.PlainDate;
-    try {
-        fecha = Temporal.PlainDate.from(value);
-    } catch (error) {
-        if (error instanceof RangeError || error instanceof TypeError) {
-            throw new ApiFailure(400, 'Fecha de inicio inválida.');
-        }
-        throw error;
-    }
-    if (fecha.toString() !== value) throw new ApiFailure(400, 'Fecha de inicio inválida.');
+    if (!appTypeBehaviours.fecha.check(value)) throw new ApiFailure(400, 'Fecha de inicio inválida.');
+    const fecha = Temporal.PlainDate.from(value);
     if (Temporal.PlainDate.compare(fecha, fechaHoy) <= 0) {
         throw new ApiFailure(400, 'La fecha de inicio debe ser posterior a hoy.');
     }
     return fecha;
 }
 
+// un posInteger del SSOT que llega como texto (query string)
 function leerEnteroPositivo(value: unknown, mensaje: string): number {
-    if (typeof value !== 'string' || !/^\d+$/.test(value)) throw new ApiFailure(400, mensaje);
-    const numero = Number(value);
-    if (!Number.isSafeInteger(numero) || numero < 1 || numero > maximoEnteroSql) {
-        throw new ApiFailure(400, mensaje);
-    }
-    return numero;
+    const leido = typeof value === 'string' ? appTypeBehaviours.posInteger.deserialize(value) : undefined;
+    if (!leido?.ok || leido.value > maximoEnteroSql) throw new ApiFailure(400, mensaje);
+    return leido.value;
 }
 
 function leerIntervalo(value: unknown): bigint {
@@ -143,54 +154,33 @@ function leerRepeticiones(value: unknown): bigint | null {
     return value === 'null' ? null : BigInt(leerEnteroPositivo(value, 'Cantidad de repeticiones inválida.'));
 }
 
-function leerMaterias(value: unknown): string[] {
-    let materias: string[];
-    if (value === undefined) materias = [];
-    else if (typeof value === 'string') materias = [value];
-    else if (Array.isArray(value) && value.every((materia): materia is string => typeof materia === 'string')) materias = value;
-    else throw new ApiFailure(400, 'Materias de búsqueda inválidas.');
+// en la query string una sola materia llega como texto y varias como lista; la regla es la común
+const materiasDeConsulta = (value: unknown): string[] =>
+    leerMaterias(value === undefined ? [] : typeof value === 'string' ? [value] : value);
 
-    if (materias.length > maximoMateriasBusqueda || materias.some(materia => !materia.trim()) ||
-        new Set(materias).size !== materias.length) {
-        throw new ApiFailure(400, 'Materias de búsqueda inválidas.');
-    }
-    return materias;
-}
-
+// un posInteger del SSOT que llega en JSON
 function leerEnteroPositivoJson(value: unknown, mensaje: string): number {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > maximoEnteroSql) {
-        throw new ApiFailure(400, mensaje);
-    }
+    if (!appTypeBehaviours.posInteger.check(value) || value > maximoEnteroSql) throw new ApiFailure(400, mensaje);
     return value;
 }
 
-function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate): {
-    solicitud: ReservaClaseRequest;
-    fechaInicio: Temporal.PlainDate;
-    inicioMinutos: number;
-    finMinutos: number;
-    intervalo: bigint;
-    repeticiones: bigint | null;
-} {
+/* Lo propio de la reserva: a qué docente, cuándo empieza, cuánto dura y cada cuánto se repite.
+   Los datos de la clase (materia, modalidad, ubicación) no se revisan acá: llegan tal cual a
+   prepareEntityWrite, que aplica los tipos y el validador ubicacionSegunModalidad del SSOT y
+   devuelve los problemas por campo, como en el registro. La hora se lee con el tipo hora del SSOT
+   porque hace falta antes, para calcular el fin y los choques. */
+function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate) {
     const body = readObject(value, [
         'docenteUsuario', 'materia', 'fechaInicio', 'horaInicio', 'duracionMinutos',
         'periodicidad', 'presencial', 'ubicacion',
     ]);
-    if (typeof body['docenteUsuario'] !== 'string' || !body['docenteUsuario'].trim() ||
-        body['docenteUsuario'].length > largoMaximoBusqueda) {
-        throw new ApiFailure(400, 'Docente inválido.');
-    }
-    if (typeof body['materia'] !== 'string' || !body['materia'].trim()) {
-        throw new ApiFailure(400, 'Materia inválida.');
-    }
     const fechaInicio = leerFechaInicio(body['fechaInicio'], fechaHoy);
-    if (Temporal.PlainDate.compare(fechaInicio, fechaHoy.add({days: semanasVisibles * 7})) > 0) {
+    if (Temporal.PlainDate.compare(fechaInicio, fechaHoy.add({weeks: semanasVisibles})) > 0) {
         throw new ApiFailure(400, 'La fecha de inicio está fuera del calendario disponible.');
     }
-    if (typeof body['horaInicio'] !== 'string') throw new ApiFailure(400, 'Hora de inicio inválida.');
-    const hora = /^([01]\d|2[0-3]):(00|30)$/.exec(body['horaInicio']);
-    if (!hora) throw new ApiFailure(400, 'Hora de inicio inválida.');
-    const inicioMinutos = Number(hora[1]) * 60 + Number(hora[2]);
+    const horaInicio = body['horaInicio'];
+    if (!appTypeBehaviours.hora.check(horaInicio)) throw new ApiFailure(400, 'Hora de inicio inválida.');
+    const inicioMinutos = minutosDeHora(horaInicio);
     const duracionMinutos = leerEnteroPositivoJson(body['duracionMinutos'], 'Duración de clase inválida.');
     if (duracionMinutos < duracionClaseConfig.minimoMinutos ||
         duracionMinutos > duracionClaseConfig.maximoMinutos ||
@@ -203,27 +193,15 @@ function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate): {
     const repeticionesValue = periodicidad['repeticiones'];
     const repeticiones = repeticionesValue === null
         ? null : leerEnteroPositivoJson(repeticionesValue, 'Cantidad de repeticiones inválida.');
-    if (typeof body['presencial'] !== 'boolean' ||
-        (body['ubicacion'] !== null && typeof body['ubicacion'] !== 'string') ||
-        (body['presencial'] && (typeof body['ubicacion'] !== 'string' || !body['ubicacion'].trim())) ||
-        (!body['presencial'] && body['ubicacion'] !== null)) {
-        throw new ApiFailure(400, 'Modalidad o ubicación inválida.');
-    }
-    const solicitud = {
-        docenteUsuario: body['docenteUsuario'],
-        materia: body['materia'],
-        fechaInicio: fechaInicio.toString(),
-        horaInicio: body['horaInicio'],
-        duracionMinutos,
-        periodicidad: {intervaloSemanas, repeticiones},
-        presencial: body['presencial'],
-        ubicacion: body['ubicacion'],
-    } satisfies ReservaClaseRequest;
     return {
-        solicitud,
+        docenteUsuario: readUsername(body['docenteUsuario']),
+        clase: {materia: body['materia'], presencial: body['presencial'], ubicacion: body['ubicacion']},
         fechaInicio,
+        horaInicio,
         inicioMinutos,
         finMinutos: inicioMinutos + duracionMinutos,
+        duracionMinutos,
+        periodicidad: {intervaloSemanas, repeticiones} satisfies PeriodicidadClase,
         intervalo: BigInt(intervaloSemanas),
         repeticiones: repeticiones === null ? null : BigInt(repeticiones),
     };
@@ -233,48 +211,26 @@ async function validarDisponibilidadReserva(
     db: Pick<Pool, 'query'>,
     reserva: ReturnType<typeof leerReservaClase>,
 ): Promise<DocenteReservaRow> {
-    const idDocente = `docente.${docentes.column('id')}`;
-    const idUsuario = `usuario.${usuarios.column('id')}`;
-    const rolUsuario = `usuario.${usuarios.column('rol')}`;
-    const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
     const {rows: docentesEncontrados} = await db.query<DocenteReservaRow>(
         `SELECT docente.${docentes.column('id')} AS id, docente.${docentes.column('direccion')} AS direccion, ` +
-        `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docentes.table} AS docente ` +
-        `JOIN ${usuarios.table} AS usuario ON ${idDocente} = ${idUsuario} ` +
-        `WHERE ${nombreUsuario} = $1 AND ${rolUsuario} = 'docente'` +
-        ' FOR UPDATE OF docente',
-        [reserva.solicitud.docenteUsuario],
+        `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docenteConUsuario} ` +
+        `WHERE usuario.${usuarios.column('usuario')} = $1 FOR UPDATE OF docente`,
+        [reserva.docenteUsuario],
     );
     const docente = docentesEncontrados[0];
     if (!docente) throw new ApiFailure(404, 'No se encontró ese docente.');
-    if (docente.disponibilidad === null || !/^[01]{336}$/.test(docente.disponibilidad)) {
+    if (!appTypeBehaviours.disponibilidad.check(docente.disponibilidad)) {
         throw new ApiFailure(409, 'El docente ya no tiene disponibilidad para ese horario.');
     }
     const dia = reserva.fechaInicio.dayOfWeek - 1;
-    const bloqueInicio = dia * 48 + reserva.inicioMinutos / duracionClaseConfig.pasoMinutos;
-    const cantidadBloques = reserva.solicitud.duracionMinutos / duracionClaseConfig.pasoMinutos;
+    const bloqueInicio = dia * slotsPorDia + reserva.inicioMinutos / minutosPorSlot;
+    const cantidadBloques = reserva.duracionMinutos / minutosPorSlot;
     if (docente.disponibilidad.slice(bloqueInicio, bloqueInicio + cantidadBloques) !== '1'.repeat(cantidadBloques)) {
         throw new ApiFailure(409, 'El docente ya no tiene disponibilidad para ese horario.');
     }
 
-    const docenteClase = `clase.${clases.column('docente')}`;
-    const reglaClase = `regla.${reglasHorarias.column('clase')}`;
-    const fechaRegla = `regla.${reglasHorarias.column('fecha_inicio')}`;
-    const horaRegla = `regla.${reglasHorarias.column('hora_inicio')}`;
     const {rows: reglasExistentes} = await db.query<ReglaClaseRow>(
-        `SELECT ${docenteClase} AS docente, clase.${clases.column('estado')} AS estado, ` +
-        `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
-        `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
-        `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
-        `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
-        `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
-        `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
-        `WHERE cancelacion.${cancelaciones.column('clase')} = ${reglaClase} ` +
-        `AND cancelacion.${cancelaciones.column('fecha_inicio')} = ${fechaRegla} ` +
-        `AND cancelacion.${cancelaciones.column('hora_inicio')} = ${horaRegla}) AS cancelaciones ` +
-        `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ` +
-        `ON ${clases.column('id')} = ${reglaClase} ` +
-        `WHERE ${docenteClase} = $1 AND clase.${clases.column('estado')} = 'aceptada'`,
+        sqlReglasDeClases(`clase.${clases.column('docente')} = $1 AND clase.${clases.column('estado')} = 'aceptada'`),
         [docente.id],
     );
     const reglasAceptadas = prepararReglasDocente(reglasExistentes).get(docente.id)?.aceptadas ?? [];
@@ -400,17 +356,17 @@ function filtrarDisponibilidadAceptada(
     reglas: readonly ReglaAceptada[],
 ): string {
     const resultado = [...disponibilidad];
-    const fechasPrimerDia = Array.from({length: 7}, (_, dia) => {
+    const fechasPrimerDia = Array.from({length: diasPorSemana}, (_, dia) => {
         const diaInicio = fechaInicio.dayOfWeek - 1;
-        return fechaInicio.add({days: (dia - diaInicio + 7) % 7});
+        return fechaInicio.add({days: (dia - diaInicio + diasPorSemana) % diasPorSemana});
     });
 
-    for (let dia = 0; dia < 7; dia++) {
-        for (let hora = 0; hora < 48; hora++) {
-            const indice = dia * 48 + hora;
+    for (let dia = 0; dia < diasPorSemana; dia++) {
+        for (let hora = 0; hora < slotsPorDia; hora++) {
+            const indice = dia * slotsPorDia + hora;
             if (resultado[indice] !== '1') continue;
-            const inicioMinutos = hora * duracionClaseConfig.pasoMinutos;
-            const finMinutos = inicioMinutos + duracionClaseConfig.pasoMinutos;
+            const inicioMinutos = hora * minutosPorSlot;
+            const finMinutos = inicioMinutos + minutosPorSlot;
             if (reglas.some(regla => serieChocaConRegla(
                 fechasPrimerDia[dia]!, dia, inicioMinutos, finMinutos, intervalo, repeticiones, regla,
             ))) {
@@ -428,18 +384,18 @@ function marcarDisponibilidadPendiente(
     repeticiones: bigint | null,
     reglas: readonly ReglaAceptada[],
 ): string {
-    const resultado = [...'0'.repeat(largoDisponibilidad)];
-    const fechasPrimerDia = Array.from({length: 7}, (_, dia) => {
+    const resultado = [...'0'.repeat(slotsPorSemana)];
+    const fechasPrimerDia = Array.from({length: diasPorSemana}, (_, dia) => {
         const diaInicio = fechaInicio.dayOfWeek - 1;
-        return fechaInicio.add({days: (dia - diaInicio + 7) % 7});
+        return fechaInicio.add({days: (dia - diaInicio + diasPorSemana) % diasPorSemana});
     });
 
-    for (let dia = 0; dia < 7; dia++) {
-        for (let hora = 0; hora < 48; hora++) {
-            const indice = dia * 48 + hora;
+    for (let dia = 0; dia < diasPorSemana; dia++) {
+        for (let hora = 0; hora < slotsPorDia; hora++) {
+            const indice = dia * slotsPorDia + hora;
             if (disponibilidad[indice] !== '1') continue;
-            const inicioMinutos = hora * duracionClaseConfig.pasoMinutos;
-            const finMinutos = inicioMinutos + duracionClaseConfig.pasoMinutos;
+            const inicioMinutos = hora * minutosPorSlot;
+            const finMinutos = inicioMinutos + minutosPorSlot;
             if (reglas.some(regla => serieChocaConRegla(
                 fechasPrimerDia[dia]!, dia, inicioMinutos, finMinutos, intervalo, repeticiones, regla,
             ))) {
@@ -454,15 +410,15 @@ function puntuarDisponibilidad(disponibilidad: string, duracionBloques: number):
     let cantidadBloquesCompletos = 0;
     let maximoTramo = 0;
     let totalBloques = 0;
-    for (let dia = 0; dia < 7; dia++) {
+    for (let dia = 0; dia < diasPorSemana; dia++) {
         let tramo = 0;
-        for (let hora = 0; hora < 48; hora++) {
-            const indice = dia * 48 + hora;
+        for (let hora = 0; hora < slotsPorDia; hora++) {
+            const indice = dia * slotsPorDia + hora;
             if (disponibilidad[indice] === '1') {
                 totalBloques++;
                 tramo++;
                 maximoTramo = Math.max(maximoTramo, tramo);
-                if (hora <= 48 - duracionBloques &&
+                if (hora <= slotsPorDia - duracionBloques &&
                     disponibilidad.slice(indice, indice + duracionBloques) === '1'.repeat(duracionBloques)) {
                     cantidadBloquesCompletos++;
                 }
@@ -475,12 +431,8 @@ function puntuarDisponibilidad(disponibilidad: string, duracionBloques: number):
         cantidadBloquesCompletos,
         maximoTramo,
         totalBloques,
-        duracionDisponibleMinutos: Math.min(maximoTramo, duracionBloques) * duracionClaseConfig.pasoMinutos,
+        duracionDisponibleMinutos: Math.min(maximoTramo, duracionBloques) * minutosPorSlot,
     };
-}
-
-function compararTexto(a: string, b: string): number {
-    return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function prepararReglasDocente(rows: readonly ReglaClaseRow[]): Map<string, ReglasDocente> {
@@ -506,24 +458,18 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
     router.use(auth.requireUser, auth.requireRol('alumno'));
     router.use(express.json({limit: '8kb'}));
     router.get('/docentes/:usuario/reserva', async (req, res) => {
-        const usuario = req.params['usuario'];
-        if (!usuario || usuario.length > largoMaximoBusqueda) throw new ApiFailure(400, 'Docente inválido.');
-        const idDocente = `docente.${docentes.column('id')}`;
-        const idUsuario = `usuario.${usuarios.column('id')}`;
-        const rolUsuario = `usuario.${usuarios.column('rol')}`;
-        const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
+        // el nombre de usuario se lee con la misma regla con que se guarda (transform 'username')
+        const usuario = readUsername(req.params['usuario']);
         const {rows} = await pool.query<DocenteReservaRow>(
-            `SELECT docente.${docentes.column('direccion')} AS direccion FROM ${docentes.table} AS docente ` +
-            `JOIN ${usuarios.table} AS usuario ON ${idDocente} = ${idUsuario} ` +
-            `WHERE ${nombreUsuario} = $1 AND ${rolUsuario} = 'docente'`,
+            `SELECT docente.${docentes.column('direccion')} AS direccion FROM ${docenteConUsuario} ` +
+            `WHERE usuario.${usuarios.column('usuario')} = $1`,
             [usuario],
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
         res.json({direccion: rows[0].direccion} satisfies DocenteReservaResponse);
     });
     router.post('/reservas', async (req, res) => {
-        const fechaHoy = Temporal.Now.plainDateISO();
-        const reserva = leerReservaClase(req.body, fechaHoy);
+        const reserva = leerReservaClase(req.body, hoy());
         const client = await pool.connect();
         let transactionStarted = false;
         try {
@@ -531,30 +477,25 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             transactionStarted = true;
             const docente = await validarDisponibilidadReserva(client, reserva);
 
+            // la clase la valida el SSOT (tipos y ubicacionSegunModalidad), con problemas por campo
+            const clase = await prepareEntityWrite(claseEntity, {...reserva.clase, docente: docente.id, estado: 'pendiente'}, 'create');
+            if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const oferta = await client.query(
                 `SELECT 1 FROM ${dictados.table} WHERE ${dictados.column('docente')} = $1 ` +
                 `AND ${dictados.column('materia')} = $2`,
-                [docente.id, reserva.solicitud.materia],
+                [docente.id, clase['materia']],
             );
             if (!oferta.rowCount) throw new ApiFailure(400, 'Ese docente no ofrece la materia elegida.');
 
             const horaFin = `${String(Math.floor(reserva.finMinutos / 60)).padStart(2, '0')}:` +
                 `${String(reserva.finMinutos % 60).padStart(2, '0')}`;
-            const clase = await prepareEntityWrite(claseEntity, {
-                docente: docente.id,
-                materia: reserva.solicitud.materia,
-                presencial: reserva.solicitud.presencial,
-                ubicacion: reserva.solicitud.ubicacion,
-                estado: 'pendiente',
-            }, 'create');
-            if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const reglaHoraria = await prepareEntityWrite(reglaHorariaEntity, {
                 clase: clase['id'],
                 fecha_inicio: reserva.fechaInicio.toString(),
-                hora_inicio: reserva.solicitud.horaInicio,
+                hora_inicio: reserva.horaInicio,
                 hora_fin: horaFin,
-                intervalo: reserva.solicitud.periodicidad.intervaloSemanas,
-                repeticiones: reserva.solicitud.periodicidad.repeticiones,
+                intervalo: reserva.periodicidad.intervaloSemanas,
+                repeticiones: reserva.periodicidad.repeticiones,
             }, 'create');
             const participante = await prepareEntityWrite(participanteEntity, {
                 clase: clase['id'],
@@ -581,15 +522,16 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
     router.get('/docentes/horarios/configuracion', (_req, res) => {
         res.json({
             ...duracionClaseConfig,
-            fechaHoy: Temporal.Now.plainDateISO().toString(),
+            fechaHoy: hoy().toString(),
             semanasVisibles,
+            largoBusqueda: browsing.largoBusqueda,
         } satisfies ConfiguracionBusquedaHorario);
     });
     router.get('/docentes/horarios', async (req, res) => {
-        const fechaInicio = leerFechaInicio(req.query['fechaInicio'], Temporal.Now.plainDateISO());
+        const fechaInicio = leerFechaInicio(req.query['fechaInicio'], hoy());
         const disponibilidad = leerDisponibilidad(req.query['disponibilidad']);
         const duracion = leerDuracion(req.query['duracion']);
-        const materias = leerMaterias(req.query['materia']);
+        const materias = materiasDeConsulta(req.query['materia']);
         const intervalo = leerIntervalo(req.query['intervaloSemanas']);
         const repeticiones = leerRepeticiones(req.query['repeticiones']);
         if (!disponibilidad.includes('1')) {
@@ -600,67 +542,46 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const nombre = `usuario.${usuarios.column('nombre')}`;
         const apellido = `usuario.${usuarios.column('apellido')}`;
         const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
-        const rolUsuario = `usuario.${usuarios.column('rol')}`;
-        const idUsuario = `usuario.${usuarios.column('id')}`;
         const idDocente = `docente.${docentes.column('id')}`;
-        const rolDocente = `docente.${docentes.column('rol')}`;
         const disponibilidadDocente = `docente.${docentes.column('disponibilidad')}`;
-        const docenteClase = `clase.${clases.column('docente')}`;
-        const dictadoDocente = `dictado.${dictados.column('docente')}`;
         const dictadoMateria = `dictado.${dictados.column('materia')}`;
-        const interseccion = `(${disponibilidadDocente}::bit(336) & $1::bit(336))`;
-        const materiasDocente = `ARRAY(SELECT ${dictadoMateria} FROM ${dictados.table} AS dictado ` +
-            `WHERE ${dictadoDocente} = ${idDocente} AND (cardinality($3::text[]) = 0 OR ` +
-            `${dictadoMateria} = ANY($3::text[])) ORDER BY ${dictadoMateria} COLLATE "C")`;
+        const mascara = `bit(${slotsPorSemana})`;
+        const interseccion = `(${disponibilidadDocente}::${mascara} & $1::${mascara})`;
+        const materiasDocente = `ARRAY(SELECT ${dictadoMateria} FROM ${dictadosDelDocente} AND (cardinality($3::text[]) = 0 OR ` +
+            `${dictadoMateria} = ANY($3::text[])) ORDER BY ${dictadoMateria})`;
         const {rows} = await pool.query<DocenteBusquedaHorarioRow>(
             `WITH candidatos AS (` +
             `SELECT ${idDocente} AS "idDocente", ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
             `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion, ` +
             `${materiasDocente} AS materias ` +
-            `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
-            `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
+            `FROM ${docenteConUsuario} ` +
             `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
             `AND (cardinality($3::text[]) = 0 OR EXISTS (` +
-            `SELECT 1 FROM ${dictados.table} AS dictado WHERE ${dictadoDocente} = ${idDocente} ` +
-            `AND ${dictadoMateria} = ANY($3::text[])))` +
+            `SELECT 1 FROM ${dictadosDelDocente} AND ${dictadoMateria} = ANY($3::text[])))` +
             `), clasificados AS (` +
             `SELECT candidato.*, ` +
-            `(SELECT count(*) FROM generate_series(0, 336 - $2::integer) AS inicio(slot) ` +
-            `WHERE inicio.slot % 48 <= 48 - $2::integer ` +
+            `(SELECT count(*) FROM generate_series(0, ${slotsPorSemana} - $2::integer) AS inicio(slot) ` +
+            `WHERE inicio.slot % ${slotsPorDia} <= ${slotsPorDia} - $2::integer ` +
             `AND substring(candidato.interseccion FROM inicio.slot + 1 FOR $2::integer) = repeat('1', $2::integer)` +
             `) AS cantidad_bloques_completos, ` +
             `(SELECT coalesce(max(length(tramo.coincidencia[1])), 0) ` +
-            `FROM generate_series(0, 6) AS dia(indice) ` +
+            `FROM generate_series(0, ${diasPorSemana - 1}) AS dia(indice) ` +
             `CROSS JOIN LATERAL regexp_matches(` +
-            `substring(candidato.interseccion FROM dia.indice * 48 + 1 FOR 48), '1+', 'g'` +
+            `substring(candidato.interseccion FROM dia.indice * ${slotsPorDia} + 1 FOR ${slotsPorDia}), '1+', 'g'` +
             `) AS tramo(coincidencia)` +
-            `) AS maximo_tramo_bloques, bit_count(candidato.interseccion::bit(336)) AS total_bloques ` +
+            `) AS maximo_tramo_bloques, bit_count(candidato.interseccion::${mascara}) AS total_bloques ` +
             `FROM candidatos AS candidato` +
             `) SELECT "idDocente", usuario, nombre, apellido, descripcion, materias, ` +
             `interseccion AS "disponibilidadCoincidente", ` +
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
-            `total_bloques DESC, apellido COLLATE "C", nombre COLLATE "C", usuario`,
+            `total_bloques DESC, apellido, nombre, usuario`,
             [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias],
         );
         const idsDocentes = rows.map(row => row.idDocente);
         const reglasAceptadas = idsDocentes.length ? await pool.query<ReglaClaseRow>(
-            `SELECT ${docenteClase} AS docente, clase.${clases.column('estado')} AS estado, ` +
-            `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
-            `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
-            `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
-            `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
-            `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
-            `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text ` +
-            `FROM ${cancelaciones.table} AS cancelacion ` +
-            `WHERE cancelacion.${cancelaciones.column('clase')} = regla.${reglasHorarias.column('clase')} ` +
-            `AND cancelacion.${cancelaciones.column('fecha_inicio')} = regla.${reglasHorarias.column('fecha_inicio')} ` +
-            `AND cancelacion.${cancelaciones.column('hora_inicio')} = regla.${reglasHorarias.column('hora_inicio')}` +
-            `) AS cancelaciones ` +
-            `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ` +
-            `ON ${clases.column('id')} = regla.${reglasHorarias.column('clase')} ` +
-            `WHERE ${docenteClase} = ANY($1::text[]) ` +
-            `AND clase.${clases.column('estado')} IN ('aceptada', 'pendiente')`,
+            sqlReglasDeClases(`clase.${clases.column('docente')} = ANY($1::text[]) ` +
+                `AND clase.${clases.column('estado')} IN ('aceptada', 'pendiente')`),
             [idsDocentes],
         ) : {rows: [], rowCount: 0};
         const reglasPorDocente = prepararReglasDocente(reglasAceptadas.rows);
@@ -712,22 +633,16 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const apellido = `usuario.${usuarios.column('apellido')}`;
         const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
         const nombreCompleto = `concat_ws(' ', ${nombre}::text, ${apellido}::text)`;
-        const rolUsuario = `usuario.${usuarios.column('rol')}`;
         const idUsuario = `usuario.${usuarios.column('id')}`;
-        const idDocente = `docente.${docentes.column('id')}`;
-        const rolDocente = `docente.${docentes.column('rol')}`;
-        const dictadoDocente = `dictado.${dictados.column('docente')}`;
         const dictadoMateria = `dictado.${dictados.column('materia')}`;
         const {rows} = await pool.query<DocenteBusquedaRow>(
             `SELECT ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
             `docente.${docentes.column('descripcion')} AS descripcion, ` +
-            `ARRAY(SELECT ${dictadoMateria} FROM ${dictados.table} AS dictado ` +
-            `WHERE ${dictadoDocente} = ${idDocente} ORDER BY ${dictadoMateria} COLLATE "C") AS materias ` +
-            `FROM ${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
-            `ON ${idDocente} = ${idUsuario} AND ${rolDocente} = ${rolUsuario} ` +
+            `ARRAY(SELECT ${dictadoMateria} FROM ${dictadosDelDocente} ORDER BY ${dictadoMateria}) AS materias ` +
+            `FROM ${docenteConUsuario} ` +
             `WHERE (strpos(${textoBuscable(nombreCompleto)}, ${textoBuscable('$1')}) > 0 ` +
             `OR strpos(${textoBuscable(nombreUsuario)}, ${textoBuscable('$1')}) > 0) ` +
-            `ORDER BY ${apellido} COLLATE "C", ${nombre} COLLATE "C", ${idUsuario}` +
+            `ORDER BY ${apellido}, ${nombre}, ${idUsuario}` +
             (limite === undefined ? '' : ' LIMIT $2'),
             limite === undefined ? [busqueda] : [busqueda, limite],
         );
