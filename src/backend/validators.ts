@@ -23,11 +23,23 @@ export const amistadOrdenada = (fila: {alumno_a: string | null, alumno_b: string
 
 const FORMA_DE_URL = /^https?:\/\/\S+$/;
 
-/* Un solo campo ubicación cuya lectura depende de la modalidad: dirección si es presencial,
-   URL si es virtual. */
-export const ubicacionSegunModalidad = (fila: {presencial: boolean | null, ubicacion: string | null}): readonly Problem[] =>
-    fila.presencial === false && fila.ubicacion !== null && !FORMA_DE_URL.test(fila.ubicacion)
-        ? [problem('ubicacion', 'ubicacion.virtualRequiereUrl', 'regular')] : [];
+/* Una clase presencial necesita dirección. La virtual puede esperar la URL mientras la solicitud
+   está pendiente; al aceptarla, el docente ya debe haberla proporcionado. */
+export const ubicacionSegunModalidad = (fila: {
+    presencial: boolean | null;
+    ubicacion: string | null;
+    estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | null;
+}): readonly Problem[] => {
+    if (fila.presencial === null || fila.estado === null) return [];
+    if (fila.presencial) {
+        return fila.ubicacion?.trim() ? [] : [problem('ubicacion', 'ubicacion.presencialRequiereDireccion', 'regular')];
+    }
+    if (fila.ubicacion === null) {
+        return fila.estado === 'aceptada' ? [problem('ubicacion', 'ubicacion.virtualRequiereUrl', 'regular')] : [];
+    }
+    return FORMA_DE_URL.test(fila.ubicacion)
+        ? [] : [problem('ubicacion', 'ubicacion.virtualRequiereUrl', 'regular')];
+};
 
 // Las horas son HH:MM con ceros a la izquierda, así que se comparan como texto.
 export const horaFinPosterior = (fila: {hora_inicio: string | null, hora_fin: string | null}): readonly Problem[] =>

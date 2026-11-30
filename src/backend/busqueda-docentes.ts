@@ -1,12 +1,15 @@
 import express, {type Express} from 'express';
 import {Temporal} from '@js-temporal/polyfill';
 import type {Pool} from 'pg';
-import type {Authentication} from './auth.js';
-import {ApiFailure, apiErrorHandler} from './api-errors.js';
+import {completeEntity} from 'system-definition';
+import {principal, type Authentication} from './auth.js';
+import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
+import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {textoBuscable} from './entity-query.js';
-import type {ConfiguracionBusquedaHorario, DocentesBusquedaHorarioResponse, DuracionClaseConfig} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, ReservaClaseRequest, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
+import {myContext, myEntities} from './system.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
     Pick<StoredRow<'docentes'>, 'descripcion'> & {materias: string[]};
@@ -15,6 +18,7 @@ type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
     duracionDisponibleMinutos: number;
     disponibilidadCoincidente: string;
 };
+type DocenteReservaRow = Pick<StoredRow<'docentes'>, 'id' | 'direccion' | 'disponibilidad'>;
 type ReglaClaseRow = {
     docente: string;
     estado: 'aceptada' | 'pendiente';
@@ -47,6 +51,9 @@ const dictados = entitySql('dictados');
 const clases = entitySql('clases');
 const reglasHorarias = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
+const claseEntity = completeEntity(myContext, myEntities.clases);
+const reglaHorariaEntity = completeEntity(myContext, myEntities.reglas_horarias);
+const participanteEntity = completeEntity(myContext, myEntities.participantes);
 const largoMaximoBusqueda = 64;
 const maximoSugerencias = 3;
 const maximoMateriasBusqueda = 30;
@@ -148,6 +155,141 @@ function leerMaterias(value: unknown): string[] {
         throw new ApiFailure(400, 'Materias de búsqueda inválidas.');
     }
     return materias;
+}
+
+function leerEnteroPositivoJson(value: unknown, mensaje: string): number {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > maximoEnteroSql) {
+        throw new ApiFailure(400, mensaje);
+    }
+    return value;
+}
+
+function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate): {
+    solicitud: ReservaClaseRequest;
+    fechaInicio: Temporal.PlainDate;
+    inicioMinutos: number;
+    finMinutos: number;
+    intervalo: bigint;
+    repeticiones: bigint | null;
+} {
+    const body = readObject(value, [
+        'docenteUsuario', 'materia', 'fechaInicio', 'horaInicio', 'duracionMinutos',
+        'periodicidad', 'presencial', 'ubicacion',
+    ]);
+    if (typeof body['docenteUsuario'] !== 'string' || !body['docenteUsuario'].trim() ||
+        body['docenteUsuario'].length > largoMaximoBusqueda) {
+        throw new ApiFailure(400, 'Docente inválido.');
+    }
+    if (typeof body['materia'] !== 'string' || !body['materia'].trim()) {
+        throw new ApiFailure(400, 'Materia inválida.');
+    }
+    const fechaInicio = leerFechaInicio(body['fechaInicio'], fechaHoy);
+    if (Temporal.PlainDate.compare(fechaInicio, fechaHoy.add({days: semanasVisibles * 7})) > 0) {
+        throw new ApiFailure(400, 'La fecha de inicio está fuera del calendario disponible.');
+    }
+    if (typeof body['horaInicio'] !== 'string') throw new ApiFailure(400, 'Hora de inicio inválida.');
+    const hora = /^([01]\d|2[0-3]):(00|30)$/.exec(body['horaInicio']);
+    if (!hora) throw new ApiFailure(400, 'Hora de inicio inválida.');
+    const inicioMinutos = Number(hora[1]) * 60 + Number(hora[2]);
+    const duracionMinutos = leerEnteroPositivoJson(body['duracionMinutos'], 'Duración de clase inválida.');
+    if (duracionMinutos < duracionClaseConfig.minimoMinutos ||
+        duracionMinutos > duracionClaseConfig.maximoMinutos ||
+        duracionMinutos % duracionClaseConfig.pasoMinutos !== 0 ||
+        inicioMinutos + duracionMinutos > 24 * 60) {
+        throw new ApiFailure(400, 'Duración de clase inválida.');
+    }
+    const periodicidad = readObject(body['periodicidad'], ['intervaloSemanas', 'repeticiones']);
+    const intervaloSemanas = leerEnteroPositivoJson(periodicidad['intervaloSemanas'], 'Intervalo de repetición inválido.');
+    const repeticionesValue = periodicidad['repeticiones'];
+    const repeticiones = repeticionesValue === null
+        ? null : leerEnteroPositivoJson(repeticionesValue, 'Cantidad de repeticiones inválida.');
+    if (typeof body['presencial'] !== 'boolean' ||
+        (body['ubicacion'] !== null && typeof body['ubicacion'] !== 'string') ||
+        (body['presencial'] && (typeof body['ubicacion'] !== 'string' || !body['ubicacion'].trim())) ||
+        (!body['presencial'] && body['ubicacion'] !== null)) {
+        throw new ApiFailure(400, 'Modalidad o ubicación inválida.');
+    }
+    const solicitud = {
+        docenteUsuario: body['docenteUsuario'],
+        materia: body['materia'],
+        fechaInicio: fechaInicio.toString(),
+        horaInicio: body['horaInicio'],
+        duracionMinutos,
+        periodicidad: {intervaloSemanas, repeticiones},
+        presencial: body['presencial'],
+        ubicacion: body['ubicacion'],
+    } satisfies ReservaClaseRequest;
+    return {
+        solicitud,
+        fechaInicio,
+        inicioMinutos,
+        finMinutos: inicioMinutos + duracionMinutos,
+        intervalo: BigInt(intervaloSemanas),
+        repeticiones: repeticiones === null ? null : BigInt(repeticiones),
+    };
+}
+
+async function validarDisponibilidadReserva(
+    db: Pick<Pool, 'query'>,
+    reserva: ReturnType<typeof leerReservaClase>,
+): Promise<DocenteReservaRow> {
+    const idDocente = `docente.${docentes.column('id')}`;
+    const idUsuario = `usuario.${usuarios.column('id')}`;
+    const rolUsuario = `usuario.${usuarios.column('rol')}`;
+    const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
+    const {rows: docentesEncontrados} = await db.query<DocenteReservaRow>(
+        `SELECT docente.${docentes.column('id')} AS id, docente.${docentes.column('direccion')} AS direccion, ` +
+        `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docentes.table} AS docente ` +
+        `JOIN ${usuarios.table} AS usuario ON ${idDocente} = ${idUsuario} ` +
+        `WHERE ${nombreUsuario} = $1 AND ${rolUsuario} = 'docente'` +
+        ' FOR UPDATE OF docente',
+        [reserva.solicitud.docenteUsuario],
+    );
+    const docente = docentesEncontrados[0];
+    if (!docente) throw new ApiFailure(404, 'No se encontró ese docente.');
+    if (docente.disponibilidad === null || !/^[01]{336}$/.test(docente.disponibilidad)) {
+        throw new ApiFailure(409, 'El docente ya no tiene disponibilidad para ese horario.');
+    }
+    const dia = reserva.fechaInicio.dayOfWeek - 1;
+    const bloqueInicio = dia * 48 + reserva.inicioMinutos / duracionClaseConfig.pasoMinutos;
+    const cantidadBloques = reserva.solicitud.duracionMinutos / duracionClaseConfig.pasoMinutos;
+    if (docente.disponibilidad.slice(bloqueInicio, bloqueInicio + cantidadBloques) !== '1'.repeat(cantidadBloques)) {
+        throw new ApiFailure(409, 'El docente ya no tiene disponibilidad para ese horario.');
+    }
+
+    const docenteClase = `clase.${clases.column('docente')}`;
+    const reglaClase = `regla.${reglasHorarias.column('clase')}`;
+    const fechaRegla = `regla.${reglasHorarias.column('fecha_inicio')}`;
+    const horaRegla = `regla.${reglasHorarias.column('hora_inicio')}`;
+    const {rows: reglasExistentes} = await db.query<ReglaClaseRow>(
+        `SELECT ${docenteClase} AS docente, clase.${clases.column('estado')} AS estado, ` +
+        `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
+        `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
+        `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
+        `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
+        `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
+        `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+        `WHERE cancelacion.${cancelaciones.column('clase')} = ${reglaClase} ` +
+        `AND cancelacion.${cancelaciones.column('fecha_inicio')} = ${fechaRegla} ` +
+        `AND cancelacion.${cancelaciones.column('hora_inicio')} = ${horaRegla}) AS cancelaciones ` +
+        `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ` +
+        `ON ${clases.column('id')} = ${reglaClase} ` +
+        `WHERE ${docenteClase} = $1 AND clase.${clases.column('estado')} = 'aceptada'`,
+        [docente.id],
+    );
+    const reglasAceptadas = prepararReglasDocente(reglasExistentes).get(docente.id)?.aceptadas ?? [];
+    if (reglasAceptadas.some(regla => serieChocaConRegla(
+        reserva.fechaInicio,
+        dia,
+        reserva.inicioMinutos,
+        reserva.finMinutos,
+        reserva.intervalo,
+        reserva.repeticiones,
+        regla,
+    ))) {
+        throw new ApiFailure(409, 'Ese horario ya no está disponible. Hacé una nueva búsqueda.');
+    }
+    return docente;
 }
 
 function minutosDeHora(value: string): number {
@@ -359,9 +501,83 @@ function prepararReglasDocente(rows: readonly ReglaClaseRow[]): Map<string, Regl
     return reglasPorDocente;
 }
 
-export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>, auth: Authentication): void {
+export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
+    router.use(express.json({limit: '8kb'}));
+    router.get('/docentes/:usuario/reserva', async (req, res) => {
+        const usuario = req.params['usuario'];
+        if (!usuario || usuario.length > largoMaximoBusqueda) throw new ApiFailure(400, 'Docente inválido.');
+        const idDocente = `docente.${docentes.column('id')}`;
+        const idUsuario = `usuario.${usuarios.column('id')}`;
+        const rolUsuario = `usuario.${usuarios.column('rol')}`;
+        const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
+        const {rows} = await pool.query<DocenteReservaRow>(
+            `SELECT docente.${docentes.column('direccion')} AS direccion FROM ${docentes.table} AS docente ` +
+            `JOIN ${usuarios.table} AS usuario ON ${idDocente} = ${idUsuario} ` +
+            `WHERE ${nombreUsuario} = $1 AND ${rolUsuario} = 'docente'`,
+            [usuario],
+        );
+        if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
+        res.json({direccion: rows[0].direccion} satisfies DocenteReservaResponse);
+    });
+    router.post('/reservas', async (req, res) => {
+        const fechaHoy = Temporal.Now.plainDateISO();
+        const reserva = leerReservaClase(req.body, fechaHoy);
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const docente = await validarDisponibilidadReserva(client, reserva);
+
+            const oferta = await client.query(
+                `SELECT 1 FROM ${dictados.table} WHERE ${dictados.column('docente')} = $1 ` +
+                `AND ${dictados.column('materia')} = $2`,
+                [docente.id, reserva.solicitud.materia],
+            );
+            if (!oferta.rowCount) throw new ApiFailure(400, 'Ese docente no ofrece la materia elegida.');
+
+            const horaFin = `${String(Math.floor(reserva.finMinutos / 60)).padStart(2, '0')}:` +
+                `${String(reserva.finMinutos % 60).padStart(2, '0')}`;
+            const clase = await prepareEntityWrite(claseEntity, {
+                docente: docente.id,
+                materia: reserva.solicitud.materia,
+                presencial: reserva.solicitud.presencial,
+                ubicacion: reserva.solicitud.ubicacion,
+                estado: 'pendiente',
+            }, 'create');
+            if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
+            const reglaHoraria = await prepareEntityWrite(reglaHorariaEntity, {
+                clase: clase['id'],
+                fecha_inicio: reserva.fechaInicio.toString(),
+                hora_inicio: reserva.solicitud.horaInicio,
+                hora_fin: horaFin,
+                intervalo: reserva.solicitud.periodicidad.intervaloSemanas,
+                repeticiones: reserva.solicitud.periodicidad.repeticiones,
+            }, 'create');
+            const participante = await prepareEntityWrite(participanteEntity, {
+                clase: clase['id'],
+                alumno: principal(res).id,
+                estado: 'aceptado',
+            }, 'create');
+            await insertPreparedRow(client, claseEntity, clase);
+            await insertPreparedRow(client, reglaHorariaEntity, reglaHoraria);
+            await insertPreparedRow(client, participanteEntity, participante);
+            await client.query('COMMIT');
+            transactionStarted = false;
+            res.status(201).json({
+                clase: clase['id'],
+                estado: 'pendiente',
+                estadoParticipante: 'aceptado',
+            } satisfies ReservaClaseResponse);
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    });
     router.get('/docentes/horarios/configuracion', (_req, res) => {
         res.json({
             ...duracionClaseConfig,
@@ -430,12 +646,12 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query'>
         const idsDocentes = rows.map(row => row.idDocente);
         const reglasAceptadas = idsDocentes.length ? await pool.query<ReglaClaseRow>(
             `SELECT ${docenteClase} AS docente, clase.${clases.column('estado')} AS estado, ` +
-            `regla.${reglasHorarias.column('fecha_inicio')} AS "fechaInicio", ` +
+            `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
             `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
             `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
             `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
             `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
-            `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')} ` +
+            `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text ` +
             `FROM ${cancelaciones.table} AS cancelacion ` +
             `WHERE cancelacion.${cancelaciones.column('clase')} = regla.${reglasHorarias.column('clase')} ` +
             `AND cancelacion.${cancelaciones.column('fecha_inicio')} = regla.${reglasHorarias.column('fecha_inicio')} ` +

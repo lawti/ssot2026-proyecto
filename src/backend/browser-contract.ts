@@ -72,3 +72,19 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
     disponibilidadPendiente: string;
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
+export type DocenteReservaResponse = {direccion: string | null};
+export type ReservaClaseRequest = {
+    docenteUsuario: string;
+    materia: string;
+    fechaInicio: string;
+    horaInicio: string;
+    duracionMinutos: number;
+    periodicidad: PeriodicidadClase;
+    presencial: boolean;
+    ubicacion: string | null;
+};
+export type ReservaClaseResponse = {
+    clase: string;
+    estado: 'pendiente';
+    estadoParticipante: 'aceptado';
+};
