@@ -56,8 +56,19 @@ export type DocenteBusqueda = {
 };
 export type DocentesBusquedaResponse = {docentes: DocenteBusqueda[]};
 export type DuracionClaseConfig = {minimoMinutos: number; maximoMinutos: number; pasoMinutos: number};
+export type CalendarioConfig = {fechaHoy: string; semanasVisibles: number};
+export type ConfiguracionBusquedaHorario = DuracionClaseConfig & CalendarioConfig;
+export type PeriodicidadClase = {intervaloSemanas: number; repeticiones: number | null};
+export type DocentesBusquedaHorarioRequest = {
+    fechaInicio: string;
+    disponibilidad: string;
+    duracionMinutos: number;
+    materias: string[];
+    periodicidad: PeriodicidadClase;
+};
 export type DocenteBusquedaHorario = DocenteBusqueda & {
     duracionDisponibleMinutos: number;
     disponibilidadCoincidente: string;
+    disponibilidadPendiente: string;
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
