@@ -177,8 +177,38 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
             })
             .post(async (req, res) => {
                 const row = await prepareEntityWrite(entity, req.body, 'create');
-                await insertPreparedRow(pool, entity, row);
-                publish(definition.name);
+                const profileName: 'alumnos' | 'docentes' | undefined = entity.name === 'usuarios'
+                    ? row['rol'] === 'alumno' ? 'alumnos' : row['rol'] === 'docente' ? 'docentes' : undefined
+                    : undefined;
+                const profileEntity = profileName ? entities.get(profileName) : undefined;
+                const profile = profileEntity ? await prepareEntityWrite(profileEntity, Object.fromEntries(
+                    Object.values(profileEntity.fields).filter(field => field.writable).map(field => [
+                        field.inputName,
+                        field.name === 'id' ? row['id'] : field.name === 'rol' ? row['rol'] : null,
+                    ]),
+                ), 'create') : undefined;
+                if (profileEntity && profile && profileName) {
+                    const client = await pool.connect();
+                    let transactionStarted = false;
+                    try {
+                        await client.query('BEGIN');
+                        transactionStarted = true;
+                        await insertPreparedRow(client, entity, row);
+                        await insertPreparedRow(client, profileEntity, profile);
+                        await client.query('COMMIT');
+                        transactionStarted = false;
+                    } catch (error) {
+                        if (transactionStarted) await client.query('ROLLBACK');
+                        throw error;
+                    } finally {
+                        client.release();
+                    }
+                    publish(profileName);
+                    publish(definition.name);
+                } else {
+                    await insertPreparedRow(pool, entity, row);
+                    publish(definition.name);
+                }
                 res.sendStatus(204);
             })
             .put(async (req, res) => {

@@ -280,9 +280,10 @@ together and returns the same generic error for unknown users, wrong passwords
 and invalid credential formats. Recovery is available on the page; account
 management remains accessible after login.
 
-Every authenticated account is an administrator and can
-create, edit and delete users through the same CRUD used for other entities. There
-are no role or activation-state columns and no account-specific deletion rules.
+Administrators can create, edit and delete users through the same CRUD used for
+other entities. When a user is created with the `alumno` or `docente` role, the
+backend also creates the matching profile row in the same transaction; optional
+profile fields start empty. Administrator accounts do not have a subtype row.
 Usernames are case-insensitive and accept 3–64 ASCII
 letters, digits, underscores, dots or hyphens. IDs are generated on the server.
 The password is required on creation and optional on editing; omission preserves
