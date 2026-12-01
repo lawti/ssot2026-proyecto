@@ -122,6 +122,8 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
         `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}&duracion=30`,
         '/api/alumnos/docentes/ffg/reserva',
         '/api/alumnos/reservas',
+        '/api/alumnos/invitaciones',
+        '/api/alumnos/invitaciones/class-1',
     ]) {
         const response = await request(path);
         assert.equal(response.status, 403);
@@ -207,6 +209,118 @@ test('class reservation rechecks availability in its transaction before insertin
     assert.equal(ocupada.response.status, 409);
     assert.ok(!ocupada.statements.some(({sql}) => sql.startsWith('INSERT INTO')));
     assert.equal(ocupada.statements.at(-1).sql, 'ROLLBACK');
+});
+
+test('class reservation adds accepted friends as pending participants and rejects invalid invite lists', async t => {
+    const fecha = hoy().add({days: 1});
+    const disponibilidad = mascaraHorario(fecha.dayOfWeek - 1, 36, 2);
+    const requestBody = {
+        docenteUsuario: 'pia.rios', materia: 'Álgebra', fechaInicio: fecha.toString(), horaInicio: '18:00',
+        duracionMinutos: 60, periodicidad: {intervaloSemanas: 1, repeticiones: 1},
+        presencial: false, ubicacion: null, invitados: ['Luna.Amiga'],
+    };
+    async function reservar(amigos, cambios = {}) {
+        const statements = [];
+        let conexiones = 0;
+        const connect = async () => {
+            conexiones++;
+            return {
+                async query(sql, values) {
+                    statements.push({sql, values});
+                    if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+                    if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
+                    if (sql.includes('AS "fechaInicio"')) return {rows: [], rowCount: 0};
+                    if (sql.includes('FOR SHARE OF amistad')) return {rows: amigos, rowCount: amigos.length};
+                    return {rows: [], rowCount: 1};
+                },
+                release() {},
+            };
+        };
+        const {request} = await start(t, async sql => {
+            if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+                return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+            }
+            throw new Error(`Consulta inesperada fuera de la transacción: ${sql}`);
+        }, connect);
+        const response = await request('/api/alumnos/reservas', 'POST', {...requestBody, ...cambios});
+        return {response, statements, get conexiones() { return conexiones; }};
+    }
+
+    const aceptada = await reservar([{id: 'amiga-id', usuario: 'luna.amiga'}]);
+    assert.equal(aceptada.response.status, 201, JSON.stringify(await aceptada.response.clone().json()));
+    const comprobacionAmistad = aceptada.statements.find(({sql}) => sql.includes('FOR SHARE OF amistad'));
+    assert.ok(comprobacionAmistad);
+    assert.deepEqual(comprobacionAmistad.values, ['alumno-id', ['luna.amiga'], 'aceptada']);
+    assert.match(comprobacionAmistad.sql, /amistad\."estado" = \$3/);
+    assert.match(comprobacionAmistad.sql, /ANY\(\$2::text\[\]\)/);
+    const filasParticipantes = aceptada.statements.filter(({sql}) => sql.startsWith('INSERT INTO "ssot"."participantes"'));
+    assert.equal(filasParticipantes.length, 2);
+    assert.ok(filasParticipantes.some(({values}) => values.includes('alumno-id') && values.includes('aceptado')));
+    assert.ok(filasParticipantes.some(({values}) => values.includes('amiga-id') && values.includes('pendiente')));
+    assert.equal(aceptada.statements.at(-1).sql, 'COMMIT');
+
+    const noEsAmiga = await reservar([]);
+    assert.equal(noEsAmiga.response.status, 400);
+    assert.deepEqual(await noEsAmiga.response.json(), {error: 'Solo podés invitar a alumnos que sean tus amigos.'});
+    assert.ok(!noEsAmiga.statements.some(({sql}) => sql.startsWith('INSERT INTO')));
+    assert.equal(noEsAmiga.statements.at(-1).sql, 'ROLLBACK');
+
+    for (const invitados of [null, Array.from({length: 101}, (_, index) => `persona${index}`), ['Luna.Amiga', 'luna.amiga']]) {
+        const invalida = await reservar([], {invitados});
+        assert.equal(invalida.response.status, 400);
+        assert.equal(invalida.conexiones, 0);
+    }
+    const duplicada = await reservar([], {invitados: ['Luna.Amiga', 'luna.amiga']});
+    assert.deepEqual(await duplicada.response.json(), {error: 'No se puede invitar dos veces al mismo amigo.'});
+    const nula = await reservar([], {invitados: null});
+    assert.deepEqual(await nula.response.json(), {error: 'Se pueden invitar hasta 100 amigos.'});
+});
+
+test('students can list pending invitations and answer only their own pending participant row', async t => {
+    const calls = [];
+    const invitation = {
+        clase: 'class-1', materia: 'Álgebra', docenteUsuario: 'pia.rios', docenteNombre: 'Pía',
+        docenteApellido: 'Ríos', fechaInicio: hoy().add({days: 1}).toString(), horaInicio: '18:00:00',
+        horaFin: '19:00:00', intervalo: 2, repeticiones: 4,
+    };
+    let updateRowCount = 1;
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        if (sql.startsWith('SELECT clase.')) return {rows: [invitation], rowCount: 1};
+        if (sql.startsWith('UPDATE "ssot"."participantes"')) return {rows: [], rowCount: updateRowCount};
+        throw new Error(`Consulta inesperada: ${sql}`);
+    });
+
+    const pendientes = await request('/api/alumnos/invitaciones');
+    assert.equal(pendientes.status, 200);
+    assert.deepEqual(await pendientes.json(), {invitaciones: [invitation]});
+    const consulta = calls.find(({sql}) => sql.startsWith('SELECT clase.'));
+    assert.ok(consulta);
+    assert.deepEqual(consulta.values, ['alumno-id']);
+    assert.match(consulta.sql, /participante\."estado" = 'pendiente'/);
+    assert.match(consulta.sql, /dictado\."docente" = docente\."id"/);
+    assert.match(consulta.sql, /clase\."docente" = dictado\."docente" AND clase\."materia" = dictado\."materia"/);
+    assert.match(consulta.sql, /docente\."id" = usuario\."id" AND docente\."rol" = usuario\."rol"/);
+
+    for (const estado of ['aceptado', 'rechazado']) {
+        const respuesta = await request('/api/alumnos/invitaciones/class-1', 'PUT', {estado});
+        assert.equal(respuesta.status, 204);
+        const actualizacion = calls.at(-1);
+        assert.match(actualizacion.sql, /"clase" = \$2 AND "alumno" = \$3 AND "estado" = 'pendiente'/);
+        assert.deepEqual(actualizacion.values, [estado, 'class-1', 'alumno-id']);
+    }
+
+    const actualizacionesPrevias = calls.filter(({sql}) => sql.startsWith('UPDATE')).length;
+    const invalida = await request('/api/alumnos/invitaciones/class-1', 'PUT', {estado: 'baja'});
+    assert.equal(invalida.status, 400);
+    assert.equal(calls.filter(({sql}) => sql.startsWith('UPDATE')).length, actualizacionesPrevias);
+
+    updateRowCount = 0;
+    const respondida = await request('/api/alumnos/invitaciones/class-1', 'PUT', {estado: 'aceptado'});
+    assert.equal(respondida.status, 409);
 });
 
 test('alumnos receive the backend date configuration and search periodic schedules', async t => {
