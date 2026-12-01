@@ -6,7 +6,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import {textoBuscable} from './entity-query.js';
+import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './busqueda-nombre.js';
 import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
@@ -78,7 +78,6 @@ const sqlReglasDeClases = (filtro: string): string =>
     `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
     `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
     `WHERE ${filtro}`;
-const maximoSugerencias = 3;
 // posInteger se guarda como integer de Postgres: este es su tope, no una regla del negocio
 const maximoEnteroSql = 2_147_483_647;
 const semanasVisibles = 2;
@@ -92,25 +91,6 @@ const lunesEpoca = Temporal.PlainDate.from('1970-01-05');
 const hoy = (): Temporal.PlainDate => Temporal.Now.plainDateISO(zonaHoraria);
 // el mismo orden alfabético que la base, sin mandar los acentos al final
 const compararTexto = new Intl.Collator('es').compare;
-
-function leerBusqueda(value: unknown): string {
-    if (value !== undefined && (typeof value !== 'string' || value.length > browsing.largoBusqueda)) {
-        throw new ApiFailure(400, 'Búsqueda inválida.');
-    }
-    return typeof value === 'string' ? value.trim() : '';
-}
-
-function leerLimite(value: unknown): number | undefined {
-    if (value === undefined) return undefined;
-    if (typeof value !== 'string' || !/^\d+$/.test(value)) {
-        throw new ApiFailure(400, 'Límite de sugerencias inválido.');
-    }
-    const limite = Number(value);
-    if (!Number.isSafeInteger(limite) || limite < 1 || limite > maximoSugerencias) {
-        throw new ApiFailure(400, 'Límite de sugerencias inválido.');
-    }
-    return limite;
-}
 
 function leerDisponibilidad(value: unknown): string {
     if (!appTypeBehaviours.disponibilidad.check(value)) throw new ApiFailure(400, 'Horario de búsqueda inválido.');
@@ -629,20 +609,15 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             return;
         }
 
-        const nombre = `usuario.${usuarios.column('nombre')}`;
-        const apellido = `usuario.${usuarios.column('apellido')}`;
-        const nombreUsuario = `usuario.${usuarios.column('usuario')}`;
-        const nombreCompleto = `concat_ws(' ', ${nombre}::text, ${apellido}::text)`;
-        const idUsuario = `usuario.${usuarios.column('id')}`;
         const dictadoMateria = `dictado.${dictados.column('materia')}`;
         const {rows} = await pool.query<DocenteBusquedaRow>(
-            `SELECT ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
+            `SELECT usuario.${usuarios.column('usuario')} AS usuario, usuario.${usuarios.column('nombre')} AS nombre, ` +
+            `usuario.${usuarios.column('apellido')} AS apellido, ` +
             `docente.${docentes.column('descripcion')} AS descripcion, ` +
             `ARRAY(SELECT ${dictadoMateria} FROM ${dictadosDelDocente} ORDER BY ${dictadoMateria}) AS materias ` +
             `FROM ${docenteConUsuario} ` +
-            `WHERE (strpos(${textoBuscable(nombreCompleto)}, ${textoBuscable('$1')}) > 0 ` +
-            `OR strpos(${textoBuscable(nombreUsuario)}, ${textoBuscable('$1')}) > 0) ` +
-            `ORDER BY ${apellido}, ${nombre}, ${idUsuario}` +
+            `WHERE ${sqlCoincideNombre('usuario', '$1')} ` +
+            `ORDER BY ${sqlOrdenPorNombre('usuario')}` +
             (limite === undefined ? '' : ' LIMIT $2'),
             limite === undefined ? [busqueda] : [busqueda, limite],
         );
