@@ -11,7 +11,8 @@ const password = 'una-contrasena-larga';
 const usuario = {usuario: 'Sofia.Lopez', nombre: 'Sofía', apellido: 'López', email: 'sofia@ejemplo.com', telefono: null,
     fecha_nacimiento: '2008-05-14', contrasena: password};
 const alumno = {rol: 'alumno', usuario, perfil: {nivel_academico: 'secundario'}};
-const docente = {rol: 'docente', usuario: {...usuario, usuario: 'pia.rios'}, perfil: {disponibilidad: null, descripcion: null}};
+const docente = {rol: 'docente', usuario: {...usuario, usuario: 'pia.rios'},
+    perfil: {disponibilidad: null, descripcion: null, direccion: null}};
 
 // `fail` lets a test make one INSERT throw, as the database would; it returns the error code
 async function start(t, fail, catalogo = ['Álgebra', 'Física']) {
@@ -74,7 +75,7 @@ test('the registration form fields come from the SSOT, without what the server a
     assert.deepEqual(names(campos.usuario), ['usuario', 'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'contrasena']);
     assert.deepEqual(Object.keys(campos.perfiles), ['alumno', 'docente']);
     assert.deepEqual(names(campos.perfiles.alumno), ['nivel_academico']);
-    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion']);
+    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion', 'direccion']);
     assert.deepEqual(campos.eligenMaterias, ['docente']);
     assert.deepEqual(campos.perfiles.alumno[0].constraints.options, ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro']);
     assert.equal(campos.usuario.at(-1).type, 'password');
@@ -102,11 +103,13 @@ test('an alumno registers with the user and the subtype row in one transaction, 
     assert.deepEqual(await me.json(), body.user);
 });
 
-test('a docente can register without availability or description yet', async t => {
+test('a docente can register without availability, description or address yet', async t => {
     const {request, inserted} = await start(t);
     const response = await request('/api/registro', 'POST', docente);
     assert.equal(response.status, 201);
-    assert.deepEqual(inserted('docentes'), {id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null});
+    assert.deepEqual(inserted('docentes'), {
+        id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null,
+    });
     assert.equal(inserted('alumnos'), undefined);
 });
 
@@ -114,7 +117,7 @@ test('the subject catalog is public and comes complete while it fits the client 
     const {request} = await start(t);
     const response = await request('/api/registro/materias');
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física'], completo: true});
+    assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física'], completo: true, maximo: 30});
 });
 
 test('a large subject catalog is searched on the server, like the spreadsheet', async t => {
@@ -124,7 +127,7 @@ test('a large subject catalog is searched on the server, like the spreadsheet', 
     assert.equal(sinBuscar.completo, false);
     assert.equal(sinBuscar.materias.length, 200);
     assert.deepEqual(await (await request('/api/registro/materias?q=%20materia%2012')).json(),
-        {materias: [...Array.from({length: 10}, (_, i) => `Materia 12${i}`)], completo: false});
+        {materias: [...Array.from({length: 10}, (_, i) => `Materia 12${i}`)], completo: false, maximo: 30});
     assert.deepEqual(catalogQueries.at(-1), [200, 'materia 12']);
     for (const q of ['?q=a&q=b', `?q=${'x'.repeat(65)}`]) assert.equal((await request(`/api/registro/materias${q}`)).status, 400);
 });

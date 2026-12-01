@@ -255,7 +255,7 @@ test('the spreadsheet API is for administrators: alumnos and docentes get 403 be
         ]) {
             const response = await request(path, method, body);
             assert.equal(response.status, 403, `${rol} ${method} ${path}`);
-            assert.deepEqual(await response.json(), {error: 'Esta sección es solo para administradores.'});
+            assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
         }
         // only the session lookup ran; the role is read from the database on every request
         assert.ok(queries.every(sql => /^SELECT .* FROM "ssot"\."usuarios" WHERE "id" = \$1$/.test(sql)), queries.join('\n'));

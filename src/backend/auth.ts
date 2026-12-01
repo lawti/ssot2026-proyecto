@@ -56,7 +56,7 @@ export function createAuthentication(pool: Pick<Pool, 'query'>, secret = process
     };
     // Va después de requireUser, que deja en res.locals el rol leído de la base en cada pedido.
     const requireRol = (...roles: readonly UserSession['rol'][]): RequestHandler => (_req, res, next) => {
-        if (!roles.includes(res.locals['rol'] as UserSession['rol'])) throw new ApiFailure(403, 'Esta sección es solo para administradores.');
+        if (!roles.includes(res.locals['rol'] as UserSession['rol'])) throw new ApiFailure(403, 'No tenés permiso para realizar esta operación.');
         next();
     };
     return {issueToken, requireUser, requireRol};

@@ -12,7 +12,7 @@ import { defineTypes, type CoreFieldDef, completeCoreField, defineRecord,
     withValidators
 } from 'system-definition'
 import { humanBehaviours } from "system-definition/examples";
-import {appTypeDefs, appTypeBehaviours, inputConstraints} from './value-types.js';
+import {appTypeDefs, appTypeBehaviours, inputConstraints, slotsPorSemana} from './value-types.js';
 import {validadores} from './validators.js';
 export {migrationAuthoring} from './migration-authoring.js';
 
@@ -143,9 +143,11 @@ const alumno = defineRecord(myTypes, {
 const docente = defineRecord(myTypes, {
     id: {...extractPk(usuarios).id, ...comoReferencia, label: 'Usuario'},
     rol: {...usuario.rol, description: 'siempre docente'},
-    disponibilidad: {type: 'disponibilidad', label: 'Disponibilidad', maxLength: 336,
+    disponibilidad: {type: 'disponibilidad', label: 'Disponibilidad', maxLength: slotsPorSemana,
         description: "un '0'/'1' por media hora de la semana, desde el lunes 00:00"},
     descripcion: {type: 'text', label: 'Descripción', maxLength: 500},
+    direccion: {type: 'text', label: 'Dirección para clases',
+        description: 'ubicación donde el docente puede dar clases presenciales'},
 });
 
 const ctx2 = withRecords(ctx1, {alumno, docente})
@@ -235,8 +237,8 @@ const clase = defineRecord(myTypes, {
     id: {type: 'text', nullable: false, writable: false as const, visible: false as const, onCreate: 'uuid' as const},
     ...extractPk(dictados),
     presencial: {type: 'boolean', label: 'Presencial', nullable: false},
-    ubicacion: {type: 'text', label: 'Ubicación', nullable: false, isName: true,
-        description: 'dirección si es presencial, URL si es virtual'},
+    ubicacion: {type: 'text', label: 'Ubicación', nullable: true, isName: true,
+        description: 'dirección si es presencial, URL si es virtual; se completa al aceptar una clase virtual'},
     // lo maneja el docente: acepta, rechaza o cancela. Una clase confirmada es una aceptada
     estado: {type: 'estadoClase', label: 'Estado', nullable: false},
 });

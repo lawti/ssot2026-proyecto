@@ -113,6 +113,19 @@ const send = (base, name, method, body) => fetch(`${base}/api/entities/${name}`,
     method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
 });
 
+test('class locations require an in-person address and a virtual URL before acceptance', async t => {
+    let queries = 0;
+    const base = await startApi(t, async () => { queries++; return {rowCount: 1}; });
+    const clase = {docente: 'd1', materia: 'Álgebra', presencial: false, ubicacion: null, estado: 'pendiente'};
+    assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true})).status, 400);
+    assert.equal((await send(base, 'clases', 'POST', clase)).status, 204);
+    assert.equal((await send(base, 'clases', 'POST', {...clase, estado: 'aceptada'})).status, 400);
+    assert.equal((await send(base, 'clases', 'POST', {
+        ...clase, ubicacion: 'https://meet.example/class', estado: 'aceptada',
+    })).status, 204);
+    assert.equal(queries, 2);
+});
+
 test('positive integers and enums validate parsed values without coercion', () => {
     const positive = appTypeBehaviours.posInteger;
     for (const value of [1, 2026]) {

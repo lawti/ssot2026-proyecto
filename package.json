@@ -2,6 +2,7 @@
     "name": "ssot2026",
     "type": "module",
     "dependencies": {
+        "@js-temporal/polyfill": "^0.5.1",
         "@system-definition/postgres-migrations": "file:../system-definition/consumers/postgres-migrations",
         "express": "^5.2.1",
         "jose": "^6.2.12",

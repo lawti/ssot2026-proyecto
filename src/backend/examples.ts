@@ -54,11 +54,11 @@ export async function loadExamples(pool: Pool): Promise<number> {
 
         const semana = [0, 1, 2, 3, 4];
         await create('docentes', {id: pia, rol: 'docente', descripcion: 'Profesora de matemática y física, 10 años de experiencia.',
-            disponibilidad: disponibilidad([{dias: semana, desde: 16, hasta: 21}])});
+            disponibilidad: disponibilidad([{dias: semana, desde: 16, hasta: 21}]), direccion: null});
         await create('docentes', {id: martin, rol: 'docente', descripcion: 'Profesor de inglés, preparo exámenes internacionales.',
-            disponibilidad: disponibilidad([{dias: [1, 3], desde: 14, hasta: 20}, {dias: [5], desde: 9, hasta: 13}])});
+            disponibilidad: disponibilidad([{dias: [1, 3], desde: 14, hasta: 20}, {dias: [5], desde: 9, hasta: 13}]), direccion: null});
         await create('docentes', {id: laura, rol: 'docente', descripcion: 'Química y álgebra para secundario y CBC.',
-            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}])});
+            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}]), direccion: null});
         await create('alumnos', {id: sofia, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: tomas, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: valentina, rol: 'alumno', nivel_academico: 'universitario'});

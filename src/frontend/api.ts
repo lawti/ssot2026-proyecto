@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, DeleteDependencyCheck, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -24,8 +24,10 @@ function storeToken(value: string | undefined): void {
 export const isAuthenticated = (): boolean => token !== undefined;
 export function clearSession(): void { storeToken(undefined); }
 
-async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<Response> {
-    const requestToken = token;
+type RequestPolicy = {requiresAuthentication?: boolean};
+async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, policy: RequestPolicy = {}): Promise<Response> {
+    const requiresAuthentication = policy.requiresAuthentication ?? true;
+    const requestToken = requiresAuthentication ? token : undefined;
     const response = await fetch(path, {
         method,
         headers: {'Content-Type': 'application/json', ...(requestToken ? {Authorization: `Bearer ${requestToken}`} : {})},
@@ -34,7 +36,7 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
         ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
     if (!response.ok) {
-        if (response.status === 401 && token === requestToken && (path.startsWith('/api/entities') || path === '/api/events' || path === '/api/auth/me')) {
+        if (response.status === 401 && requiresAuthentication && token === requestToken) {
             clearSession();
             window.dispatchEvent(new Event('sessionexpired'));
         }
@@ -105,19 +107,77 @@ export async function deleteRows(name: EntityName, keys: EntityKey[]): Promise<v
 }
 
 export async function login(usuario: string, contrasena: string): Promise<LoginResponse> {
-    const session = await (await request('/api/auth/login', 'POST', {usuario, contrasena})).json() as LoginResponse;
+    const session = await (await request('/api/auth/login', 'POST', {usuario, contrasena}, undefined, {requiresAuthentication: false})).json() as LoginResponse;
     storeToken(session.token);
     return session;
 }
 export async function registroCampos(): Promise<RegistroCampos> {
-    return (await request('/api/registro')).json() as Promise<RegistroCampos>;
+    return (await request('/api/registro', 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroCampos>;
 }
 export async function registroMaterias(q?: string): Promise<RegistroMaterias> {
-    return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`)).json() as Promise<RegistroMaterias>;
+    return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroMaterias>;
+}
+export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
+    const query = new URLSearchParams({q});
+    if (limit !== undefined) query.set('limit', String(limit));
+    return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+}
+function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
+    return typeof value === 'object' && value !== null && 'direccion' in value &&
+        (typeof value.direccion === 'string' || value.direccion === null);
+}
+export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
+    const response: unknown = await (await request(
+        `/api/alumnos/docentes/${encodeURIComponent(usuario)}/reserva`,
+    )).json();
+    if (!esDocenteReservaResponse(response)) throw new Error('El servidor devolvió datos de docente inválidos.');
+    return response;
+}
+function esReservaClaseResponse(value: unknown): value is ReservaClaseResponse {
+    return typeof value === 'object' && value !== null &&
+        'clase' in value && typeof value.clase === 'string' &&
+        'estado' in value && value.estado === 'pendiente' &&
+        'estadoParticipante' in value && value.estadoParticipante === 'aceptado';
+}
+export async function reservarClase(reserva: ReservaClaseRequest): Promise<ReservaClaseResponse> {
+    const response: unknown = await (await request('/api/alumnos/reservas', 'POST', reserva)).json();
+    if (!esReservaClaseResponse(response)) throw new Error('El servidor devolvió una confirmación de reserva inválida.');
+    return response;
+}
+export async function buscarDocentesPorHorario(
+    disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
+    periodicidad?: PeriodicidadClase, fechaInicio?: string,
+): Promise<DocentesBusquedaHorarioResponse> {
+    const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
+    for (const materia of materias) query.append('materia', materia);
+    if (periodicidad) {
+        query.set('intervaloSemanas', String(periodicidad.intervaloSemanas));
+        query.set('repeticiones', periodicidad.repeticiones === null ? 'null' : String(periodicidad.repeticiones));
+    }
+    if (fechaInicio) query.set('fechaInicio', fechaInicio);
+    return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaHorarioResponse>;
+}
+function esDuracionClaseConfig(value: unknown): value is ConfiguracionBusquedaHorario {
+    if (typeof value !== 'object' || value === null ||
+        !('minimoMinutos' in value) || !('maximoMinutos' in value) || !('pasoMinutos' in value) ||
+        !('fechaHoy' in value) || !('semanasVisibles' in value) || !('largoBusqueda' in value)) return false;
+    const {minimoMinutos, maximoMinutos, pasoMinutos, fechaHoy, semanasVisibles, largoBusqueda} = value;
+    const esEnteroSeguro = (numero: unknown): numero is number =>
+        typeof numero === 'number' && Number.isSafeInteger(numero);
+    return esEnteroSeguro(minimoMinutos) && esEnteroSeguro(maximoMinutos) &&
+        esEnteroSeguro(pasoMinutos) && minimoMinutos > 0 && maximoMinutos >= minimoMinutos &&
+        pasoMinutos > 0 && minimoMinutos % pasoMinutos === 0 && (maximoMinutos - minimoMinutos) % pasoMinutos === 0 &&
+        typeof fechaHoy === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaHoy) && !fechaHoy.startsWith('0000') &&
+        esEnteroSeguro(semanasVisibles) && semanasVisibles > 0 && esEnteroSeguro(largoBusqueda) && largoBusqueda > 0;
+}
+export async function obtenerDuracionClaseConfig(): Promise<ConfiguracionBusquedaHorario> {
+    const config: unknown = await (await request('/api/alumnos/docentes/horarios/configuracion')).json();
+    if (!esDuracionClaseConfig(config)) throw new Error('El servidor devolvió una configuración de búsqueda inválida.');
+    return config;
 }
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {
-    const result = await (await request('/api/registro', 'POST', registro)).json() as RegistroResponse;
+    const result = await (await request('/api/registro', 'POST', registro, undefined, {requiresAuthentication: false})).json() as RegistroResponse;
     storeToken(result.token);
     return result;
 }
@@ -132,7 +192,7 @@ export async function logout(): Promise<void> {
     await pending;
 }
 export async function recover(usuario: string, codigo: string, contrasena: string): Promise<RecoveryCodesResponse> {
-    return (await request('/api/auth/recover', 'POST', {usuario, codigo, contrasena})).json() as Promise<RecoveryCodesResponse>;
+    return (await request('/api/auth/recover', 'POST', {usuario, codigo, contrasena}, undefined, {requiresAuthentication: false})).json() as Promise<RecoveryCodesResponse>;
 }
 export async function generateRecoveryCodes(contrasena: string): Promise<RecoveryCodesResponse> {
     return (await request('/api/auth/recovery-codes', 'POST', {contrasena})).json() as Promise<RecoveryCodesResponse>;

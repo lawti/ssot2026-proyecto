@@ -25,6 +25,7 @@
     --danger-text: #a80000;
     --danger-soft: #fde7e9;
     --danger-soft-border: #f3b2b7;
+    --warning-soft: #fff4ce;
     --error: #d83b01;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
@@ -57,6 +58,7 @@
         --danger-text: #f1707b;
         --danger-soft: #442726;
         --danger-soft-border: #6e3b3d;
+        --warning-soft: #4a3b13;
         --error: #f7894a;
 }
 * { box-sizing: border-box; }
@@ -134,6 +136,42 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .close-btn:hover { background: var(--hover); color: var(--text); }
 .field { margin: 12px 0; }
 .field > input, .field > select { width: 100%; margin-top: 4px; }
+.field-label { display: block; font-weight: 600; }
+.field > button[aria-haspopup=dialog] { width: 100%; margin-top: 4px; text-align: left; }
+.fecha-calendario-dialog { width: min(360px, calc(100% - 32px)); padding: 16px; }
+.fecha-calendario-encabezado { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 8px; margin-bottom: 12px; }
+.fecha-calendario-encabezado h2 { text-align: center; text-transform: capitalize; }
+.fecha-calendario-encabezado button { min-width: 40px; min-height: 40px; font-size: 1.25rem; }
+.fecha-calendario-grilla { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.fecha-calendario-grilla th { padding: 6px 0; color: var(--text-muted); font-size: .8rem; }
+.fecha-calendario-grilla td { padding: 2px; text-align: center; }
+.fecha-calendario-grilla td[aria-hidden=true] { pointer-events: none; }
+.fecha-calendario-grilla td button { width: 100%; min-height: 40px; padding: 4px; border: 1px solid transparent; background: transparent; color: var(--text); }
+.fecha-calendario-grilla td button:hover:not(:disabled) { background: var(--hover); }
+.fecha-calendario-grilla td button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.fecha-calendario-grilla td button:disabled { color: var(--text-muted); opacity: .45; cursor: not-allowed; }
+.fecha-calendario-grilla td button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.fecha-calendario-cerrar { display: block; margin: 12px 0 0 auto; }
+.docente-sugerencias { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); overflow: hidden; }
+.docente-sugerencias > li + li { border-top: 1px solid var(--divider); }
+.docente-sugerencias button { width: 100%; border: 0; border-radius: 0; text-align: left; }
+.docente-sugerencias button:hover, .docente-sugerencias button:focus-visible { background: var(--hover); }
+.docente-detalle { min-height: 0; flex: 1; overflow-y: auto; }
+.docente-detalle > h1 { margin: 12px 0 4px; }
+.docente-detalle section { margin-top: 16px; }
+.docente-detalle section h2 { margin-bottom: 6px; }
+.docente-detalle ul { margin: 6px 0; padding-left: 24px; }
+.docente-detalle .actions { margin-top: 14px; }
+.reserva-clase { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--divider); }
+.reserva-clase form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
+.reserva-clase .field { min-width: 0; }
+.reserva-clase label { display: block; font-weight: 600; }
+.reserva-clase input, .reserva-clase select { width: 100%; margin-top: 4px; }
+.reserva-horarios > section { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.reserva-horarios h4 { margin: 0 0 8px; text-transform: capitalize; }
+.reserva-horario { margin: 4px; background: var(--surface-alt); }
+.reserva-horario:hover:not(:disabled) { border-color: var(--accent-border); background: var(--hover); }
+.reserva-horario.pendiente { border-color: var(--border); background: var(--warning-soft); color: var(--text); }
 .table-scroll .field { position: relative; margin: 0; min-width: var(--field-width); }
 .table-scroll .field > label:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .null-option { display: flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--text-muted); }
@@ -206,7 +244,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-campo > button { flex: none; padding: 3px 10px; }
 .disponibilidad-dialog { width: min(560px, calc(100% - 16px)); }
 .disponibilidad-editor > .muted { margin-top: 0; }
-.disponibilidad-scroll { max-height: min(60vh, 520px); overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; margin: 8px 0 14px; }
+.disponibilidad-scroll { width: min(560px, 100%); max-height: min(60vh, 520px); overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; margin: 8px 0 14px; }
 .disponibilidad-grilla { width: 100%; border-collapse: collapse; table-layout: fixed; user-select: none; touch-action: none; outline: none; }
 .disponibilidad-grilla thead th { position: sticky; top: 0; z-index: 3; cursor: default; background: var(--surface-alt); font-size: .8rem; padding: 4px 0; text-align: center; }
 .disponibilidad-grilla th:first-child { width: 3.5rem; }
@@ -216,4 +254,10 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla tbody tr:nth-child(odd) > * { border-top: 1px solid var(--grid-line); }
 .disponibilidad-grilla td:hover { background: var(--hover); }
 .disponibilidad-grilla td.marcada { background: var(--accent); }
+.disponibilidad-grilla.solo-lectura td { cursor: default; }
+.disponibilidad-grilla.solo-lectura td.pendiente { background: var(--warning-soft); }
+.disponibilidad-grilla td.previsualizacion { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-text); }
 .disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
+.duracion-disponibilidad.alcanza { color: var(--accent-text); }
+.duracion-disponibilidad.menor { color: var(--danger-text); }

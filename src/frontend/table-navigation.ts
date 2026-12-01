@@ -7,6 +7,7 @@ export function createTableNavigation(select: (name: string) => void) {
     const panel = document.querySelector<HTMLDialogElement>('#tables-panel')!;
     const search = document.querySelector<HTMLInputElement>('#table-search')!;
     const list = document.querySelector<HTMLElement>('#table-list')!;
+    const workspace = document.querySelector<HTMLElement>('#workspace')!;
     const layout = observeSheetLayout(panel, toggle);
     toggle.onclick = () => { panel.showModal(); toggle.setAttribute('aria-expanded', 'true'); };
     document.querySelector<HTMLButtonElement>('#close-tables')!.onclick = () => panel.close();
@@ -21,8 +22,10 @@ export function createTableNavigation(select: (name: string) => void) {
     return {
         catalog(entries: EntityNamesResponse) {
             toggle.hidden = entries.length === 0;
+            panel.hidden = entries.length === 0;
             search.value = '';
             panel.close();
+            if (entries.length === 0) workspace.classList.remove('docked');
             list.replaceChildren(...entries.map(({name, label}) => {
                 const button = element('button', label);
                 button.type = 'button';

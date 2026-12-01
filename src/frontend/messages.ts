@@ -15,6 +15,8 @@ const messages: Readonly<Record<string, (details: Problem['details']) => string>
     'field.required': () => 'Este campo es obligatorio.',
     'field.notOfItsType': ({type}) => `Debe ser ${typeNames[type ?? ''] ?? 'un valor válido'}.`,
     'record.notAnObject': () => 'Los datos enviados no son válidos.',
+    'ubicacion.presencialRequiereDireccion': () => 'Indicá una dirección para la clase presencial.',
+    'ubicacion.virtualRequiereUrl': () => 'El docente debe agregar la URL antes de aceptar una clase virtual.',
 };
 
 export function messageOf(problem: Problem, constraints?: EntityInputColumn['constraints']): string {

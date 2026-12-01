@@ -11,8 +11,16 @@ const estadoParticipanteValues = ['pendiente', 'aceptado', 'rechazado', 'baja'] 
 /* Disponibilidad: un carácter '0'/'1' por media hora de la semana, de lunes 00:00 a domingo 23:30.
    El bit i corresponde a dia*48 + hora*2 + (minutos >= 30 ? 1 : 0), con lunes = 0.
    Se guarda como text porque el framework no ofrece bit(n), pero en SQL se castea sin costo
-   apreciable: `disponibilidad::bit(336) & mascara = mascara` dice si cubre un horario entero. */
-export const slotsPorSemana = 7 * 24 * 2;
+   apreciable: `disponibilidad::bit(336) & mascara = mascara` dice si cubre un horario entero.
+   Estas constantes son la única descripción de esa forma: el SQL y los recorridos por día salen de acá. */
+export const diasPorSemana = 7;
+export const minutosPorSlot = 30;
+export const slotsPorDia = 24 * 60 / minutosPorSlot;
+export const slotsPorSemana = diasPorSemana * slotsPorDia;
+
+/* Las fechas y horas del sistema (los tipos fecha y hora) no guardan zona: se leen en la de los
+   usuarios. "Hoy" se calcula en esta zona, no en la del servidor, que en el contenedor es UTC. */
+export const zonaHoraria = 'America/Argentina/Buenos_Aires';
 
 export const appTypeDefs = {
     ...commonTypeDefs,
