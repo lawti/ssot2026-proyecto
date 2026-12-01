@@ -84,12 +84,28 @@ export type ReservaClaseRequest = {
     periodicidad: PeriodicidadClase;
     presencial: boolean;
     ubicacion: string | null;
+    invitados?: string[];
 };
 export type ReservaClaseResponse = {
     clase: string;
     estado: 'pendiente';
     estadoParticipante: 'aceptado';
 };
+export type InvitacionClase = {
+    clase: string;
+    materia: string;
+    docenteUsuario: string;
+    docenteNombre: string;
+    docenteApellido: string;
+    fechaInicio: string;
+    horaInicio: string;
+    horaFin: string;
+    intervalo: number;
+    repeticiones: number | null;
+};
+export type InvitacionesClaseResponse = {invitaciones: InvitacionClase[]};
+export type RespuestaInvitacionClase = 'aceptado' | 'rechazado';
+export type RespuestaInvitacionClaseRequest = {estado: RespuestaInvitacionClase};
 
 /* Amistades entre alumnos (/api/alumnos/amistades). Al otro alumno se lo nombra por su usuario,
    como a los docentes; los estados son los del SSOT (estadoAmistad). */
