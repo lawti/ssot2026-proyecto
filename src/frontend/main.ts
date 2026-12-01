@@ -14,6 +14,7 @@ import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
+import {createDocenteWorkspace} from './docente-workspace.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -561,9 +562,12 @@ initializeAuthentication(user => {
     }
     if (user.rol !== 'administrador') {
         workspace.disabled = false;
-        navigation.catalog([]);
-        if (user.rol === 'alumno') crearBuscadorDocentes(content);
-        else content.textContent = 'Front del docente';
+        if (user.rol === 'alumno') {
+            navigation.catalog([]);
+            crearBuscadorDocentes(content);
+        } else {
+            createDocenteWorkspace(content, navigation);
+        }
         return;
     }
     void run(async () => {

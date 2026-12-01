@@ -80,10 +80,10 @@ h3 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text); }
 .registro-roles { display: flex; gap: 16px; margin-top: 4px; }
 /* pasos del registro: pestañas arriba; el paso de horarios ensancha el panel para la grilla */
 #authentication:has(.registro-ancho:not([hidden])) { width: min(100%, 560px); }
-.registro-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
-.registro-pasos > button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; color: var(--text-muted); }
-.registro-pasos > button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
-.registro-pasos > button:hover { background: var(--hover); }
+.registro-pasos, .docente-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.registro-pasos > button, .docente-pasos > button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; color: var(--text-muted); }
+.registro-pasos > button[aria-selected=true], .docente-pasos > button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
+.registro-pasos > button:hover, .docente-pasos > button:hover { background: var(--hover); }
 /* selector de materias del registro */
 .selector-materias > .muted:first-child { margin-top: 0; }
 .selector-materias > input[type=search] { width: 100%; }
@@ -101,6 +101,8 @@ button:hover { background: var(--hover); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 :disabled { opacity: .65; cursor: default; }
 #workspace, #content { min-height: 0; min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.docente-view { flex: 1; min-height: 0; overflow: auto; }
+.docente-view > h2 { margin: 12px 0 16px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .sheet-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 .sheet-heading h2 { font-size: 1rem; }
