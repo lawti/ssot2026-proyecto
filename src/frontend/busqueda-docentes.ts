@@ -1,12 +1,13 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario, listarAmistades, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
 import {crearGrilla, diasPorSemana, formatoHora, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
+const maximoInvitadosEnPantalla = 100;
 const sumarDiasIso = (fechaIso: string, dias: number): string => {
     const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
     fecha.setUTCDate(fecha.getUTCDate() + dias);
@@ -346,6 +347,10 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const opciones = element('div');
                 opciones.className = 'reserva-horarios';
                 panel.append(element('h3', 'Fechas y horarios disponibles'), opciones);
+                const seleccionInvitados = element('section');
+                seleccionInvitados.className = 'reserva-invitaciones';
+                seleccionInvitados.hidden = true;
+                panel.append(seleccionInvitados);
                 const bloques = contextoReserva.duracionMinutos / minutosPorSlot;
                 let cantidadOpciones = 0;
                 const botonesReserva: HTMLButtonElement[] = [];
@@ -368,14 +373,14 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             `${formatoHora(inicio * minutosPorSlot)}–${formatoHora(fin * minutosPorSlot)} · Reservar${hayPendiente ? ' (hay una solicitud pendiente)' : ''}`);
                         reservar.type = 'button';
                         reservar.className = `reserva-horario${hayPendiente ? ' pendiente' : ''}`;
-                        reservar.addEventListener('click', () => { void confirmarReserva(fecha, inicio, reservar); });
+                        reservar.addEventListener('click', () => { void confirmarReserva(fecha, inicio); });
                         botonesReserva.push(reservar);
                         grupo.append(reservar);
                         cantidadOpciones++;
                     }
                 }
                 if (!cantidadOpciones) opciones.append(element('p', 'No hay inicios de clase disponibles para la duración elegida.'));
-                const confirmarReserva = async (fecha: string, inicioBloque: number, boton: HTMLButtonElement): Promise<void> => {
+                const confirmarReserva = async (fecha: string, inicioBloque: number): Promise<void> => {
                     if (!formulario.reportValidity()) return;
                     const presencial = modalidadSelect.value === 'presencial';
                     let ubicacion: string | null = null;
@@ -394,8 +399,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         estadoReserva.textContent = 'Elegí una modalidad para la clase.';
                         return;
                     }
-                    boton.disabled = true;
-                    estadoReserva.textContent = 'Enviando la solicitud…';
+                    botonesReserva.forEach(opcion => { opcion.disabled = true; });
+                    estadoReserva.textContent = 'Cargando tus amigos…';
                     try {
                         const reserva = {
                             docenteUsuario: docente.usuario,
@@ -407,17 +412,98 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             presencial,
                             ubicacion,
                         } satisfies ReservaClaseRequest;
-                        const creada = await reservarClase(reserva);
-                        estadoReserva.textContent = `Solicitud enviada. La clase está ${creada.estado}.`;
-                        panel.remove();
-                        panelReserva = undefined;
-                        solicitar.disabled = true;
+                        const amistades = await listarAmistades();
+                        if (!detalle.isConnected) return;
+
+                        seleccionInvitados.replaceChildren(
+                            element('h3', 'Invitá amigos a la clase'),
+                            element('p', 'Los amigos que invites se agregarán como participantes pendientes.'),
+                        );
+                        const listaInvitados = element('fieldset');
+                        listaInvitados.append(element('legend', 'Elegí a quién invitar (opcional)'));
+                        if (!amistades.amigos.length) {
+                            listaInvitados.append(element('p', 'Todavía no tenés amigos para invitar.'));
+                        } else {
+                            const casillas: HTMLInputElement[] = [];
+                            for (const amigo of amistades.amigos) {
+                                const etiqueta = element('label');
+                                const casilla = element('input');
+                                casilla.type = 'checkbox';
+                                casilla.name = 'invitados';
+                                casilla.value = amigo.usuario;
+                                etiqueta.append(
+                                    casilla,
+                                    document.createTextNode(` ${amigo.nombre} ${amigo.apellido} (@${amigo.usuario})`),
+                                );
+                                listaInvitados.append(etiqueta);
+                                casillas.push(casilla);
+                            }
+                            const actualizarLimiteInvitados = (): void => {
+                                const seleccionados = casillas.filter(casilla => casilla.checked).length;
+                                casillas.forEach(casilla => {
+                                    casilla.disabled = !casilla.checked && seleccionados >= maximoInvitadosEnPantalla;
+                                });
+                                estadoReserva.textContent = seleccionados >= maximoInvitadosEnPantalla
+                                    ? `Podés invitar hasta ${maximoInvitadosEnPantalla} amigos por clase.`
+                                    : '';
+                            };
+                            for (const casilla of casillas) {
+                                casilla.addEventListener('change', actualizarLimiteInvitados);
+                            }
+                        }
+                        const resumenHorario = element('p',
+                            `${formatoFechaCompleta(fecha)} · ${formatoHora(inicioBloque * minutosPorSlot)}–` +
+                            `${formatoHora((inicioBloque + bloques) * minutosPorSlot)}`);
+                        const accionesInvitados = element('div');
+                        accionesInvitados.className = 'actions';
+                        const volver = element('button', 'Volver a horarios');
+                        volver.type = 'button';
+                        volver.onclick = () => {
+                            seleccionInvitados.hidden = true;
+                            formulario.hidden = false;
+                            opciones.hidden = false;
+                            botonesReserva.forEach(opcion => { opcion.disabled = false; });
+                            estadoReserva.textContent = '';
+                        };
+                        const enviar = element('button', 'Enviar solicitud');
+                        enviar.type = 'button';
+                        enviar.className = 'primary';
+                        enviar.onclick = () => { void enviarSolicitud(); };
+                        accionesInvitados.append(volver, enviar);
+                        seleccionInvitados.append(resumenHorario, listaInvitados, accionesInvitados);
+                        formulario.hidden = true;
+                        opciones.hidden = true;
+                        seleccionInvitados.hidden = false;
+                        estadoReserva.textContent = '';
+
+                        async function enviarSolicitud(): Promise<void> {
+                            enviar.disabled = true;
+                            volver.disabled = true;
+                            estadoReserva.textContent = 'Enviando la solicitud…';
+                            try {
+                                const invitados = [...seleccionInvitados.querySelectorAll<HTMLInputElement>(
+                                    'input[name="invitados"]:checked',
+                                )].map(casilla => casilla.value);
+                                const creada = await reservarClase({...reserva, invitados});
+                                estadoReserva.textContent = invitados.length
+                                    ? `Solicitud enviada. La clase está ${creada.estado}; ` +
+                                        `se agregó${invitados.length === 1 ? '' : 'n'} ${invitados.length} amigo${invitados.length === 1 ? '' : 's'} ` +
+                                        `como participante${invitados.length === 1 ? '' : 's'} pendiente${invitados.length === 1 ? '' : 's'}.`
+                                    : `Solicitud enviada. La clase está ${creada.estado}.`;
+                                panel.remove();
+                                panelReserva = undefined;
+                                solicitar.disabled = true;
+                            } catch (error) {
+                                estadoReserva.textContent = error instanceof Error
+                                    ? error.message : 'No se pudo enviar la solicitud de clase.';
+                                enviar.disabled = false;
+                                volver.disabled = false;
+                            }
+                        }
                     } catch (error) {
                         estadoReserva.textContent = error instanceof Error
-                            ? error.message : 'No se pudo enviar la solicitud de clase.';
-                        panel.remove();
-                        panelReserva = undefined;
-                        boton.disabled = false;
+                            ? error.message : 'No se pudieron cargar tus amigos.';
+                        botonesReserva.forEach(opcion => { opcion.disabled = false; });
                     }
                 };
                 estadoReserva.textContent = '';

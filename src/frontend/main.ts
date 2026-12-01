@@ -15,6 +15,7 @@ import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
 import {crearAmistades, mostrarAvisosAmistad} from './amistades.js';
+import {crearInvitacionesClase, mostrarAvisosInvitacionClase} from './invitaciones-clase.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -34,6 +35,7 @@ let currentEntity: EntityName | null = null;
 const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
     docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
     amigos: {label: 'Amigos', crear: crearAmistades},
+    invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
 };
 let esAlumno = false;
 function mostrarVistaAlumno(name: string): void {
@@ -579,7 +581,10 @@ initializeAuthentication(user => {
         if (esAlumno) {
             navigation.catalog(Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})));
             mostrarVistaAlumno('docentes');
-            void mostrarAvisosAmistad();
+            void (async () => {
+                await mostrarAvisosAmistad();
+                if (isAuthenticated()) await mostrarAvisosInvitacionClase();
+            })();
         } else {
             navigation.catalog([]);
             content.textContent = 'Front del docente';

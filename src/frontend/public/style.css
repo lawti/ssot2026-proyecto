@@ -168,6 +168,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .reserva-clase .field { min-width: 0; }
 .reserva-clase label { display: block; font-weight: 600; }
 .reserva-clase input, .reserva-clase select { width: 100%; margin-top: 4px; }
+.reserva-invitaciones { margin-top: 14px; }
+.reserva-invitaciones fieldset { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+.reserva-invitaciones label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.reserva-invitaciones input[type=checkbox] { width: auto; margin: 0; }
+.reserva-invitaciones .actions { margin-top: 12px; }
 .reserva-horarios > section { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
 .reserva-horarios h4 { margin: 0 0 8px; text-transform: capitalize; }
 .reserva-horario { margin: 4px; background: var(--surface-alt); }
@@ -183,6 +188,9 @@ td input[type=checkbox] { width: auto; height: auto; }
 .confirm-dialog { width: min(420px, calc(100% - 32px)); padding: 20px 24px; }
 .dependency-dialog { width: min(600px, calc(100% - 32px)); }
 .dependency-list { padding-left: 20px; }
+.dependency-list > li + li { margin-top: 12px; }
+.dependency-list > li > .actions { margin: 8px 0 14px; }
+.dependency-list > li > p { line-height: 1.45; }
 .dependency-list > li { margin: 10px 0; }
 .dependency-list ul { margin: 6px 0; padding-left: 20px; color: var(--text-muted); }
 .dependency-list p { margin: 6px 0; }

@@ -161,9 +161,12 @@ export async function mostrarAvisosAmistad(): Promise<void> {
     list.replaceChildren(...respuesta.avisos.map(aviso => element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`)));
     const usuarios = respuesta.avisos.map(aviso => aviso.usuario);
     closeButton.onclick = () => dialog.close();
-    dialog.onclose = () => {
-        dialog.onclose = null;
-        void marcarAvisosVistos(usuarios).catch(() => {}); // si falla, se vuelven a mostrar al entrar
-    };
-    dialog.showModal();
+    await new Promise<void>(resolve => {
+        dialog.onclose = () => {
+            dialog.onclose = null;
+            void marcarAvisosVistos(usuarios).catch(() => {}); // si falla, se vuelven a mostrar al entrar
+            resolve();
+        };
+        dialog.showModal();
+    });
 }
