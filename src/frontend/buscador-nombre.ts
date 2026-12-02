@@ -1,0 +1,186 @@
+/* El buscador de personas por nombre o usuario (docentes, alumnos): un campo con sugerencias
+   mientras se escribe, la búsqueda completa al enviarlo y la lista de resultados. Cada pantalla
+   dice qué buscar, cómo nombrar a cada uno y qué acciones van al lado de cada resultado. */
+
+import {element} from './dom.js';
+
+const minimoCaracteresSugerencia = 3;
+const esperaSugerencias = 250;
+// el mismo tope que acepta el servidor (busqueda-nombre.ts)
+const maximoSugerencias = 3;
+
+// cómo se nombra a una persona en los resultados, las sugerencias y los mensajes
+export const nombreVisible = (persona: {usuario: string; nombre: string; apellido: string}): string =>
+    `${persona.nombre} ${persona.apellido} (${persona.usuario})`;
+
+export type BuscadorPorNombre<T> = {
+    /** El formulario, el estado y los resultados, para agregar a la pantalla. */
+    elementos: HTMLElement[];
+    /** El campo: la pantalla le pone el maxLength que manda el servidor. */
+    input: HTMLInputElement;
+    /** Vuelve a dibujar un resultado (por ejemplo, después de una acción sobre él). */
+    actualizar(persona: T): void;
+};
+
+export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
+    /** Prefijo de los ids: `${id}-search` y `${id}-suggestions`. */
+    id: string;
+    etiqueta: string;
+    buscar: (q: string, limite?: number) => Promise<readonly T[]>;
+    nombreVisible: (persona: T) => string;
+    /** Lo que va al lado del nombre en cada resultado. */
+    acciones: (persona: T) => HTMLElement[];
+    mensajes: {vacio: string; buscando: string; sinResultados: string; elegido: string; encontrados: (cantidad: number) => string};
+}): BuscadorPorNombre<T> {
+    const {mensajes} = opciones;
+    const form = element('form');
+    const field = element('div');
+    field.className = 'field';
+    const label = element('label', opciones.etiqueta);
+    const input = element('input');
+    input.type = 'search';
+    input.id = `${opciones.id}-search`;
+    input.name = 'q';
+    input.required = true;
+    label.htmlFor = input.id;
+    const suggestions = element('ul');
+    suggestions.id = `${opciones.id}-suggestions`;
+    suggestions.className = 'sugerencias';
+    suggestions.hidden = true;
+    input.setAttribute('aria-controls', suggestions.id);
+    field.append(label, input, suggestions);
+
+    const actions = element('div');
+    actions.className = 'actions';
+    const submit = element('button', 'Buscar');
+    submit.type = 'submit';
+    submit.className = 'primary';
+    actions.append(submit);
+    form.append(field, actions);
+
+    const status = element('p');
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    const resultsTitle = element('h2', 'Resultados');
+    const results = element('ul');
+    const items = new Map<string, HTMLLIElement>();
+
+    let suggestionTimer: number | undefined;
+    let requestGeneration = 0;
+
+    function clearSuggestionTimer(): void {
+        if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
+        suggestionTimer = undefined;
+    }
+
+    function dibujar(item: HTMLLIElement, persona: T): void {
+        item.replaceChildren(element('h3', opciones.nombreVisible(persona)), ...opciones.acciones(persona));
+    }
+
+    function renderResults(personas: readonly T[]): void {
+        items.clear();
+        results.replaceChildren(...personas.map(persona => {
+            const item = element('li');
+            dibujar(item, persona);
+            items.set(persona.usuario, item);
+            return item;
+        }));
+    }
+
+    function chooseSuggestion(persona: T): void {
+        clearSuggestionTimer();
+        requestGeneration++;
+        suggestions.replaceChildren();
+        suggestions.hidden = true;
+        input.value = persona.usuario;
+        renderResults([persona]);
+        status.textContent = mensajes.elegido;
+    }
+
+    async function showSuggestions(query: string, generation: number): Promise<void> {
+        status.textContent = 'Buscando opciones…';
+        try {
+            const personas = await opciones.buscar(query, maximoSugerencias);
+            if (generation !== requestGeneration || input.value.trim() !== query) return;
+            if (!personas.length) {
+                status.textContent = mensajes.sinResultados;
+                return;
+            }
+            suggestions.replaceChildren(...personas.map(persona => {
+                const item = element('li');
+                const option = element('button', opciones.nombreVisible(persona));
+                option.type = 'button';
+                option.addEventListener('click', () => chooseSuggestion(persona));
+                item.append(option);
+                return item;
+            }));
+            suggestions.hidden = false;
+            status.textContent = `${personas.length} sugerencias disponibles.`;
+        } catch (error) {
+            if (generation !== requestGeneration) return;
+            status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las sugerencias.';
+        }
+    }
+
+    input.addEventListener('input', () => {
+        clearSuggestionTimer();
+        const generation = ++requestGeneration;
+        submit.disabled = false;
+        const query = input.value.trim();
+        suggestions.replaceChildren();
+        suggestions.hidden = true;
+        renderResults([]);
+        status.textContent = '';
+        if (query.length < minimoCaracteresSugerencia) return;
+        suggestionTimer = window.setTimeout(() => {
+            suggestionTimer = undefined;
+            void showSuggestions(query, generation);
+        }, esperaSugerencias);
+    });
+
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        void search();
+    });
+
+    async function search(): Promise<void> {
+        clearSuggestionTimer();
+        const generation = ++requestGeneration;
+        const query = input.value.trim();
+        suggestions.replaceChildren();
+        suggestions.hidden = true;
+        renderResults([]);
+        if (!query) {
+            status.textContent = mensajes.vacio;
+            input.focus();
+            return;
+        }
+
+        submit.disabled = true;
+        status.textContent = mensajes.buscando;
+        try {
+            const personas = await opciones.buscar(query);
+            if (generation !== requestGeneration || input.value.trim() !== query) return;
+            if (!personas.length) {
+                status.textContent = mensajes.sinResultados;
+                return;
+            }
+            status.textContent = mensajes.encontrados(personas.length);
+            renderResults(personas);
+        } catch (error) {
+            if (generation !== requestGeneration) return;
+            status.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda.';
+        } finally {
+            if (generation === requestGeneration) submit.disabled = false;
+        }
+    }
+
+    return {
+        elementos: [form, status, resultsTitle, results],
+        input,
+        actualizar(persona) {
+            const item = items.get(persona.usuario);
+            if (item) dibujar(item, persona);
+        },
+    };
+}

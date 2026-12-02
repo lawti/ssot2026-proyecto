@@ -105,3 +105,22 @@ export type ReservaClaseResponse = {
     estado: 'pendiente';
     estadoParticipante: 'aceptado';
 };
+
+/* Amistades entre alumnos (/api/alumnos/amistades). Al otro alumno se lo nombra por su usuario,
+   como a los docentes; los estados son los del SSOT (estadoAmistad). */
+export type EstadoAmistad = (typeof appTypeDefs)['estadoAmistad']['values'][number];
+export type RespuestaAmistad = Exclude<EstadoAmistad, 'pendiente'>;
+export type AlumnoAmistad = {usuario: string; nombre: string; apellido: string};
+// amistad: la fila que ya hay con ese alumno, si hay una; enviadaPorMi: si la envió quien busca
+export type AlumnoBusqueda = AlumnoAmistad & {amistad: {estado: EstadoAmistad; enviadaPorMi: boolean} | null};
+export type AlumnosBusquedaResponse = {alumnos: AlumnoBusqueda[]};
+export type SolicitudAmistadRequest = {usuario: string};
+export type RespuestaAmistadRequest = {estado: RespuestaAmistad};
+/* solicitudes: las pendientes que recibí; bloqueados: los que bloqueé yo.
+   largoBusqueda: el tope del buscador de alumnos, el mismo que valida el servidor */
+export type AmistadesResponse = {solicitudes: AlumnoAmistad[]; amigos: AlumnoAmistad[]; bloqueados: AlumnoAmistad[]} &
+    Pick<typeof browsing, 'largoBusqueda'>;
+// las respuestas a solicitudes que envié y que todavía no vi
+export type AvisoAmistad = AlumnoAmistad & {estado: RespuestaAmistad};
+export type AvisosAmistadResponse = {avisos: AvisoAmistad[]};
+export type AvisosVistosRequest = {usuarios: string[]};

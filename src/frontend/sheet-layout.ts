@@ -8,6 +8,7 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
     let observedTable: HTMLTableElement | null = null;
     function fit() {
         frame = 0;
+        // la planilla, no otras tablas de la pantalla (la grilla de disponibilidad, el calendario)
         const table = content.querySelector<HTMLTableElement>('.table-scroll table');
         if (table !== observedTable) {
             resize.disconnect();

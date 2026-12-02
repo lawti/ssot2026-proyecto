@@ -628,6 +628,6 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (section === 'configuracion') showConfigTab('datos-personales');
     }
 
-    navigation.sections(sections, name => { void showSection(name); });
+    navigation.sections('Menú docente', sections, name => { void showSection(name); });
     void showSection('clases');
 }

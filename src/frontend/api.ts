@@ -1,3 +1,4 @@
+import type {AlumnosBusquedaResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, RespuestaAmistad, RespuestaAmistadRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
@@ -183,6 +184,31 @@ export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse>
 }
 export async function actualizarDisponibilidadDocente(disponibilidad: string): Promise<void> {
     await request('/api/docentes/horarios', 'PUT', {disponibilidad});
+}
+const amistades = '/api/alumnos/amistades';
+export async function buscarAlumnos(q: string, limit?: number): Promise<AlumnosBusquedaResponse> {
+    const query = new URLSearchParams({q});
+    if (limit !== undefined) query.set('limit', String(limit));
+    return (await request(`${amistades}/busqueda?${query}`)).json() as Promise<AlumnosBusquedaResponse>;
+}
+export async function enviarSolicitudAmistad(usuario: string): Promise<void> {
+    await request(amistades, 'POST', {usuario} satisfies SolicitudAmistadRequest);
+}
+export async function listarAmistades(): Promise<AmistadesResponse> {
+    return (await request(amistades)).json() as Promise<AmistadesResponse>;
+}
+export async function responderAmistad(usuario: string, estado: RespuestaAmistad): Promise<void> {
+    await request(`${amistades}/${encodeURIComponent(usuario)}`, 'PUT', {estado} satisfies RespuestaAmistadRequest);
+}
+// elimina un amigo o desbloquea a un alumno
+export async function borrarAmistad(usuario: string): Promise<void> {
+    await request(`${amistades}/${encodeURIComponent(usuario)}`, 'DELETE');
+}
+export async function avisosAmistad(): Promise<AvisosAmistadResponse> {
+    return (await request(`${amistades}/avisos`)).json() as Promise<AvisosAmistadResponse>;
+}
+export async function marcarAvisosVistos(usuarios: string[]): Promise<void> {
+    await request(`${amistades}/avisos/vistos`, 'POST', {usuarios} satisfies AvisosVistosRequest);
 }
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
     return typeof value === 'object' && value !== null && 'direccion' in value &&

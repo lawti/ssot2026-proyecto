@@ -21,6 +21,10 @@ export const amistadOrdenada = (fila: {alumno_a: string | null, alumno_b: string
     fila.alumno_a === null || fila.alumno_b === null || fila.alumno_a < fila.alumno_b
         ? [] : [problem('alumno_b', 'amistad.parOrdenado', 'regular')];
 
+// el par de dos alumnos tal como lo guarda amistades: el mismo orden que exige amistadOrdenada
+export const parDeAmistad = (uno: string, otro: string): {alumno_a: string, alumno_b: string} =>
+    uno < otro ? {alumno_a: uno, alumno_b: otro} : {alumno_a: otro, alumno_b: uno};
+
 const FORMA_DE_URL = /^https?:\/\/\S+$/;
 
 /* Una clase presencial necesita dirección. La virtual puede esperar la URL mientras la solicitud
