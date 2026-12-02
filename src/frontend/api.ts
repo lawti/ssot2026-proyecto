@@ -1,7 +1,8 @@
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
+import {disponibilidadValida} from './disponibilidad.js';
 
 export class ApiRequestError extends Error {
     readonly problems: readonly Problem[];
@@ -121,6 +122,18 @@ export async function buscarDocentes(q: string, limit?: number): Promise<Docente
     const query = new URLSearchParams({q});
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+}
+function esDocenteHorariosResponse(value: unknown): value is DocenteHorariosResponse {
+    if (typeof value !== 'object' || value === null ||
+        !('disponibilidad' in value) || !('disponibilidadPendiente' in value) || !('disponibilidadConfirmada' in value)) return false;
+    return (value.disponibilidad === null || (typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad))) &&
+        typeof value.disponibilidadPendiente === 'string' && disponibilidadValida(value.disponibilidadPendiente) &&
+        typeof value.disponibilidadConfirmada === 'string' && disponibilidadValida(value.disponibilidadConfirmada);
+}
+export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse> {
+    const response: unknown = await (await request('/api/docentes/horarios')).json();
+    if (!esDocenteHorariosResponse(response)) throw new Error('El servidor devolvió horarios de docente inválidos.');
+    return response;
 }
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
     return typeof value === 'object' && value !== null && 'direccion' in value &&

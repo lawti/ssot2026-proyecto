@@ -11,7 +11,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -453,6 +453,46 @@ function prepararReglasDocente(rows: readonly ReglaClaseRow[]): Map<string, Regl
     return reglasPorDocente;
 }
 
+function reglaTieneOcurrenciaFutura(row: ReglaClaseRow, fechaHoy: Temporal.PlainDate): boolean {
+    const fechaInicio = Temporal.PlainDate.from(row.fechaInicio);
+    const semanaInicio = semanaDe(fechaInicio);
+    const semanaHoy = semanaDe(fechaHoy);
+    const intervalo = BigInt(row.intervalo);
+    const repeticiones = row.repeticiones === null ? null : BigInt(row.repeticiones);
+    let indice = semanaHoy <= semanaInicio ? 0n : (semanaHoy - semanaInicio + intervalo - 1n) / intervalo;
+
+    if (semanaInicio + indice * intervalo === semanaHoy &&
+        fechaInicio.dayOfWeek < fechaHoy.dayOfWeek) {
+        indice++;
+    }
+
+    const semanasCanceladas = new Set(row.cancelaciones.map(fecha => semanaDe(Temporal.PlainDate.from(fecha))));
+    while (repeticiones === null || indice < repeticiones) {
+        const semana = semanaInicio + indice * intervalo;
+        if (!semanasCanceladas.has(semana)) return true;
+        indice++;
+    }
+    return false;
+}
+
+function mascaraClases(
+    rows: readonly ReglaClaseRow[],
+    estado: ReglaClaseRow['estado'],
+    fechaHoy: Temporal.PlainDate,
+): string {
+    const mascara = new Array<string>(slotsPorSemana).fill('0');
+    for (const row of rows) {
+        if (row.estado !== estado || !reglaTieneOcurrenciaFutura(row, fechaHoy)) continue;
+        const dia = Temporal.PlainDate.from(row.fechaInicio).dayOfWeek - 1;
+        const primerSlot = Math.floor(minutosDeHora(row.horaInicio) / minutosPorSlot);
+        const ultimoSlot = Math.ceil(minutosDeHora(row.horaFin) / minutosPorSlot);
+        for (let slot = primerSlot; slot < ultimoSlot; slot++) {
+            mascara[dia * slotsPorDia + slot] = '1';
+        }
+    }
+    return mascara.join('');
+}
+
 export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
@@ -650,4 +690,30 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
     });
     router.use(apiErrorHandler);
     app.use('/api/alumnos', router);
+
+    const docenteRouter = express.Router();
+    docenteRouter.use(auth.requireUser, auth.requireRol('docente'));
+    docenteRouter.get('/horarios', async (_req, res) => {
+        const id = principal(res).id;
+        const {rows: perfiles} = await pool.query<{disponibilidad: string | null}>(
+            `SELECT ${docentes.column('disponibilidad')} AS disponibilidad FROM ${docentes.table} ` +
+            `WHERE ${docentes.column('id')} = $1`,
+            [id],
+        );
+        const perfil = perfiles[0];
+        if (!perfil) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
+
+        const {rows: reglas} = await pool.query<ReglaClaseRow>(
+            sqlReglasDeClases(`clase.${clases.column('docente')} = $1 ` +
+                `AND clase.${clases.column('estado')} IN ('pendiente', 'aceptada')`),
+            [id],
+        );
+        res.json({
+            disponibilidad: perfil.disponibilidad,
+            disponibilidadPendiente: mascaraClases(reglas, 'pendiente', hoy()),
+            disponibilidadConfirmada: mascaraClases(reglas, 'aceptada', hoy()),
+        } satisfies DocenteHorariosResponse);
+    });
+    docenteRouter.use(apiErrorHandler);
+    app.use('/api/docentes', docenteRouter);
 }

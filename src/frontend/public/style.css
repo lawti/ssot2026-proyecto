@@ -26,6 +26,8 @@
     --danger-soft: #fde7e9;
     --danger-soft-border: #f3b2b7;
     --warning-soft: #fff4ce;
+    --class-pending: #fcf593;
+    --class-confirmed: #f7a619;
     --error: #d83b01;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
@@ -59,6 +61,8 @@
         --danger-soft: #442726;
         --danger-soft-border: #6e3b3d;
         --warning-soft: #4a3b13;
+        --class-pending: #fcf593;
+        --class-confirmed: #f7630c;
         --error: #f7894a;
 }
 * { box-sizing: border-box; }
@@ -257,9 +261,26 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla td:hover { background: var(--hover); }
 .disponibilidad-grilla td.marcada { background: var(--accent); }
 .disponibilidad-grilla.solo-lectura td { cursor: default; }
-.disponibilidad-grilla.solo-lectura td.pendiente { background: var(--warning-soft); }
+.disponibilidad-grilla.solo-lectura td.no-disponible { background: var(--surface-alt); }
+.disponibilidad-grilla.solo-lectura td.pendiente { background: var(--class-pending); }
+.disponibilidad-grilla.solo-lectura td.confirmada { background: var(--class-confirmed); }
 .disponibilidad-grilla td.previsualizacion { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-text); }
 .disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
+.docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
+.docente-horarios-grilla .disponibilidad-scroll { margin: 0 auto; }
+.docente-horarios-leyenda { display: grid; align-self: end; flex: none; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.docente-horarios-leyenda > li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.docente-horarios-color { display: inline-block; flex: none; width: 18px; height: 18px; border: 1px solid var(--border); border-radius: 2px; }
+.docente-horarios-color.no-disponible { background: var(--surface-alt); }
+.docente-horarios-color.disponible { background: var(--accent); }
+.docente-horarios-color.pendiente { background: var(--class-pending); }
+.docente-horarios-color.confirmada { background: var(--class-confirmed); }
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }
+@media (max-width: 640px) {
+    .docente-horarios { flex-direction: column; align-items: stretch; }
+    .docente-horarios-grilla { flex: 0 1 auto; }
+    .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }
+}

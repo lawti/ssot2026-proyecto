@@ -21,8 +21,8 @@ export const formatoHora = (minutos: number): string =>
     `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`;
 const hora = (slot: number): string => formatoHora(slot * minutosPorSlot);
 type OpcionesGrilla =
-    | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean; disponibilidadPendiente?: string}
-    | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig; soloLectura?: false};
+    | {duracionMinutos?: number; seleccionarBloques?: false; soloLectura?: boolean; disponibilidadPendiente?: string; disponibilidadConfirmada?: string; mensajeAyuda?: string}
+    | {duracionMinutos: number; seleccionarBloques: true; duracionClaseConfig: DuracionClaseConfig; soloLectura?: false; mensajeAyuda?: string};
 
 // las franjas de un día, como "09:00–13:00, 16:00–21:00"
 function franjas(value: string, dia: number): string {
@@ -65,16 +65,23 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     const seleccionarBloques = opciones.seleccionarBloques ?? false;
     const soloLectura = opciones.soloLectura ?? false;
     const disponibilidadPendiente = 'disponibilidadPendiente' in opciones ? opciones.disponibilidadPendiente : undefined;
+    const disponibilidadConfirmada = 'disponibilidadConfirmada' in opciones ? opciones.disponibilidadConfirmada : undefined;
     if (disponibilidadPendiente !== undefined &&
         !disponibilidadValida(disponibilidadPendiente)) {
         throw new RangeError('La máscara de disponibilidad pendiente es inválida.');
     }
+    if (disponibilidadConfirmada !== undefined && !disponibilidadValida(disponibilidadConfirmada)) {
+        throw new RangeError('La máscara de disponibilidad confirmada es inválida.');
+    }
     const pendientes = [...(disponibilidadPendiente ?? '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
-    const ayuda = element('p', soloLectura
-        ? 'En verde se muestran los horarios compatibles; en amarillo, los que coinciden con una clase pendiente.'
+    const confirmadas = [...(disponibilidadConfirmada ?? '0'.repeat(largoDisponibilidad))].map(bit => bit === '1');
+    const ayuda = element('p', opciones.mensajeAyuda ?? (soloLectura
+        ? disponibilidadConfirmada === undefined
+            ? 'En verde se muestran los horarios compatibles; en amarillo, los que coinciden con una clase pendiente.'
+            : 'La grilla muestra tus horarios disponibles y las clases pendientes o en curso.'
         : seleccionarBloques
         ? 'Cada casilla es un posible inicio. Hacé clic o arrastrá para marcar bloques de la duración elegida; el área clara muestra lo que se va a marcar. Con el teclado: flechas para moverte y espacio o Enter para marcar.'
-        : 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.');
+        : 'Arrastrá de una esquina a la otra para marcar un bloque de días y horarios; si empezás sobre una celda marcada, el bloque se desmarca. Con el teclado: flechas y espacio.'));
     ayuda.className = 'muted';
 
     const tabla = element('table');
@@ -97,7 +104,9 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
             const indice = dia * slotsPorDia + slot;
             celda.dataset['slot'] = String(indice);
             celda.setAttribute('role', 'gridcell');
-            celda.setAttribute('aria-label', `${diasLargos[dia]} ${hora(slot)}${pendientes[indice] ? ', coincide con una clase pendiente' : ''}`);
+            celda.setAttribute('aria-label', `${diasLargos[dia]} ${hora(slot)}${
+                pendientes[indice] ? ', coincide con una clase pendiente' : confirmadas[indice] ? ', clase en curso' : ''}`);
+            celda.classList.toggle('no-disponible', soloLectura && !marcados[indice]);
             celdas[indice] = celda;
         });
     }
@@ -108,6 +117,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
     };
     marcados.forEach((valor, indice) => pintar(indice, valor));
     pendientes.forEach((valor, indice) => celdas[indice]!.classList.toggle('pendiente', valor));
+    confirmadas.forEach((valor, indice) => celdas[indice]!.classList.toggle('confirmada', valor));
 
     let bloquesPorClase = opciones.seleccionarBloques
         ? bloquesDesdeMinutos(opciones.duracionMinutos, opciones.duracionClaseConfig) : 1;

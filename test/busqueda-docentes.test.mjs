@@ -10,10 +10,15 @@ import {slotsPorDia, slotsPorSemana, zonaHoraria} from '../dist/backend/value-ty
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'alumno-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
+const docente = {id: 'docente-id', usuario: 'pia', rol: 'docente', version_sesion: 'version-2'};
 // "hoy" como lo calcula el servidor: en la zona de los usuarios, no en la de la máquina
 const hoy = () => Temporal.Now.plainDateISO(zonaHoraria);
+const proximaFechaDeDia = dia => {
+    const diferencia = (dia - hoy().dayOfWeek + 7) % 7;
+    return hoy().add({days: diferencia || 7}).toString();
+};
 
-async function start(t, query, connect) {
+async function start(t, query, connect, identity = user) {
     const app = express();
     const pool = {query, connect};
     const auth = createAuthentication(pool, secret);
@@ -23,7 +28,7 @@ async function start(t, query, connect) {
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const token = (await auth.issueToken(user)).token;
+    const token = (await auth.issueToken(identity)).token;
     return {
         request: (path, method = 'GET', body) => fetch(base + path, {method,
             headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
@@ -31,6 +36,83 @@ async function start(t, query, connect) {
         }),
     };
 }
+
+test('docentes can see their weekly availability with pending and accepted classes overlaid', async t => {
+    const calls = [];
+    const reglas = [
+        {docente: docente.id, estado: 'pendiente', fechaInicio: proximaFechaDeDia(1), horaInicio: '09:00', horaFin: '10:00',
+            intervalo: 2, repeticiones: 4, cancelaciones: []},
+        {docente: docente.id, estado: 'aceptada', fechaInicio: proximaFechaDeDia(2), horaInicio: '18:30', horaFin: '20:00',
+            intervalo: 1, repeticiones: null, cancelaciones: []},
+    ];
+    const disponibilidad = mascaraHorario(0, 16, 8);
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('AS disponibilidad') && sql.includes('FROM "ssot"."docentes"')) {
+            return {rows: [{disponibilidad}], rowCount: 1};
+        }
+        if (sql.includes('AS "fechaInicio"')) return {rows: reglas, rowCount: reglas.length};
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/horarios');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        disponibilidad,
+        disponibilidadPendiente: mascaraHorario(0, 18, 2),
+        disponibilidadConfirmada: mascaraHorario(1, 37, 3),
+    });
+    assert.deepEqual(calls.at(-2).values, [docente.id]);
+    assert.deepEqual(calls.at(-1).values, [docente.id]);
+    assert.match(calls.at(-1).sql, /estado" IN \('pendiente', 'aceptada'\)/);
+});
+
+test('weekly masks omit exhausted or canceled series and retain future recurring occurrences', async t => {
+    const fechaAgotada = hoy().subtract({weeks: 4}).toString();
+    const fechaRecurrente = hoy().subtract({weeks: 6}).toString();
+    const fechaCancelada = proximaFechaDeDia(3);
+    const reglas = [
+        {docente: docente.id, estado: 'pendiente', fechaInicio: fechaAgotada, horaInicio: '09:00', horaFin: '10:00',
+            intervalo: 2, repeticiones: 2, cancelaciones: []},
+        {docente: docente.id, estado: 'aceptada', fechaInicio: fechaCancelada, horaInicio: '10:00', horaFin: '11:00',
+            intervalo: 1, repeticiones: 1, cancelaciones: [fechaCancelada]},
+        {docente: docente.id, estado: 'pendiente', fechaInicio: fechaRecurrente, horaInicio: '11:00', horaFin: '12:00',
+            intervalo: 2, repeticiones: null, cancelaciones: [hoy().toString()]},
+    ];
+    const {request} = await start(t, async sql => {
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('AS disponibilidad') && sql.includes('FROM "ssot"."docentes"')) {
+            return {rows: [{disponibilidad: null}], rowCount: 1};
+        }
+        if (sql.includes('AS "fechaInicio"')) return {rows: reglas, rowCount: reglas.length};
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/horarios');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        disponibilidad: null,
+        disponibilidadPendiente: mascaraHorario(Temporal.PlainDate.from(fechaRecurrente).dayOfWeek - 1, 22, 2),
+        disponibilidadConfirmada: '0'.repeat(slotsPorSemana),
+    });
+});
+
+test('alumnos cannot read a teacher private schedule', async t => {
+    const calls = [];
+    const {request} = await start(t, async sql => {
+        calls.push(sql);
+        return {rows: [user], rowCount: 1};
+    });
+    const response = await request('/api/docentes/horarios');
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 1);
+});
 
 function mascaraHorario(dia, bloque, cantidad = 1) {
     const mascara = new Array(slotsPorSemana).fill('0');
