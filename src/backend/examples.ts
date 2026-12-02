@@ -8,6 +8,7 @@ import type {Pool} from 'pg';
 import {completeEntity, type EntityInfo} from 'system-definition';
 import {myContext, myEntities} from './system.js';
 import {slotsPorSemana} from './value-types.js';
+import {parDeAmistad} from './validators.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import type {EntityCreate, EntityName} from './api-contract.js';
 
@@ -71,8 +72,7 @@ export async function loadExamples(pool: Pool): Promise<number> {
 
         // amistades: el par se guarda ordenado, sin importar quién la envió
         const amistad = async (de: string, para: string, estado: EntityCreate<'amistades'>['estado']) => {
-            const [alumno_a, alumno_b] = [de, para].sort();
-            await create('amistades', {alumno_a: alumno_a!, alumno_b: alumno_b!, enviada_por: de, estado});
+            await create('amistades', {...parDeAmistad(de, para), enviada_por: de, estado});
         };
         await amistad(sofia, tomas, 'aceptada');
         await amistad(juan, valentina, 'pendiente');

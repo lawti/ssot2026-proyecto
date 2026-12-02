@@ -8,6 +8,8 @@ import {initializeUsers} from '../dist/backend/bootstrap.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {registerEntityEvents} from '../dist/backend/entity-events.js';
+import {registerRegistroApi} from '../dist/backend/registro.js';
+import {registerAmistadesApi} from '../dist/backend/amistades.js';
 
 test('table navigation and spreadsheet work with the real API', {timeout: 90000}, async () => {
     await withTestDatabase(async ({pool}) => {
@@ -22,11 +24,54 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         app.use('/api/auth/login', (req, _res, next) => { loginRequests.push(req.method); next(); });
         const publish = registerEntityEvents(app, auth);
         registerAuthApi(app, pool, auth);
+        registerRegistroApi(app, pool, auth);
+        registerAmistadesApi(app, pool, auth);
         registerEntityApi(app, pool, auth, publish);
         app.use('/assets', express.static('dist/frontend'));
         app.use(express.static('src/frontend/public'));
         const server = await new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
         try {
+            const teacherRegistration = await fetch(`http://127.0.0.1:${server.address().port}/api/registro`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    rol: 'docente',
+                    usuario: {usuario: 'browser-docente', nombre: 'Docente', apellido: 'Browser', email: null,
+                        telefono: null, fecha_nacimiento: null, contrasena: 'browser-teacher-password'},
+                    perfil: {disponibilidad: null, descripcion: null, direccion: null},
+                }),
+            });
+            assert.equal(teacherRegistration.status, 201, await teacherRegistration.text());
+            const studentRegistration = await fetch(`http://127.0.0.1:${server.address().port}/api/registro`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    rol: 'alumno',
+                    usuario: {usuario: 'browser-alumno', nombre: 'Alumno', apellido: 'Browser', email: 'alumno@ejemplo.com',
+                        telefono: null, fecha_nacimiento: '2008-05-14', contrasena: 'browser-student-password'},
+                    perfil: {nivel_academico: 'secundario'},
+                }),
+            });
+            const studentSession = await studentRegistration.json();
+            assert.equal(studentRegistration.status, 201, JSON.stringify(studentSession));
+            const senderRegistration = await fetch(`http://127.0.0.1:${server.address().port}/api/registro`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    rol: 'alumno',
+                    usuario: {usuario: 'browser-solicitante', nombre: 'Sol', apellido: 'Amigo', email: 'sol@ejemplo.com',
+                        telefono: null, fecha_nacimiento: '2008-05-14', contrasena: 'browser-sender-password'},
+                    perfil: {nivel_academico: 'secundario'},
+                }),
+            });
+            const senderSession = await senderRegistration.json();
+            assert.equal(senderRegistration.status, 201, JSON.stringify(senderSession));
+            const friendRequest = await fetch(`http://127.0.0.1:${server.address().port}/api/alumnos/amistades`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', Authorization: `Bearer ${senderSession.token}`},
+                body: JSON.stringify({usuario: 'browser-alumno'}),
+            });
+            assert.equal(friendRequest.status, 201, await friendRequest.text());
             await withBrowser(async ({send, evaluate, errors}) => {
                 async function checkHeaderControls() {
                     const layout = await evaluate(`
@@ -66,6 +111,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return !document.querySelector('#recovery-form').hidden && document.querySelector('#recover-user').value === 'browser' && !document.querySelector('dialog[open]')"), true);
                 await evaluate("document.querySelector('#show-login').click(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
+                assert.equal(await evaluate("return document.querySelector('#notifications').hidden"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('#login-form h3').length"), 0);
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
                     const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
@@ -222,6 +268,26 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return document.querySelector('#account').matches(':modal') && !document.querySelector('#account-management').hidden && document.querySelector('#authentication').hidden"), true);
                 await evaluate("document.querySelector('#close-account').click(); window.dispatchEvent(new Event('sessionexpired'))");
                 assert.equal(await evaluate("return !document.querySelector('#authentication').hidden && !document.querySelector('#identity-form').hidden && document.querySelector('#workspace').hidden && document.querySelector('#login-user').value === '' && !document.querySelector('dialog[open]')"), true);
+                await evaluate("document.querySelector('#login-user').value='browser-docente'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-teacher-password'; document.querySelector('#login-form').requestSubmit();");
+                await until(() => evaluate("return !document.querySelector('#workspace').hidden && document.querySelector('#notifications').hidden"));
+                assert.deepEqual(errors, []);
+                await evaluate("window.dispatchEvent(new Event('sessionexpired'))");
+                await until(() => evaluate("return document.querySelector('#notifications').hidden"));
+                await evaluate("document.querySelector('#login-user').value='browser-alumno'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-student-password'; document.querySelector('#login-form').requestSubmit();");
+                await until(() => evaluate("return !document.querySelector('#notifications').hidden"));
+                assert.equal(await evaluate("return document.querySelector('#notifications').previousElementSibling.id === 'open-tables'"), true);
+                await until(() => evaluate("return document.querySelector('#notifications').classList.contains('has-notifications')"));
+                await evaluate("document.querySelector('#notifications').click()");
+                assert.equal(await evaluate(`const dialog=document.querySelector('#notifications-dialog');
+                    return dialog?.matches(':modal') === true && dialog.textContent.includes('Sol Amigo (browser-solicitante)')
+                        && dialog.querySelectorAll('.notification-action').length === 3`), true);
+                await evaluate("document.querySelector('.notification-action.accept').click()");
+                await until(() => evaluate("return document.querySelector('#notifications-dialog')?.textContent.includes('No tienes notificaciones')"));
+                assert.equal(await evaluate("return !document.querySelector('#notifications-dialog').textContent.includes('Ahora sos amigo de Sol Amigo.')"), true);
+                assert.equal(await evaluate("return !document.querySelector('#notifications').classList.contains('has-notifications')"), true);
+                await evaluate("document.querySelector('#notifications-dialog .close-btn').click()");
+                await until(() => evaluate("return !document.querySelector('#notifications-dialog')"));
+                assert.deepEqual(errors, []);
             });
         } finally {
             const closed = new Promise(resolve => server.close(resolve));

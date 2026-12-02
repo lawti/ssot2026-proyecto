@@ -6,6 +6,7 @@ import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
+import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const sections = [
     {name: 'clases', label: 'Clases'},
@@ -952,10 +953,45 @@ export function createDocenteWorkspace(
         if (section === 'configuracion') showConfigTab('datos-personales');
     }
 
-    navigation.sections(sections, name => { void showSection(name); });
+    navigation.sections('Menú docente', sections, name => { void showSection(name); });
     void showSection('clases');
     return async () => {
         await showSection('configuracion');
         if (seccionActual === 'configuracion') await seleccionarPestanaConfiguracion('materias');
+    };
+}
+
+/** Las notificaciones del docente: avisa que tiene solicitudes de materias aprobadas para confirmar.
+    "Ver" lo lleva a Configuración, donde se confirman o rechazan. */
+export function notificacionesDocente(campanita: Campanita, abrirSolicitudesAprobadas: () => Promise<void>) {
+    let hayAprobadas = false;
+    const fuente: FuenteNotificaciones = {
+        async cargar() {
+            const {solicitudes} = await obtenerSolicitudesPendientesDocente();
+            hayAprobadas = solicitudes.some(solicitud => solicitud.aprobada);
+        },
+        hayNovedades: () => hayAprobadas,
+        secciones() {
+            if (!hayAprobadas) return [];
+            const notificacion = element('div');
+            notificacion.className = 'notification-item';
+            notificacion.append(element('span', 'Tenes solicitudes de materias aprobadas'));
+            const ver = element('button', 'Ver');
+            ver.type = 'button';
+            ver.onclick = () => {
+                campanita.cerrar();
+                void abrirSolicitudesAprobadas();
+            };
+            notificacion.append(ver);
+            return [notificacion];
+        },
+    };
+    return {
+        fuente,
+        /** Lo avisa Configuración cuando el docente confirma o rechaza solicitudes. */
+        aprobacionesPendientes(hay: boolean): void {
+            hayAprobadas = hay;
+            campanita.refrescar();
+        },
     };
 }
