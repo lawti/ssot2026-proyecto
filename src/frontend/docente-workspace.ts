@@ -457,13 +457,6 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         bloque.replaceChildren(...elementos);
         const solicitudes = renderizarSolicitudesPendientes();
         if (solicitudes) bloque.append(solicitudes);
-        else if (estadoSolicitudes) {
-            const estado = element('p', estadoSolicitudes);
-            estado.className = 'docente-materias-estado';
-            estado.setAttribute('role', 'status');
-            estado.setAttribute('aria-live', 'polite');
-            bloque.append(estado);
-        }
         panelMaterias.replaceChildren(bloque);
     }
 
@@ -514,7 +507,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             solicitudesActuales = solicitudesActuales.filter(({id}) => !solicitudesSeleccionadas.has(id));
             solicitudesSeleccionadas.clear();
             seleccionandoSolicitudes = false;
-            estadoSolicitudes = 'Solicitudes retiradas.';
+            estadoSolicitudes = solicitudesActuales.length ? 'Solicitudes retiradas.' : '';
         } catch (error) {
             estadoSolicitudes = error instanceof Error ? error.message : 'No se pudieron retirar las solicitudes.';
         } finally {

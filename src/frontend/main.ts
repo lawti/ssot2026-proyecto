@@ -21,6 +21,35 @@ let labels: Readonly<Record<string, string>> = {};
 const workspace = document.querySelector<HTMLFieldSetElement>('#workspace')!;
 const content = document.querySelector<HTMLElement>('#content')!;
 const status = document.querySelector<HTMLElement>('#status')!;
+const notificationsButton = document.querySelector<HTMLButtonElement>('#notifications')!;
+let notificationsDialog: HTMLDialogElement | undefined;
+notificationsButton.onclick = () => {
+    if (notificationsDialog?.open) return;
+    const dialog = element('dialog');
+    dialog.id = 'notifications-dialog';
+    dialog.setAttribute('aria-labelledby', 'notifications-title');
+    const header = element('div');
+    header.className = 'dialog-header';
+    const title = element('h2', 'Notificaciones');
+    title.id = 'notifications-title';
+    header.append(title);
+    const close = element('button', '✕');
+    close.type = 'button';
+    close.className = 'close-btn';
+    close.setAttribute('aria-label', 'Cerrar notificaciones');
+    close.onclick = () => dialog.close();
+    header.append(close);
+    dialog.append(header, element('p', 'No hay notificaciones'));
+    dialog.addEventListener('close', () => {
+        dialog.remove();
+        notificationsButton.removeAttribute('aria-controls');
+        if (notificationsDialog === dialog) notificationsDialog = undefined;
+    });
+    document.body.append(dialog);
+    notificationsDialog = dialog;
+    notificationsButton.setAttribute('aria-controls', dialog.id);
+    dialog.showModal();
+};
 
 const cache = createEntityCache();
 const load = cache.load;
@@ -547,6 +576,8 @@ async function show(name: EntityName): Promise<void> {
 
 initializeAuthentication(user => {
     const active = user !== undefined;
+    notificationsButton.hidden = user?.rol !== 'docente';
+    if (notificationsButton.hidden && notificationsDialog?.open) notificationsDialog.close();
     workspace.hidden = !active;
     if (!active) {
         stopWatching();

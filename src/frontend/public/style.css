@@ -218,6 +218,8 @@ td input[type=checkbox] { width: auto; height: auto; }
 thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface-alt); }
 #open-tables, .session-info button { min-height: 44px; }
 #open-tables { min-width: 44px; }
+.notification-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 8px; }
+.notification-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
