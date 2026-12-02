@@ -1,6 +1,6 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario, listarAmistades, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
 import {crearGrilla, diasPorSemana, formatoHora, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
@@ -412,17 +412,17 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             presencial,
                             ubicacion,
                         } satisfies ReservaClaseRequest;
-                        const amistades = await listarAmistades();
+                        const amistades = await listarAmistadesDisponibles(reserva);
                         if (!detalle.isConnected) return;
 
                         seleccionInvitados.replaceChildren(
                             element('h3', 'Invitá amigos a la clase'),
-                            element('p', 'Los amigos que invites se agregarán como participantes pendientes.'),
+                            element('p', 'Solo aparecen amigos sin clases ni invitaciones pendientes que se superpongan con algún encuentro. Los que invites se agregarán como participantes pendientes.'),
                         );
                         const listaInvitados = element('fieldset');
                         listaInvitados.append(element('legend', 'Elegí a quién invitar (opcional)'));
                         if (!amistades.amigos.length) {
-                            listaInvitados.append(element('p', 'Todavía no tenés amigos para invitar.'));
+                            listaInvitados.append(element('p', 'No tenés amigos disponibles para ese horario.'));
                         } else {
                             const casillas: HTMLInputElement[] = [];
                             for (const amigo of amistades.amigos) {

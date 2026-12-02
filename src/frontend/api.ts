@@ -1,4 +1,4 @@
-import type {AlumnosBusquedaResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
+import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
@@ -134,6 +134,9 @@ export async function enviarSolicitudAmistad(usuario: string): Promise<void> {
 }
 export async function listarAmistades(): Promise<AmistadesResponse> {
     return (await request(amistades)).json() as Promise<AmistadesResponse>;
+}
+export async function listarAmistadesDisponibles(reserva: ReservaClaseRequest): Promise<AmistadesDisponiblesResponse> {
+    return (await request(`${amistades}/disponibles`, 'POST', reserva)).json() as Promise<AmistadesDisponiblesResponse>;
 }
 export async function responderAmistad(usuario: string, estado: RespuestaAmistad): Promise<void> {
     await request(`${amistades}/${encodeURIComponent(usuario)}`, 'PUT', {estado} satisfies RespuestaAmistadRequest);
