@@ -182,6 +182,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
     };
     for (const {id, button} of configTabElements) button.onclick = () => {
+        navigation.activate('configuracion');
         showConfigTab(id);
         if (id === 'horarios' && !horariosCargados && !horariosCargando) void cargarHorarios();
     };
