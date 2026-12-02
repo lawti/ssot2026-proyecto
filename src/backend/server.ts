@@ -9,6 +9,7 @@ import {registerEntityEvents} from './entity-events.js';
 import {registerLandingApi} from './landing.js';
 import {registerRegistroApi} from './registro.js';
 import {registerDocenteSearchApi} from './busqueda-docentes.js';
+import {registerDocenteClassesApi} from './clases-docentes.js';
 
 const pool = new Pool(databaseConfig);
 const app = express();
@@ -18,6 +19,7 @@ const publish = registerEntityEvents(app, auth);
 registerAuthApi(app, pool, auth);
 registerRegistroApi(app, pool, auth);
 registerDocenteSearchApi(app, pool, auth, publish);
+registerDocenteClassesApi(app, pool, auth, publish);
 registerEntityApi(app, pool, auth, publish);
 registerLandingApi(app);
 

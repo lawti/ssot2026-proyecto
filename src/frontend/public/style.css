@@ -307,6 +307,30 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-horarios-color.disponible { background: var(--accent); }
 .docente-horarios-color.pendiente { background: var(--class-pending); }
 .docente-horarios-color.confirmada { background: var(--class-confirmed); }
+.docente-clases-scroll { overflow: auto; max-width: 100%; border: 1px solid var(--border); background: var(--surface); }
+.docente-clases-scroll table { min-width: 760px; }
+.docente-clases-scroll th { cursor: default; }
+.docente-clases-scroll th:hover { background: var(--surface-alt); }
+.docente-clases-scroll td { vertical-align: middle; }
+.docente-clases-participantes-lista { list-style: none; margin: 0; padding: 0; }
+.docente-clases-ver { color: var(--on-accent); background: var(--accent); border-color: var(--accent-border); }
+.docente-clases-ver:hover { background: var(--accent-hover); }
+.docente-clases-ver-pendientes { color: #8a5700; background: var(--class-confirmed); border-color: var(--class-confirmed); }
+.docente-clases-ver-pendientes:hover { background: var(--class-confirmed); }
+:root[data-theme=dark] .docente-clases-ver-pendientes { color: #201f1e; }
+.docente-clases-herramientas { display: flex; flex-wrap: wrap; gap: 6px; min-width: 220px; }
+.docente-clases-dialog { width: min(600px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; }
+.docente-clases-participantes-lista > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px; border-bottom: 1px solid var(--divider); }
+.docente-clases-participantes-lista > li.pendiente { background: var(--warning-soft); }
+.docente-clases-participante-acciones, .docente-clases-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
+.docente-clases-participante-acciones > button { min-width: 40px; }
+.docente-clases-dialog-estado { margin: 8px 0 0; }
+.docente-clases-horario { padding: 8px 0; border-bottom: 1px solid var(--divider); }
+.docente-clases-horario > p { margin: 4px 0; }
+.docente-clases-dialog .field { display: block; font-weight: 400; }
+.docente-clases-dialog .field input, .docente-clases-dialog .field select, .docente-clases-dialog .field textarea { display: block; width: 100%; margin-top: 4px; }
+.docente-clases-dialog .field textarea { font: inherit; }
+.docente-clases-dialog-acciones { margin-top: 16px; }
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }

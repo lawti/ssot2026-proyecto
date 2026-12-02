@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
-import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
+import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, decidirParticipanteDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {confirmAction} from './confirm.js';
@@ -102,6 +102,324 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     const panelDatosPersonales = configTabElements.find(({id}) => id === 'datos-personales')!.panel;
     const panelHorarios = configTabElements.find(({id}) => id === 'horarios')!.panel;
     const panelMaterias = configTabElements.find(({id}) => id === 'materias')!.panel;
+    const listadoClases = element('div');
+    listadoClases.className = 'docente-clases';
+    listadoClases.setAttribute('aria-live', 'polite');
+    clases.append(listadoClases);
+    let clasesActuales: DocenteClase[] = [];
+    let clasesCargadas = false;
+    let clasesCargando = false;
+
+    function nombreParticipante({nombre, apellido}: DocenteClase['participantes'][number]): string {
+        return `${nombre} ${apellido}`.trim();
+    }
+
+    function fechaLegible(fecha: string): string {
+        const [year, month, day] = fecha.split('-').map(Number);
+        return new Intl.DateTimeFormat('es-AR', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'})
+            .format(new Date(year!, month! - 1, day!));
+    }
+
+    function textoHorario(horario: DocenteClaseHorario): string {
+        const frecuencia = horario.intervalo === 1 ? 'cada semana' : `cada ${horario.intervalo} semanas`;
+        const repeticiones = horario.repeticiones === null
+            ? 'sin fecha de finalización'
+            : `${horario.repeticiones} repetición${horario.repeticiones === 1 ? '' : 'es'}`;
+        return `${fechaLegible(horario.fechaInicio)}, de ${horario.horaInicio.slice(0, 5)} a ${horario.horaFin.slice(0, 5)}, ${frecuencia}, ${repeticiones}.`;
+    }
+
+    function crearDialogo(tituloTexto: string, claseCss: string): {dialog: HTMLDialogElement; contenido: HTMLElement; estado: HTMLElement} {
+        const dialog = element('dialog');
+        dialog.className = `docente-clases-dialog ${claseCss}`;
+        const encabezado = element('div');
+        encabezado.className = 'dialog-header';
+        const titulo = element('h2', tituloTexto);
+        const cerrar = element('button', '×');
+        cerrar.type = 'button';
+        cerrar.className = 'close-btn';
+        cerrar.setAttribute('aria-label', 'Cerrar');
+        cerrar.onclick = () => dialog.close();
+        encabezado.append(titulo, cerrar);
+        const contenido = element('div');
+        const estado = element('p');
+        estado.className = 'docente-clases-dialog-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        dialog.addEventListener('close', () => dialog.remove(), {once: true});
+        dialog.append(encabezado, contenido, estado);
+        document.body.append(dialog);
+        dialog.showModal();
+        return {dialog, contenido, estado};
+    }
+
+    function mostrarParticipantes(clase: DocenteClase, dialogoExistente?: {
+        dialog: HTMLDialogElement; contenido: HTMLElement; estado: HTMLElement;
+    }): void {
+        const {dialog, contenido, estado} = dialogoExistente ??
+            crearDialogo(`Participantes de ${clase.materia}`, 'docente-clases-participantes-dialog');
+        contenido.replaceChildren();
+        estado.textContent = '';
+        const lista = element('ul');
+        lista.className = 'docente-clases-participantes-lista';
+        for (const participante of clase.participantes) {
+            const item = element('li');
+            const nombre = element('span', nombreParticipante(participante));
+            item.append(nombre);
+            if (participante.estado === 'pendiente') {
+                const acciones = element('div');
+                acciones.className = 'docente-clases-participante-acciones';
+                const aceptar = element('button', '✓');
+                aceptar.type = 'button';
+                aceptar.className = 'primary';
+                aceptar.setAttribute('aria-label', `Aceptar a ${nombreParticipante(participante)}`);
+                const rechazar = element('button', '×');
+                rechazar.type = 'button';
+                rechazar.className = 'danger';
+                rechazar.setAttribute('aria-label', `Rechazar a ${nombreParticipante(participante)}`);
+                const decidir = async (decision: 'aceptado' | 'rechazado', boton: HTMLButtonElement): Promise<void> => {
+                    for (const accion of acciones.querySelectorAll('button')) accion.disabled = true;
+                    estado.textContent = 'Guardando decisión…';
+                    try {
+                        await decidirParticipanteDocente(clase.id, participante.alumno, decision);
+                        await cargarClases(true);
+                        const actualizada = clasesActuales.find(itemClase => itemClase.id === clase.id);
+                        if (actualizada) mostrarParticipantes(actualizada, {dialog, contenido, estado});
+                    } catch (error) {
+                        boton.disabled = false;
+                        estado.textContent = error instanceof Error ? error.message : 'No se pudo actualizar al participante.';
+                    }
+                };
+                aceptar.onclick = () => { void decidir('aceptado', aceptar); };
+                rechazar.onclick = () => { void decidir('rechazado', rechazar); };
+                acciones.append(aceptar, rechazar);
+                item.append(acciones);
+                item.classList.add('pendiente');
+            } else {
+                item.append(element('span', 'Aceptado'));
+            }
+            lista.append(item);
+        }
+        if (!clase.participantes.length) lista.append(element('li', 'No hay participantes activos.'));
+        contenido.append(lista);
+    }
+
+    function mostrarHorarios(clase: DocenteClase): void {
+        const {contenido, estado} = crearDialogo(`Horarios de ${clase.materia}`, 'docente-clases-horarios-dialog');
+        if (!clase.horarios.length) {
+            contenido.append(element('p', 'No hay horarios registrados.'));
+            return;
+        }
+        for (const horario of clase.horarios) {
+            const bloque = element('section');
+            bloque.className = 'docente-clases-horario';
+            bloque.append(element('p', textoHorario(horario)));
+            const parrafo = element('p');
+            if (!horario.cancelaciones.length) {
+                parrafo.textContent = 'No hay cancelaciones puntuales.';
+            } else {
+                const encabezado = element('strong', 'Cancelaciones puntuales: ');
+                parrafo.append(encabezado);
+                horario.cancelaciones.forEach((cancelacion, indice) => {
+                    if (indice) parrafo.append(document.createTextNode('; '));
+                    parrafo.append(document.createTextNode(`${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
+                });
+            }
+            bloque.append(parrafo);
+            contenido.append(bloque);
+        }
+        estado.textContent = '';
+    }
+
+    function abrirDialogoCancelacionPuntual(clase: DocenteClase): void {
+        const {dialog, contenido, estado} = crearDialogo('Agregar cancelación puntual', 'docente-clases-cancelacion-dialog');
+        const formulario = element('form');
+        const horarioLabel = element('label', 'Horario');
+        horarioLabel.className = 'field';
+        const horarioSelect = element('select');
+        horarioSelect.required = true;
+        horarioSelect.name = 'horario';
+        for (const horario of clase.horarios) {
+            const opcion = element('option', `${fechaLegible(horario.fechaInicio)} · ${horario.horaInicio.slice(0, 5)}–${horario.horaFin.slice(0, 5)}`);
+            opcion.value = `${horario.fechaInicio}|${horario.horaInicio}`;
+            horarioSelect.append(opcion);
+        }
+        horarioLabel.append(horarioSelect);
+        const fechaLabel = element('label', 'Fecha a cancelar');
+        fechaLabel.className = 'field';
+        const fechaInput = element('input');
+        fechaInput.type = 'date';
+        fechaInput.required = true;
+        fechaInput.value = clase.horarios[0]?.fechaInicio ?? '';
+        fechaLabel.append(fechaInput);
+        const motivoLabel = element('label', 'Motivo');
+        motivoLabel.className = 'field';
+        const motivoInput = element('input');
+        motivoInput.type = 'text';
+        motivoInput.maxLength = 200;
+        motivoInput.required = true;
+        motivoLabel.append(motivoInput);
+        const acciones = element('div');
+        acciones.className = 'docente-clases-dialog-acciones';
+        const guardar = element('button', 'Guardar cancelación');
+        guardar.type = 'submit';
+        guardar.className = 'primary';
+        const cancelar = element('button', 'Cerrar');
+        cancelar.type = 'button';
+        cancelar.onclick = () => dialog.close();
+        acciones.append(cancelar, guardar);
+        formulario.append(horarioLabel, fechaLabel, motivoLabel, acciones);
+        formulario.onsubmit = event => {
+            event.preventDefault();
+            if (!formulario.reportValidity()) return;
+            const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
+            if (!fechaInicio || !horaInicio) return;
+            guardar.disabled = true;
+            cancelar.disabled = true;
+            estado.textContent = 'Guardando cancelación…';
+            void cancelarOcurrenciaDocente(clase.id, {
+                fecha_inicio: fechaInicio,
+                hora_inicio: horaInicio,
+                fecha: fechaInput.value,
+                motivo: motivoInput.value,
+            }).then(async () => {
+                await cargarClases(true);
+                dialog.close();
+            }).catch(error => {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudo guardar la cancelación.';
+                guardar.disabled = false;
+                cancelar.disabled = false;
+            });
+        };
+        contenido.append(formulario);
+    }
+
+    function abrirDialogoCancelarClase(clase: DocenteClase): void {
+        const {dialog, contenido, estado} = crearDialogo(`Cancelar clase de ${clase.materia}`, 'docente-clases-cancelacion-dialog');
+        const formulario = element('form');
+        formulario.append(element('p', 'La clase dejará de estar aceptada. Podés indicar un motivo para la cancelación.'));
+        const motivoLabel = element('label', 'Motivo (opcional)');
+        motivoLabel.className = 'field';
+        const motivo = element('textarea');
+        motivo.maxLength = 200;
+        motivo.rows = 3;
+        motivoLabel.append(motivo);
+        const acciones = element('div');
+        acciones.className = 'docente-clases-dialog-acciones';
+        const confirmar = element('button', 'Cancelar clase');
+        confirmar.type = 'submit';
+        confirmar.className = 'danger primary';
+        const cerrar = element('button', 'Volver');
+        cerrar.type = 'button';
+        cerrar.onclick = () => dialog.close();
+        acciones.append(cerrar, confirmar);
+        formulario.append(motivoLabel, acciones);
+        formulario.onsubmit = event => {
+            event.preventDefault();
+            confirmar.disabled = true;
+            cerrar.disabled = true;
+            estado.textContent = 'Cancelando clase…';
+            void cancelarClaseDocente(clase.id, motivo.value.trim() || null).then(async () => {
+                await cargarClases(true);
+                dialog.close();
+            }).catch(error => {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudo cancelar la clase.';
+                confirmar.disabled = false;
+                cerrar.disabled = false;
+            });
+        };
+        contenido.append(formulario);
+    }
+
+    function renderizarClases(): void {
+        if (!clasesActuales.length) {
+            listadoClases.replaceChildren(element('p', 'No tenés clases aceptadas.'));
+            return;
+        }
+        const scroll = element('div');
+        scroll.className = 'docente-clases-scroll';
+        const tabla = element('table');
+        const encabezado = element('thead');
+        const filaEncabezado = element('tr');
+        for (const texto of ['Materia', 'Participantes', 'Horarios', 'Modalidad', 'Cancelaciones']) {
+            filaEncabezado.append(element('th', texto));
+        }
+        encabezado.append(filaEncabezado);
+        const cuerpo = element('tbody');
+        for (const clase of clasesActuales) {
+            const fila = element('tr');
+            fila.append(element('td', clase.materia));
+
+            const participantes = element('td');
+            const pendientes = clase.participantes.some(participante => participante.estado === 'pendiente');
+            const verParticipantes = element('button', pendientes ? 'Ver / Confirmar pendientes' : 'Ver');
+            verParticipantes.type = 'button';
+            verParticipantes.className = pendientes ? 'docente-clases-ver-pendientes' : 'docente-clases-ver';
+            verParticipantes.onclick = () => mostrarParticipantes(clase);
+            participantes.append(verParticipantes);
+            fila.append(participantes);
+
+            const horarios = element('td');
+            const verHorarios = element('button', 'Ver');
+            verHorarios.type = 'button';
+            verHorarios.className = 'docente-clases-ver';
+            verHorarios.onclick = () => mostrarHorarios(clase);
+            horarios.append(verHorarios);
+            fila.append(horarios);
+
+            const modalidad = element('td');
+            modalidad.append(element('strong', clase.presencial ? 'Presencial' : 'Virtual'));
+            modalidad.append(element('br'));
+            if (clase.ubicacion) {
+                if (!clase.presencial) {
+                    try {
+                        const url = new URL(clase.ubicacion);
+                        if (url.protocol === 'https:' || url.protocol === 'http:') {
+                            const enlace = element('a', clase.ubicacion);
+                            enlace.href = url.href;
+                            enlace.target = '_blank';
+                            enlace.rel = 'noopener noreferrer';
+                            modalidad.append(enlace);
+                        } else modalidad.append(document.createTextNode(clase.ubicacion));
+                    } catch { modalidad.append(document.createTextNode(clase.ubicacion)); }
+                } else modalidad.append(document.createTextNode(clase.ubicacion));
+            }
+            fila.append(modalidad);
+
+            const herramientas = element('td');
+            herramientas.className = 'docente-clases-herramientas';
+            const puntual = element('button', 'Cancelación puntual');
+            puntual.type = 'button';
+            puntual.disabled = !clase.horarios.length;
+            puntual.onclick = () => abrirDialogoCancelacionPuntual(clase);
+            const cancelar = element('button', 'Cancelar clase');
+            cancelar.type = 'button';
+            cancelar.className = 'danger';
+            cancelar.onclick = () => abrirDialogoCancelarClase(clase);
+            herramientas.append(puntual, cancelar);
+            fila.append(herramientas);
+            cuerpo.append(fila);
+        }
+        tabla.append(encabezado, cuerpo);
+        scroll.append(tabla);
+        listadoClases.replaceChildren(scroll);
+    }
+
+    async function cargarClases(forzar = false): Promise<void> {
+        if (clasesCargando || (clasesCargadas && !forzar)) return;
+        clasesCargando = true;
+        listadoClases.replaceChildren(element('p', 'Cargando clases…'));
+        try {
+            clasesActuales = await obtenerClasesDocente();
+            clasesCargadas = true;
+            renderizarClases();
+        } catch (error) {
+            listadoClases.replaceChildren(element('p',
+                error instanceof Error ? error.message : 'No se pudieron cargar las clases.'));
+        } finally {
+            clasesCargando = false;
+        }
+    }
+
     const camposPerfil = [
         'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
     ] as const;
@@ -620,11 +938,13 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (section !== seccionActual && !await puedeAbandonarBorrador()) return;
         if (section === seccionActual) {
             navigation.activate(section);
+            if (section === 'clases') void cargarClases();
             return;
         }
         seccionActual = section;
         navigation.activate(section);
         content.replaceChildren(views[section]);
+        if (section === 'clases') void cargarClases();
         if (section === 'configuracion') showConfigTab('datos-personales');
     }
 

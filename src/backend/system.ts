@@ -241,6 +241,8 @@ const clase = defineRecord(myTypes, {
         description: 'dirección si es presencial, URL si es virtual; se completa al aceptar una clase virtual'},
     // lo maneja el docente: acepta, rechaza o cancela. Una clase confirmada es una aceptada
     estado: {type: 'estadoClase', label: 'Estado', nullable: false},
+    motivo_cancelacion: {type: 'text', label: 'Motivo de cancelación', nullable: true,
+        writable: false as const, maxLength: 200},
 });
 
 const ctx4 = withRecords(ctx3, {clase})
