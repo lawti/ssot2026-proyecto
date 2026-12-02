@@ -4,18 +4,14 @@ import {buscarDocentes, buscarDocentesPorHorario, obtenerDireccionDocenteReserva
 import {element} from './dom.js';
 import {crearGrilla, diasPorSemana, formatoHora, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
+import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
-const minimoCaracteresSugerencia = 3;
-const esperaSugerencias = 250;
-const maximoSugerencias = 3;
 const sumarDiasIso = (fechaIso: string, dias: number): string => {
     const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
     fecha.setUTCDate(fecha.getUTCDate() + dias);
     return fecha.toISOString().slice(0, 10);
 };
-const nombreVisible = (docente: DocenteBusqueda): string =>
-    `${docente.nombre} ${docente.apellido} (${docente.usuario})`;
 const formatoDuracion = (minutos: number): string => {
     const horas = Math.floor(minutos / 60);
     const resto = minutos % 60;
@@ -29,36 +25,25 @@ const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
 
 export function crearBuscadorDocentes(container: HTMLElement): void {
     const heading = element('h1', 'Buscar docentes');
-    const form = element('form');
-    const field = element('div');
-    field.className = 'field';
-    const label = element('label', 'Nombre o usuario del docente');
-    const input = element('input');
-    input.type = 'search';
-    input.id = 'docente-search';
-    input.name = 'q';
-    input.required = true;
-    label.htmlFor = input.id;
-    const suggestions = element('ul');
-    suggestions.id = 'docente-suggestions';
-    suggestions.className = 'docente-sugerencias';
-    suggestions.hidden = true;
-    input.setAttribute('aria-controls', suggestions.id);
-    field.append(label, input, suggestions);
-
-    const actions = element('div');
-    actions.className = 'actions';
-    const submit = element('button', 'Buscar');
-    submit.type = 'submit';
-    submit.className = 'primary';
-    actions.append(submit);
-    form.append(field, actions);
-
-    const status = element('p');
-    status.setAttribute('role', 'status');
-    status.setAttribute('aria-live', 'polite');
-    const resultsTitle = element('h2', 'Resultados');
-    const results = element('ul');
+    const buscador = crearBuscadorPorNombre({
+        id: 'docente',
+        etiqueta: 'Nombre o usuario del docente',
+        buscar: async (q, limite) => (await buscarDocentes(q, limite)).docentes,
+        nombreVisible,
+        acciones: docente => {
+            const verDocente = element('button', 'Ver docente');
+            verDocente.type = 'button';
+            verDocente.onclick = () => mostrarDetalleDocente(docente);
+            return [verDocente];
+        },
+        mensajes: {
+            vacio: 'Escribí el nombre de un docente para buscar.',
+            buscando: 'Buscando docentes…',
+            sinResultados: 'No hay docentes que coincidan con tu búsqueda.',
+            elegido: 'Docente seleccionado.',
+            encontrados: cantidad => `Se encontraron ${cantidad} docentes.`,
+        },
+    });
     const horarioSection = element('section');
     const horarioTitle = element('h2', 'Buscar por horario');
     const horarioForm = element('form');
@@ -186,14 +171,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         repeticionesField, sinFinField, grillaContainer, horarioActions,
     );
     horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
-    let suggestionTimer: number | undefined;
-    let requestGeneration = 0;
-
-    function clearSuggestionTimer(): void {
-        if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
-        suggestionTimer = undefined;
-    }
-
     function mostrarDetalleDocente(
         docente: DocenteBusqueda,
         disponibilidadCoincidente?: string,
@@ -457,18 +434,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }
     }
 
-    function renderResults(target: HTMLUListElement, docentes: readonly DocenteBusqueda[]): void {
-        target.replaceChildren(...docentes.map(docente => {
-            const item = element('li');
-            item.append(element('h3', nombreVisible(docente)));
-            const verDocente = element('button', 'Ver docente');
-            verDocente.type = 'button';
-            verDocente.onclick = () => mostrarDetalleDocente(docente);
-            item.append(verDocente);
-            return item;
-        }));
-    }
-
     function renderHorarioResults(
         docentes: readonly DocenteBusquedaHorario[],
         contextoReserva: ContextoReserva,
@@ -492,94 +457,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             item.append(verDocente);
             return item;
         }));
-    }
-
-    function chooseSuggestion(docente: DocenteBusqueda): void {
-        clearSuggestionTimer();
-        requestGeneration++;
-        suggestions.replaceChildren();
-        suggestions.hidden = true;
-        input.value = docente.usuario;
-        renderResults(results, [docente]);
-        status.textContent = 'Docente seleccionado.';
-    }
-
-    async function showSuggestions(query: string, generation: number): Promise<void> {
-        status.textContent = 'Buscando opciones…';
-        try {
-            const response = await buscarDocentes(query, maximoSugerencias);
-            if (generation !== requestGeneration || input.value.trim() !== query) return;
-            if (!response.docentes.length) {
-                status.textContent = 'No hay docentes que coincidan con tu búsqueda.';
-                return;
-            }
-            suggestions.replaceChildren(...response.docentes.map(docente => {
-                const item = element('li');
-                const option = element('button', nombreVisible(docente));
-                option.type = 'button';
-                option.addEventListener('click', () => chooseSuggestion(docente));
-                item.append(option);
-                return item;
-            }));
-            suggestions.hidden = false;
-            status.textContent = `${response.docentes.length} sugerencias disponibles.`;
-        } catch (error) {
-            if (generation !== requestGeneration) return;
-            status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las sugerencias.';
-        }
-    }
-
-    input.addEventListener('input', () => {
-        clearSuggestionTimer();
-        const generation = ++requestGeneration;
-        submit.disabled = false;
-        const query = input.value.trim();
-        suggestions.replaceChildren();
-        suggestions.hidden = true;
-        renderResults(results, []);
-        status.textContent = '';
-        if (query.length < minimoCaracteresSugerencia) return;
-        suggestionTimer = window.setTimeout(() => {
-            suggestionTimer = undefined;
-            void showSuggestions(query, generation);
-        }, esperaSugerencias);
-    });
-
-    form.addEventListener('submit', event => {
-        event.preventDefault();
-        void search();
-    });
-
-    async function search(): Promise<void> {
-        clearSuggestionTimer();
-        const generation = ++requestGeneration;
-        const query = input.value.trim();
-        suggestions.replaceChildren();
-        suggestions.hidden = true;
-        results.replaceChildren();
-        if (!query) {
-            status.textContent = 'Escribí el nombre de un docente para buscar.';
-            input.focus();
-            return;
-        }
-
-        submit.disabled = true;
-        status.textContent = 'Buscando docentes…';
-        try {
-            const response = await buscarDocentes(query);
-            if (generation !== requestGeneration || input.value.trim() !== query) return;
-            if (!response.docentes.length) {
-                status.textContent = 'No hay docentes que coincidan con tu búsqueda.';
-                return;
-            }
-            status.textContent = `Se encontraron ${response.docentes.length} docentes.`;
-            renderResults(results, response.docentes);
-        } catch (error) {
-            if (generation !== requestGeneration) return;
-            status.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda.';
-        } finally {
-            if (generation === requestGeneration) submit.disabled = false;
-        }
     }
 
     horarioForm.addEventListener('submit', event => {
@@ -733,7 +610,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }
     }
 
-    vistaBusqueda = [heading, form, status, resultsTitle, results, horarioSection];
+    vistaBusqueda = [heading, ...buscador.elementos, horarioSection];
     container.replaceChildren(...vistaBusqueda);
     void loadScheduleOptions();
     selectorMaterias.mostrar();
@@ -741,7 +618,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     async function loadScheduleOptions(): Promise<void> {
         try {
             const config = await obtenerDuracionClaseConfig();
-            input.maxLength = config.largoBusqueda; // el mismo tope que valida el servidor
+            buscador.input.maxLength = config.largoBusqueda; // el mismo tope que valida el servidor
             fechaInicioMinima = sumarDiasIso(config.fechaHoy, 1);
             fechaInicioMaxima = sumarDiasIso(config.fechaHoy, config.semanasVisibles * 7);
             mesCalendario = fechaInicioMinima.slice(0, 7);

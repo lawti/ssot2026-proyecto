@@ -1,4 +1,3 @@
-import type {EntityNamesResponse} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {observeSheetLayout} from './sheet-layout.js';
 
@@ -20,7 +19,8 @@ export function createTableNavigation(select: (name: string) => void) {
         layout();
     };
     return {
-        catalog(entries: EntityNamesResponse) {
+        // las planillas del admin, o las vistas del alumno
+        catalog(entries: readonly {name: string; label: string}[]) {
             toggle.hidden = entries.length === 0;
             panel.hidden = entries.length === 0;
             search.value = '';

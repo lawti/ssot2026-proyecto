@@ -14,12 +14,28 @@ import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
+import {crearAmistades, crearNotificacionesAmistad} from './amistades.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
 const workspace = document.querySelector<HTMLFieldSetElement>('#workspace')!;
 const content = document.querySelector<HTMLElement>('#content')!;
 const status = document.querySelector<HTMLElement>('#status')!;
+const notificationsButton = document.querySelector<HTMLButtonElement>('#notifications')!;
+const notificacionesAmistad = crearNotificacionesAmistad(notificationsButton, status);
+
+function actualizarNotificaciones(): void {
+    void notificacionesAmistad.actualizar().catch(error => {
+        status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
+    });
+}
+
+window.addEventListener('focus', () => {
+    if (!notificationsButton.hidden) actualizarNotificaciones();
+});
+window.setInterval(() => {
+    if (!notificationsButton.hidden && !document.hidden) actualizarNotificaciones();
+}, 30_000);
 
 const cache = createEntityCache();
 const load = cache.load;
@@ -29,7 +45,20 @@ let resumeLive = () => {};
 let canLeaveView = async () => true;
 let viewGeneration = 0;
 let currentEntity: EntityName | null = null;
+// las pantallas del alumno, en el mismo panel de navegación que las planillas del admin
+const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
+    docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
+    amigos: {label: 'Amigos', crear: crearAmistades},
+};
+let esAlumno = false;
+function mostrarVistaAlumno(name: string): void {
+    const vista = vistasAlumno[name];
+    if (!vista) return;
+    vista.crear(content);
+    navigation.activate(name);
+}
 const navigation = createTableNavigation(name => {
+    if (esAlumno) { mostrarVistaAlumno(name); return; }
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
@@ -546,6 +575,9 @@ async function show(name: EntityName): Promise<void> {
 
 initializeAuthentication(user => {
     const active = user !== undefined;
+    notificationsButton.hidden = user?.rol !== 'alumno';
+    if (notificationsButton.hidden) notificacionesAmistad.cerrar();
+    esAlumno = user?.rol === 'alumno';
     workspace.hidden = !active;
     if (!active) {
         stopWatching();
@@ -561,9 +593,14 @@ initializeAuthentication(user => {
     }
     if (user.rol !== 'administrador') {
         workspace.disabled = false;
-        navigation.catalog([]);
-        if (user.rol === 'alumno') crearBuscadorDocentes(content);
-        else content.textContent = 'Front del docente';
+        if (esAlumno) {
+            navigation.catalog(Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})));
+            mostrarVistaAlumno('docentes');
+            actualizarNotificaciones();
+        } else {
+            navigation.catalog([]);
+            content.textContent = 'Front del docente';
+        }
         return;
     }
     void run(async () => {
