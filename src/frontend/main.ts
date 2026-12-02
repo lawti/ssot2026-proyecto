@@ -14,8 +14,9 @@ import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
-import {createDocenteWorkspace} from './docente-workspace.js';
-import {crearAmistades, crearNotificacionesAmistad} from './amistades.js';
+import {createDocenteWorkspace, notificacionesDocente} from './docente-workspace.js';
+import {crearAmistades, notificacionesAmistad} from './amistades.js';
+import {crearCampanita} from './notificaciones.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -23,10 +24,11 @@ const workspace = document.querySelector<HTMLFieldSetElement>('#workspace')!;
 const content = document.querySelector<HTMLElement>('#content')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const notificationsButton = document.querySelector<HTMLButtonElement>('#notifications')!;
-const notificacionesAmistad = crearNotificacionesAmistad(notificationsButton, status);
+// una sola campanita para todos los roles; cada uno le da su fuente al iniciar sesión
+const campanita = crearCampanita(notificationsButton);
 
 function actualizarNotificaciones(): void {
-    void notificacionesAmistad.actualizar().catch(error => {
+    void campanita.actualizar().catch(error => {
         status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
     });
 }
@@ -575,9 +577,9 @@ async function show(name: EntityName): Promise<void> {
 
 initializeAuthentication(user => {
     const active = user !== undefined;
-    notificationsButton.hidden = user?.rol !== 'alumno';
-    if (notificationsButton.hidden) notificacionesAmistad.cerrar();
     esAlumno = user?.rol === 'alumno';
+    notificationsButton.hidden = user?.rol !== 'alumno' && user?.rol !== 'docente';
+    campanita.usar(undefined);
     workspace.hidden = !active;
     if (!active) {
         stopWatching();
@@ -596,9 +598,15 @@ initializeAuthentication(user => {
         if (esAlumno) {
             navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
             mostrarVistaAlumno('docentes');
+            campanita.usar(notificacionesAmistad(campanita, status));
             actualizarNotificaciones();
         } else {
-            createDocenteWorkspace(content, navigation);
+            // "Ver" en la campanita abre las solicitudes aprobadas en Configuración
+            let abrirSolicitudesAprobadas = async (): Promise<void> => {};
+            const docente = notificacionesDocente(campanita, () => abrirSolicitudesAprobadas());
+            abrirSolicitudesAprobadas = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
+            campanita.usar(docente.fuente);
+            actualizarNotificaciones();
         }
         return;
     }

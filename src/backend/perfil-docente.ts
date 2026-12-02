@@ -40,9 +40,9 @@ const docenteDatosPersonalesFields = {
 const camposDatosPersonales = [
     'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
 ] as const;
-function leerTexto(value: unknown, campo: string): string;
-function leerTexto(value: unknown, campo: string, nullable: true): string | null;
-function leerTexto(value: unknown, campo: string, nullable = false): string | null {
+export function leerTexto(value: unknown, campo: string): string;
+export function leerTexto(value: unknown, campo: string, nullable: true): string | null;
+export function leerTexto(value: unknown, campo: string, nullable = false): string | null {
     if (nullable && value === null) return null;
     if (typeof value !== 'string') throw new ApiFailure(400, `El campo ${campo} es inválido.`);
     return value;

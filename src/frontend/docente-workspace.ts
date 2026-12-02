@@ -1,10 +1,12 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
-import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
+import type {DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDecisionesSolicitudesDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
+import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
+import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const sections = [
     {name: 'clases', label: 'Clases'},
@@ -67,7 +69,9 @@ function crearLeyendaHorarios(): HTMLElement {
     return leyenda;
 }
 
-export function createDocenteWorkspace(content: HTMLElement, navigation: DocenteNavigation): void {
+export function createDocenteWorkspace(
+    content: HTMLElement, navigation: DocenteNavigation, onAprobacionesPendientes: (hay: boolean) => void = () => {},
+): () => Promise<void> {
     const clases = element('section');
     clases.className = 'docente-view';
     clases.append(element('h2', 'Clases'));
@@ -249,12 +253,17 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     }
 
     async function puedeAbandonarBorrador(): Promise<boolean> {
-        if (perfilGuardando || eliminacionMateriasEnCurso || horariosGuardando) return false;
+        if (perfilGuardando || eliminacionMateriasEnCurso || retiroSolicitudesEnCurso ||
+            decisionesSolicitudesEnCurso || horariosGuardando) return false;
         const perfilPendiente = perfilModificado();
         const materiasPendientes = materiasSeleccionadas.size > 0;
+        const solicitudesPendientes = solicitudesSeleccionadas.size > 0;
+        const decisionesPendientes = decisionesSolicitudes.size > 0;
         const horariosPendientes = horariosModificados();
-        if (!perfilPendiente && !materiasPendientes && !horariosPendientes) {
+        if (!perfilPendiente && !materiasPendientes && !solicitudesPendientes &&
+            !decisionesPendientes && !horariosPendientes) {
             descartarSeleccionMaterias();
+            descartarSeleccionSolicitudes();
             if (editandoHorarios) descartarCambiosHorarios();
             return true;
         }
@@ -267,6 +276,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (descartar) {
             if (perfilPendiente) descartarDatosPersonales();
             descartarSeleccionMaterias();
+            descartarSeleccionSolicitudes();
+            if (decisionesPendientes) descartarDecisionesSolicitudes();
             if (horariosPendientes) descartarCambiosHorarios();
         }
         return descartar;
@@ -274,27 +285,171 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
 
     let horariosCargados = false;
     let horariosCargando = false;
-    let materiasCargadas = false;
     let materiasCargando = false;
     let materiasActuales: string[] = [];
     let seleccionandoMaterias = false;
     let materiasSeleccionadas = new Set<string>();
     let eliminacionMateriasEnCurso = false;
+    let solicitudesActuales: DocenteSolicitudPendiente[] = [];
+    let seleccionandoSolicitudes = false;
+    let solicitudesSeleccionadas = new Set<string>();
+    let retiroSolicitudesEnCurso = false;
+    let decisionesSolicitudes = new Map<string, 'aceptar' | 'rechazar'>();
+    let decisionesSolicitudesEnCurso = false;
+    let estadoSolicitudes = '';
+    let botonConfirmarRetiroSolicitudes: HTMLButtonElement | undefined;
     let estadoMaterias = '';
     let botonConfirmarEliminacion: HTMLButtonElement | undefined;
+
+    function ordenarSolicitudes(solicitudes: DocenteSolicitudPendiente[]): DocenteSolicitudPendiente[] {
+        return [...solicitudes].sort((a, b) =>
+            Number(b.aprobada) - Number(a.aprobada) || a.materia.localeCompare(b.materia, 'es'));
+    }
+
+    function renderizarSolicitudesPendientes(): HTMLElement | undefined {
+        if (!solicitudesActuales.length) return undefined;
+        const abiertas = solicitudesActuales.filter(solicitud => !solicitud.aprobada);
+        const bloque = element('section');
+        bloque.className = 'docente-solicitudes-bloque';
+        bloque.append(element('h3', 'Solicitudes pendientes'));
+
+        if (abiertas.length) {
+            const acciones = element('div');
+            acciones.className = 'docente-materias-acciones';
+            const retirar = element('button', '- Retirar solicitudes');
+            retirar.type = 'button';
+            retirar.disabled = retiroSolicitudesEnCurso || decisionesSolicitudesEnCurso ||
+                eliminacionMateriasEnCurso || seleccionandoMaterias || seleccionandoSolicitudes;
+            retirar.setAttribute('aria-pressed', String(seleccionandoSolicitudes));
+            retirar.onclick = () => {
+                seleccionandoSolicitudes = true;
+                solicitudesSeleccionadas.clear();
+                estadoSolicitudes = '';
+                renderizarMaterias();
+            };
+            acciones.append(retirar);
+            bloque.append(acciones);
+        }
+
+        const lista = element('ul');
+        lista.className = 'docente-materias-lista';
+        lista.setAttribute('aria-label', 'Solicitudes pendientes');
+        for (const solicitud of solicitudesActuales) {
+            const item = element('li');
+            if (solicitud.aprobada) {
+                item.className = 'docente-solicitud-aprobada';
+                const nueva = element('span', '(NUEVA)');
+                nueva.className = 'docente-solicitud-nueva';
+                const materia = element('span', solicitud.materia);
+                materia.className = 'docente-solicitud-materia';
+                const acciones = element('div');
+                acciones.className = 'docente-solicitud-decisiones';
+                for (const [decision, icono, etiqueta] of [
+                    ['aceptar', '✓', `Aceptar ${solicitud.materia}`],
+                    ['rechazar', '×', `Rechazar ${solicitud.materia}`],
+                ] as const) {
+                    const boton = element('button', icono);
+                    boton.type = 'button';
+                    boton.className = `docente-solicitud-decision ${decision}`;
+                    boton.setAttribute('aria-label', etiqueta);
+                    boton.setAttribute('aria-pressed', String(decisionesSolicitudes.get(solicitud.id) === decision));
+                    boton.disabled = decisionesSolicitudesEnCurso;
+                    boton.onclick = () => {
+                        if (decisionesSolicitudesEnCurso) return;
+                        if (decisionesSolicitudes.get(solicitud.id) === decision) {
+                            decisionesSolicitudes.delete(solicitud.id);
+                        } else {
+                            decisionesSolicitudes.set(solicitud.id, decision);
+                        }
+                        estadoSolicitudes = '';
+                        renderizarMaterias();
+                    };
+                    acciones.append(boton);
+                }
+                item.append(nueva, materia, acciones);
+            } else if (seleccionandoSolicitudes) {
+                const opcion = element('label');
+                const checkbox = element('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = solicitudesSeleccionadas.has(solicitud.id);
+                checkbox.disabled = retiroSolicitudesEnCurso || decisionesSolicitudesEnCurso || eliminacionMateriasEnCurso;
+                checkbox.addEventListener('change', () => {
+                    if (checkbox.checked) solicitudesSeleccionadas.add(solicitud.id);
+                    else solicitudesSeleccionadas.delete(solicitud.id);
+                    if (botonConfirmarRetiroSolicitudes) {
+                        botonConfirmarRetiroSolicitudes.disabled =
+                            !solicitudesSeleccionadas.size || retiroSolicitudesEnCurso;
+                    }
+                });
+                opcion.append(checkbox, element('span', solicitud.materia));
+                item.append(opcion);
+            } else {
+                item.append(element('span', solicitud.materia));
+            }
+            lista.append(item);
+        }
+        bloque.append(lista);
+
+        if (seleccionandoSolicitudes) {
+            const confirmacion = element('div');
+            confirmacion.className = 'docente-materias-confirmacion';
+            botonConfirmarRetiroSolicitudes = element('button', 'Confirmar eliminación');
+            botonConfirmarRetiroSolicitudes.type = 'button';
+            botonConfirmarRetiroSolicitudes.className = 'danger primary';
+            botonConfirmarRetiroSolicitudes.disabled =
+                !solicitudesSeleccionadas.size || retiroSolicitudesEnCurso || decisionesSolicitudesEnCurso;
+            botonConfirmarRetiroSolicitudes.onclick = () => { void confirmarRetiroSolicitudes(); };
+            const descartar = element('button', 'Descartar cambios');
+            descartar.type = 'button';
+            descartar.className = 'docente-materias-descartar';
+            descartar.disabled = retiroSolicitudesEnCurso || decisionesSolicitudesEnCurso;
+            descartar.onclick = descartarSeleccionSolicitudes;
+            confirmacion.append(botonConfirmarRetiroSolicitudes, descartar);
+            bloque.append(confirmacion);
+        } else {
+            botonConfirmarRetiroSolicitudes = undefined;
+        }
+        if (decisionesSolicitudes.size) {
+            const confirmacion = element('div');
+            confirmacion.className = 'docente-materias-confirmacion';
+            const confirmar = element('button', 'Confirmar cambios');
+            confirmar.type = 'button';
+            confirmar.className = 'primary';
+            confirmar.disabled = decisionesSolicitudesEnCurso;
+            confirmar.onclick = () => { void confirmarDecisionesSolicitudes(); };
+            const descartar = element('button', 'Descartar cambios');
+            descartar.type = 'button';
+            descartar.className = 'docente-materias-descartar';
+            descartar.disabled = decisionesSolicitudesEnCurso;
+            descartar.onclick = descartarDecisionesSolicitudes;
+            confirmacion.append(confirmar, descartar);
+            bloque.append(confirmacion);
+        }
+        if (estadoSolicitudes) {
+            const estado = element('p', estadoSolicitudes);
+            estado.className = 'docente-materias-estado';
+            estado.setAttribute('role', 'status');
+            estado.setAttribute('aria-live', 'polite');
+            bloque.append(estado);
+        }
+        return bloque;
+    }
 
     function renderizarMaterias(): void {
         const bloque = element('div');
         bloque.className = 'docente-materias-bloque';
+        const titulo = element('h3', 'Materias conocidas');
         const acciones = element('div');
         acciones.className = 'docente-materias-acciones';
         const agregar = element('button', '+ Agregar materias');
         agregar.type = 'button';
-        agregar.disabled = seleccionandoMaterias || eliminacionMateriasEnCurso;
+        agregar.disabled = seleccionandoMaterias || seleccionandoSolicitudes ||
+            eliminacionMateriasEnCurso || retiroSolicitudesEnCurso;
         agregar.onclick = abrirDialogoAgregarMaterias;
         const eliminar = element('button', '- Eliminar materias');
         eliminar.type = 'button';
-        eliminar.disabled = eliminacionMateriasEnCurso || seleccionandoMaterias || !materiasActuales.length;
+        eliminar.disabled = eliminacionMateriasEnCurso || retiroSolicitudesEnCurso ||
+            seleccionandoMaterias || seleccionandoSolicitudes || !materiasActuales.length;
         eliminar.setAttribute('aria-pressed', String(seleccionandoMaterias));
         eliminar.onclick = () => {
             seleccionandoMaterias = true;
@@ -304,7 +459,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         };
         acciones.append(agregar, eliminar);
 
-        const elementos: HTMLElement[] = [acciones];
+        const elementos: HTMLElement[] = [titulo, acciones];
         if (materiasActuales.length) {
             const lista = element('ul');
             lista.className = 'docente-materias-lista';
@@ -316,7 +471,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                     const checkbox = element('input');
                     checkbox.type = 'checkbox';
                     checkbox.checked = materiasSeleccionadas.has(materia);
-                    checkbox.disabled = eliminacionMateriasEnCurso;
+                    checkbox.disabled = eliminacionMateriasEnCurso || retiroSolicitudesEnCurso;
                     checkbox.addEventListener('change', () => {
                         if (checkbox.checked) materiasSeleccionadas.add(materia);
                         else materiasSeleccionadas.delete(materia);
@@ -364,6 +519,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             elementos.push(estado);
         }
         bloque.replaceChildren(...elementos);
+        const solicitudes = renderizarSolicitudesPendientes();
+        if (solicitudes) bloque.append(solicitudes);
         panelMaterias.replaceChildren(bloque);
     }
 
@@ -372,6 +529,21 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         seleccionandoMaterias = false;
         materiasSeleccionadas.clear();
         estadoMaterias = '';
+        renderizarMaterias();
+    }
+
+    function descartarSeleccionSolicitudes(): void {
+        if (!seleccionandoSolicitudes && !solicitudesSeleccionadas.size) return;
+        seleccionandoSolicitudes = false;
+        solicitudesSeleccionadas.clear();
+        estadoSolicitudes = '';
+        renderizarMaterias();
+    }
+
+    function descartarDecisionesSolicitudes(): void {
+        if (!decisionesSolicitudes.size) return;
+        decisionesSolicitudes.clear();
+        estadoSolicitudes = '';
         renderizarMaterias();
     }
 
@@ -395,15 +567,64 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
     }
 
-    async function cargarMaterias(): Promise<void> {
-        if (materiasCargadas || materiasCargando) return;
-        materiasCargando = true;
-        panelMaterias.replaceChildren(element('p', 'Cargando materias…'));
+    async function confirmarRetiroSolicitudes(): Promise<void> {
+        if (!solicitudesSeleccionadas.size || retiroSolicitudesEnCurso) return;
+        const seleccion = [...solicitudesSeleccionadas];
+        retiroSolicitudesEnCurso = true;
+        estadoSolicitudes = 'Retirando solicitudes…';
+        renderizarMaterias();
         try {
-            const {materias} = await obtenerMateriasDocente();
-            materiasActuales = materias;
+            await retirarSolicitudesDocente(seleccion);
+            solicitudesActuales = solicitudesActuales.filter(({id}) => !solicitudesSeleccionadas.has(id));
+            solicitudesSeleccionadas.clear();
+            seleccionandoSolicitudes = false;
+            estadoSolicitudes = solicitudesActuales.some(solicitud => !solicitud.aprobada) ? 'Solicitudes retiradas.' : '';
+        } catch (error) {
+            estadoSolicitudes = error instanceof Error ? error.message : 'No se pudieron retirar las solicitudes.';
+        } finally {
+            retiroSolicitudesEnCurso = false;
             renderizarMaterias();
-            materiasCargadas = true;
+        }
+    }
+
+    async function confirmarDecisionesSolicitudes(): Promise<void> {
+        if (!decisionesSolicitudes.size || decisionesSolicitudesEnCurso) return;
+        const decisiones = new Map(decisionesSolicitudes);
+        const aceptar = [...decisiones].filter(([, decision]) => decision === 'aceptar').map(([id]) => id);
+        const rechazar = [...decisiones].filter(([, decision]) => decision === 'rechazar').map(([id]) => id);
+        decisionesSolicitudesEnCurso = true;
+        estadoSolicitudes = 'Guardando decisiones…';
+        renderizarMaterias();
+        try {
+            await guardarDecisionesSolicitudesDocente(aceptar, rechazar);
+            const aceptadas = solicitudesActuales.filter(solicitud => aceptar.includes(solicitud.id));
+            materiasActuales = [...new Set([...materiasActuales, ...aceptadas.map(({materia}) => materia)])]
+                .sort((a, b) => a.localeCompare(b, 'es'));
+            solicitudesActuales = solicitudesActuales.filter(solicitud => !decisiones.has(solicitud.id));
+            decisionesSolicitudes.clear();
+            onAprobacionesPendientes(solicitudesActuales.some(solicitud => solicitud.aprobada));
+            estadoSolicitudes = solicitudesActuales.length ? 'Decisiones guardadas.' : '';
+        } catch (error) {
+            estadoSolicitudes = error instanceof Error ? error.message : 'No se pudieron guardar las decisiones.';
+        } finally {
+            decisionesSolicitudesEnCurso = false;
+            renderizarMaterias();
+        }
+    }
+
+    async function cargarMaterias(): Promise<void> {
+        if (materiasCargando) return;
+        materiasCargando = true;
+        panelMaterias.replaceChildren(element('p', 'Cargando materias y solicitudes…'));
+        try {
+            const [{materias}, {solicitudes}] = await Promise.all([
+                obtenerMateriasDocente(),
+                obtenerSolicitudesPendientesDocente(),
+            ]);
+            materiasActuales = materias;
+            solicitudesActuales = ordenarSolicitudes(solicitudes);
+            onAprobacionesPendientes(solicitudesActuales.some(solicitud => solicitud.aprobada));
+            renderizarMaterias();
         } catch (error) {
             panelMaterias.replaceChildren(element('p',
                 error instanceof Error ? error.message : 'No se pudieron cargar las materias.'));
@@ -433,6 +654,15 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         descartar.type = 'button';
         descartar.className = 'docente-materias-descartar';
         acciones.append(confirmar, descartar);
+        const solicitar = element('button', 'Solicitar nueva materia');
+        solicitar.type = 'button';
+        const pregunta = element('div', '¿No encontraste la que buscas?');
+        const enlaceSolicitud = element('div');
+        enlaceSolicitud.className = 'docente-materias-dialog-solicitar';
+        enlaceSolicitud.append(pregunta, solicitar);
+        const pie = element('div');
+        pie.className = 'docente-materias-dialog-pie';
+        pie.append(enlaceSolicitud, acciones);
 
         let guardando = false;
         let selector: ReturnType<typeof crearSelectorMaterias> | undefined;
@@ -447,11 +677,16 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         });
         confirmar.onclick = () => { void guardar(); };
         descartar.onclick = () => cerrar();
+        solicitar.onclick = () => {
+            const busquedaInicial = selector?.busquedaActual() ?? '';
+            cerrar();
+            abrirDialogoSolicitarMaterias(busquedaInicial);
+        };
         dialog.addEventListener('cancel', event => {
             if (guardando) event.preventDefault();
         });
         dialog.addEventListener('close', () => dialog.remove());
-        dialog.append(titulo, selector.elemento, estado, acciones);
+        dialog.append(titulo, selector.elemento, estado, pie);
         document.body.append(dialog);
         dialog.showModal();
         selector.mostrar();
@@ -468,6 +703,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             guardando = true;
             confirmar.disabled = true;
             descartar.disabled = true;
+            solicitar.disabled = true;
             estado.textContent = 'Agregando materias…';
             try {
                 await agregarMateriasDocente(seleccionadas);
@@ -481,6 +717,91 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             } finally {
                 guardando = false;
                 confirmar.disabled = !selector.elegidas().length;
+                descartar.disabled = false;
+                solicitar.disabled = false;
+            }
+        }
+    }
+
+    function abrirDialogoSolicitarMaterias(busquedaInicial: string): void {
+        const dialog = element('dialog');
+        dialog.className = 'docente-materias-dialog';
+        const titulo = element('h2', 'Solicitar materias');
+        titulo.id = 'docente-solicitar-materias-titulo';
+        dialog.setAttribute('aria-labelledby', titulo.id);
+        const descripcion = element('p', 'Podes crear una nueva solicitud de materia o adherirte a un pedido ya existente');
+        descripcion.className = 'docente-materias-dialog-descripcion';
+
+        const estado = element('p');
+        estado.className = 'docente-materias-dialog-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        const acciones = element('div');
+        acciones.className = 'docente-materias-dialog-acciones';
+        const confirmar = element('button', 'Solicitar materias');
+        confirmar.type = 'button';
+        confirmar.className = 'primary';
+        confirmar.disabled = true;
+        const descartar = element('button', 'Descartar cambios');
+        descartar.type = 'button';
+        descartar.className = 'docente-materias-descartar';
+        acciones.append(confirmar, descartar);
+
+        let guardando = false;
+        let selector: ReturnType<typeof crearSelectorSolicitudes> | undefined;
+        selector = crearSelectorSolicitudes(async q => {
+            const resultado = await obtenerSolicitudesDisponiblesDocente(q);
+            return resultado.solicitudes;
+        }, busquedaInicial, () => {
+            if (!selector) return;
+            const seleccion = selector.elegidas();
+            confirmar.disabled = guardando || (!seleccion.ids.length && !seleccion.nuevaMateria);
+            estado.textContent = '';
+        });
+        confirmar.onclick = () => { void guardar(); };
+        descartar.onclick = () => cerrar();
+        dialog.addEventListener('cancel', event => {
+            if (guardando) event.preventDefault();
+        });
+        dialog.addEventListener('close', () => {
+            selector?.cancelar();
+            dialog.remove();
+        });
+        dialog.append(titulo, descripcion, selector.elemento, estado, acciones);
+        document.body.append(dialog);
+        dialog.showModal();
+
+        function cerrar(): void {
+            if (dialog.open) dialog.close();
+            dialog.remove();
+        }
+
+        async function guardar(): Promise<void> {
+            if (!selector || guardando) return;
+            const seleccion = selector.elegidas();
+            if (!seleccion.ids.length && !seleccion.nuevaMateria) return;
+            guardando = true;
+            confirmar.disabled = true;
+            descartar.disabled = true;
+            selector.bloquear(true);
+            estado.textContent = 'Enviando solicitudes…';
+            try {
+                const resultado = await solicitarMateriasDocente(seleccion.ids, seleccion.nuevaMateria);
+                const solicitudesPorId = new Map(solicitudesActuales.map(solicitud => [solicitud.id, solicitud]));
+                for (const solicitud of resultado.solicitudes) solicitudesPorId.set(solicitud.id, solicitud);
+                solicitudesActuales = ordenarSolicitudes([...solicitudesPorId.values()]);
+                estadoSolicitudes = 'Solicitudes enviadas.';
+                renderizarMaterias();
+                cerrar();
+            } catch (error) {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudieron enviar las solicitudes.';
+            } finally {
+                guardando = false;
+                if (selector) {
+                    selector.bloquear(false);
+                    const seleccion = selector.elegidas();
+                    confirmar.disabled = !seleccion.ids.length && !seleccion.nuevaMateria;
+                }
                 descartar.disabled = false;
             }
         }
@@ -605,7 +926,11 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (name === 'materias') void cargarMaterias();
     };
     async function seleccionarPestanaConfiguracion(name: ConfigTab): Promise<void> {
-        if (name !== pestanaActual && !await puedeAbandonarBorrador()) return;
+        if (name === pestanaActual) {
+            navigation.activate('configuracion');
+            return;
+        }
+        if (!await puedeAbandonarBorrador()) return;
         navigation.activate('configuracion');
         showConfigTab(name);
     }
@@ -630,4 +955,43 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
 
     navigation.sections('Menú docente', sections, name => { void showSection(name); });
     void showSection('clases');
+    return async () => {
+        await showSection('configuracion');
+        if (seccionActual === 'configuracion') await seleccionarPestanaConfiguracion('materias');
+    };
+}
+
+/** Las notificaciones del docente: avisa que tiene solicitudes de materias aprobadas para confirmar.
+    "Ver" lo lleva a Configuración, donde se confirman o rechazan. */
+export function notificacionesDocente(campanita: Campanita, abrirSolicitudesAprobadas: () => Promise<void>) {
+    let hayAprobadas = false;
+    const fuente: FuenteNotificaciones = {
+        async cargar() {
+            const {solicitudes} = await obtenerSolicitudesPendientesDocente();
+            hayAprobadas = solicitudes.some(solicitud => solicitud.aprobada);
+        },
+        hayNovedades: () => hayAprobadas,
+        secciones() {
+            if (!hayAprobadas) return [];
+            const notificacion = element('div');
+            notificacion.className = 'notification-item';
+            notificacion.append(element('span', 'Tenes solicitudes de materias aprobadas'));
+            const ver = element('button', 'Ver');
+            ver.type = 'button';
+            ver.onclick = () => {
+                campanita.cerrar();
+                void abrirSolicitudesAprobadas();
+            };
+            notificacion.append(ver);
+            return [notificacion];
+        },
+    };
+    return {
+        fuente,
+        /** Lo avisa Configuración cuando el docente confirma o rechaza solicitudes. */
+        aprobacionesPendientes(hay: boolean): void {
+            hayAprobadas = hay;
+            campanita.refrescar();
+        },
+    };
 }

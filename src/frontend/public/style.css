@@ -140,6 +140,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .dialog-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid var(--divider); padding-bottom: 8px; }
 .close-btn { background: transparent; border: none; font-size: 1.1rem; color: var(--text-muted); padding: 2px 8px; cursor: pointer; border-radius: 4px; line-height: 1; }
 .close-btn:hover { background: var(--hover); color: var(--text); }
+#notifications-dialog .dialog-header h2 { margin: 0; }
+#notifications-dialog .dialog-header .close-btn { margin-left: auto; flex: none; }
 .field { margin: 12px 0; }
 .field > input, .field > select { width: 100%; margin-top: 4px; }
 .field-label { display: block; font-weight: 600; }
@@ -221,7 +223,7 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 #open-tables { min-width: 44px; }
 .notification-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 8px; }
 .notification-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.notification-toggle.has-notifications { background: #f7a619; border-color: #f7a619; }
+.notification-toggle.has-notifications { background: var(--class-confirmed); border-color: var(--class-confirmed); }
 .notification-list { list-style: none; margin: 0; padding: 0; }
 .notification-list > li { padding: 10px 0; }
 .notification-list > li + li { border-top: 1px solid var(--divider); }
@@ -235,6 +237,8 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .notification-response { text-align: left; }
 .notification-dialog h3 { margin: 12px 0 4px; font-size: 1rem; }
 .notification-dialog { width: min(600px, calc(100% - 32px)); }
+.notification-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.notification-item > span { text-align: left; }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
@@ -291,6 +295,8 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-datos-personales-acciones { display: flex; justify-content: center; margin-top: 4px; }
 .docente-perfil-estado { margin: 8px 0; }
 .docente-materias-bloque { width: min(40vw, 480px); max-width: 100%; margin: 0 auto; }
+.docente-materias-bloque > h3, .docente-solicitudes-bloque > h3 { margin: 0 0 8px; text-align: left; font-weight: 700; }
+.docente-solicitudes-bloque { margin-top: 24px; }
 .docente-materias-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
 .docente-materias-lista { width: 100%; max-height: min(50vh, 360px); overflow-y: auto; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
 .docente-materias-lista > li { padding: 8px 12px; text-align: center; }
@@ -298,6 +304,13 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-materias-lista > li > label { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; cursor: pointer; }
 .docente-materias-lista > li > label > input { justify-self: start; }
 .docente-materias-lista > li > label > span { grid-column: 2; text-align: center; }
+.docente-solicitud-aprobada { display: flex; align-items: center; gap: 8px; text-align: left !important; font-weight: 700; }
+.docente-solicitud-nueva { flex: 0 0 auto; }
+.docente-solicitud-materia { flex: 1; text-align: center; }
+.docente-solicitud-decisiones { display: flex; flex: 0 0 auto; gap: 4px; }
+.docente-solicitud-decision { min-width: 36px; padding: 4px 8px; }
+.docente-solicitud-decision[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent-text); }
+.docente-solicitud-decision.rechazar[aria-pressed=true] { background: var(--danger-soft); border-color: var(--danger-soft-border); color: var(--danger-text); }
 .docente-materias-lista input[type=checkbox] { width: auto; margin: 0; }
 .docente-materias-confirmacion { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .docente-materias-descartar { background: var(--surface-alt); }
@@ -306,9 +319,12 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-materias-vacio { text-align: center; }
 .docente-materias-dialog { width: min(920px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; }
 .docente-materias-dialog > h2 { margin-top: 0; }
+.docente-materias-dialog-descripcion { margin: 0 0 12px; color: var(--text-muted); }
 .docente-materias-dialog .materias-lista { max-height: min(52vh, 480px); }
 .docente-materias-dialog-estado { margin: 8px 0; }
-.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.docente-materias-dialog-pie { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 16px; }
+.docente-materias-dialog-solicitar { display: flex; align-items: center; gap: 8px; }
+.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
 .docente-horarios-bloque { width: fit-content; max-width: 100%; margin: 0 auto; }
 .docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
 .docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
@@ -331,6 +347,8 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
     .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
     .docente-materias-bloque { width: min(100%, 480px); }
     .docente-materias-dialog { width: calc(100% - 16px); padding: 16px; }
+    .docente-materias-dialog-pie { flex-direction: column; align-items: stretch; }
+    .docente-materias-dialog-solicitar, .docente-materias-dialog-acciones { flex-wrap: wrap; }
     .docente-horarios { flex-direction: column; align-items: stretch; }
     .docente-horarios-grilla { flex: 0 1 auto; }
     .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }

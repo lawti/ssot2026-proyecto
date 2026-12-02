@@ -105,6 +105,7 @@ export function crearSelectorMaterias(
     return {
         elemento,
         elegidas: () => [...elegidas],
+        busquedaActual: () => busqueda.value,
         // el catálogo se pide la primera vez que se muestra el paso
         mostrar: () => { if (!catalogo) void actualizar(); },
     };
