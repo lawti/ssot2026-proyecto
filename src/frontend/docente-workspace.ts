@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, decidirParticipanteDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, decidirParticipanteDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente, obtenerSolicitudesClasesDocente, responderSolicitudClaseDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {confirmAction} from './confirm.js';
@@ -71,6 +71,17 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     const clases = element('section');
     clases.className = 'docente-view';
     clases.append(element('h2', 'Clases'));
+    const listadoClases = element('div');
+    listadoClases.className = 'docente-clases';
+    listadoClases.setAttribute('aria-live', 'polite');
+    const solicitudesDeClases = element('section');
+    solicitudesDeClases.className = 'docente-clases-solicitudes';
+    solicitudesDeClases.append(element('h2', 'Solicitudes de clases'));
+    const listadoSolicitudesClases = element('div');
+    listadoSolicitudesClases.className = 'docente-clases';
+    listadoSolicitudesClases.setAttribute('aria-live', 'polite');
+    solicitudesDeClases.append(listadoSolicitudesClases);
+    clases.append(listadoClases, solicitudesDeClases);
 
     const configuracion = element('section');
     configuracion.className = 'docente-view';
@@ -102,11 +113,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     const panelDatosPersonales = configTabElements.find(({id}) => id === 'datos-personales')!.panel;
     const panelHorarios = configTabElements.find(({id}) => id === 'horarios')!.panel;
     const panelMaterias = configTabElements.find(({id}) => id === 'materias')!.panel;
-    const listadoClases = element('div');
-    listadoClases.className = 'docente-clases';
-    listadoClases.setAttribute('aria-live', 'polite');
-    clases.append(listadoClases);
     let clasesActuales: DocenteClase[] = [];
+    let solicitudesClasesActuales: DocenteClase[] = [];
     let clasesCargadas = false;
     let clasesCargando = false;
 
@@ -152,14 +160,14 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         return {dialog, contenido, estado};
     }
 
-    function renderizarParticipantes(clase: DocenteClase): HTMLElement {
+    function renderizarParticipantes(clase: DocenteClase, solicitud = false): HTMLElement {
         const lista = element('ul');
         lista.className = 'docente-clases-participantes-lista';
         for (const participante of clase.participantes) {
             const item = element('li');
             const nombre = element('span', nombreParticipante(participante));
             item.append(nombre);
-            if (participante.estado === 'pendiente') {
+            if (participante.estado === 'pendiente' && !solicitud) {
                 const acciones = element('div');
                 acciones.className = 'docente-clases-participante-acciones';
                 const aceptar = element('button', '✓');
@@ -210,9 +218,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             return horarios;
         }
         for (const horario of clase.horarios) {
-            const bloque = element('section');
-            bloque.className = 'docente-clases-horario';
-            bloque.append(element('p', textoHorario(horario)));
+            horarios.append(element('p', textoHorario(horario)));
             if (horario.cancelaciones.length) {
                 const encabezado = element('p');
                 encabezado.append(element('strong', 'Cancelaciones puntuales'));
@@ -221,9 +227,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                 for (const cancelacion of horario.cancelaciones) {
                     lista.append(element('li', `${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
                 }
-                bloque.append(encabezado, lista);
+                horarios.append(encabezado, lista);
             }
-            horarios.append(bloque);
         }
         return horarios;
     }
@@ -328,27 +333,64 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         contenido.append(formulario);
     }
 
-    function renderizarClases(): void {
-        if (!clasesActuales.length) {
-            listadoClases.replaceChildren(element('p', 'No tenés clases aceptadas.'));
-            return;
-        }
+    function abrirDialogoRechazarSolicitud(clase: DocenteClase): void {
+        const {dialog, contenido, estado} = crearDialogo(
+            `Rechazar solicitud de ${clase.materia}`, 'docente-clases-rechazo-dialog',
+        );
+        const formulario = element('form');
+        formulario.append(element('p', 'Podés indicar un motivo para rechazar esta solicitud.'));
+        const motivoLabel = element('label', 'Motivo del rechazo (opcional)');
+        motivoLabel.className = 'field';
+        const motivo = element('textarea');
+        motivo.maxLength = 200;
+        motivo.rows = 3;
+        motivoLabel.append(motivo);
+        const acciones = element('div');
+        acciones.className = 'docente-clases-dialog-acciones';
+        const cancelar = element('button', 'Volver');
+        cancelar.type = 'button';
+        cancelar.onclick = () => dialog.close();
+        const rechazar = element('button', 'Rechazar');
+        rechazar.type = 'submit';
+        rechazar.className = 'danger primary';
+        acciones.append(cancelar, rechazar);
+        formulario.append(motivoLabel, acciones);
+        formulario.onsubmit = event => {
+            event.preventDefault();
+            cancelar.disabled = true;
+            rechazar.disabled = true;
+            estado.textContent = 'Rechazando solicitud…';
+            void responderSolicitudClaseDocente(clase.id, 'rechazar', motivo.value.trim() || null).then(async () => {
+                await cargarClases(true);
+                dialog.close();
+            }).catch(error => {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudo rechazar la solicitud.';
+                cancelar.disabled = false;
+                rechazar.disabled = false;
+            });
+        };
+        contenido.append(formulario);
+    }
+
+    function crearTablaClases(filasClases: DocenteClase[], esSolicitud: boolean): HTMLElement {
         const scroll = element('div');
         scroll.className = 'docente-clases-scroll';
         const tabla = element('table');
         const encabezado = element('thead');
         const filaEncabezado = element('tr');
-        for (const texto of ['Materia', 'Participantes', 'Horarios', 'Modalidad', 'Cancelaciones']) {
+        const encabezados = ['Materia', 'Participantes', 'Horarios', 'Modalidad',
+            esSolicitud ? 'Aceptar/Rechazar' : 'Cancelaciones'];
+        for (const texto of encabezados) {
             filaEncabezado.append(element('th', texto));
         }
         encabezado.append(filaEncabezado);
         const cuerpo = element('tbody');
-        for (const clase of clasesActuales) {
+        for (const clase of filasClases) {
             const fila = element('tr');
             fila.append(element('td', clase.materia));
 
             const participantes = element('td');
-            participantes.append(renderizarParticipantes(clase));
+            participantes.append(renderizarParticipantes(clase, esSolicitud));
             fila.append(participantes);
 
             const horarios = element('td');
@@ -374,36 +416,85 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             }
             fila.append(modalidad);
 
-            const herramientas = element('td');
-            herramientas.className = 'docente-clases-herramientas';
-            const puntual = element('button', 'Cancelación puntual');
-            puntual.type = 'button';
-            puntual.disabled = !clase.horarios.length;
-            puntual.onclick = () => abrirDialogoCancelacionPuntual(clase);
-            const cancelar = element('button', 'Cancelar clase');
-            cancelar.type = 'button';
-            cancelar.className = 'danger';
-            cancelar.onclick = () => abrirDialogoCancelarClase(clase);
-            herramientas.append(puntual, cancelar);
-            fila.append(herramientas);
+            if (esSolicitud) {
+                const decisiones = element('td');
+                decisiones.className = 'docente-clases-solicitud-acciones';
+                const aceptar = element('button', 'Aceptar');
+                aceptar.type = 'button';
+                aceptar.className = 'primary';
+                const rechazar = element('button', 'Rechazar');
+                rechazar.type = 'button';
+                rechazar.className = 'danger primary';
+                const estado = element('span');
+                estado.className = 'docente-clases-solicitud-estado';
+                estado.setAttribute('role', 'status');
+                estado.hidden = true;
+                aceptar.onclick = () => {
+                    aceptar.disabled = true;
+                    rechazar.disabled = true;
+                    estado.textContent = 'Aceptando solicitud…';
+                    estado.hidden = false;
+                    void responderSolicitudClaseDocente(clase.id, 'aceptar').then(() => cargarClases(true)).catch(error => {
+                        aceptar.disabled = false;
+                        rechazar.disabled = false;
+                        estado.textContent = error instanceof Error ? error.message : 'No se pudo aceptar la solicitud.';
+                    });
+                };
+                rechazar.onclick = () => abrirDialogoRechazarSolicitud(clase);
+                decisiones.append(aceptar, rechazar, estado);
+                fila.append(decisiones);
+            } else {
+                const herramientas = element('td');
+                herramientas.className = 'docente-clases-herramientas';
+                const puntual = element('button', 'Cancelación puntual');
+                puntual.type = 'button';
+                puntual.disabled = !clase.horarios.length;
+                puntual.onclick = () => abrirDialogoCancelacionPuntual(clase);
+                const cancelar = element('button', 'Cancelar clase');
+                cancelar.type = 'button';
+                cancelar.className = 'danger';
+                cancelar.onclick = () => abrirDialogoCancelarClase(clase);
+                herramientas.append(puntual, cancelar);
+                fila.append(herramientas);
+            }
             cuerpo.append(fila);
         }
         tabla.append(encabezado, cuerpo);
         scroll.append(tabla);
-        listadoClases.replaceChildren(scroll);
+        return scroll;
+    }
+
+    function renderizarClases(): void {
+        listadoClases.replaceChildren(...clasesActuales.length
+            ? [crearTablaClases(clasesActuales, false)]
+            : [element('p', 'No tenés clases aceptadas.')]);
+    }
+
+    function renderizarSolicitudesClases(): void {
+        listadoSolicitudesClases.replaceChildren(...solicitudesClasesActuales.length
+            ? [crearTablaClases(solicitudesClasesActuales, true)]
+            : [element('p', 'No hay solicitudes de clases pendientes.')]);
     }
 
     async function cargarClases(forzar = false): Promise<void> {
         if (clasesCargando || (clasesCargadas && !forzar)) return;
         clasesCargando = true;
         listadoClases.replaceChildren(element('p', 'Cargando clases…'));
+        listadoSolicitudesClases.replaceChildren(element('p', 'Cargando solicitudes de clases…'));
         try {
-            clasesActuales = await obtenerClasesDocente();
+            const [aceptadas, solicitudes] = await Promise.all([
+                obtenerClasesDocente(),
+                obtenerSolicitudesClasesDocente(),
+            ]);
+            clasesActuales = aceptadas;
+            solicitudesClasesActuales = solicitudes;
             clasesCargadas = true;
             renderizarClases();
+            renderizarSolicitudesClases();
         } catch (error) {
-            listadoClases.replaceChildren(element('p',
-                error instanceof Error ? error.message : 'No se pudieron cargar las clases.'));
+            const mensaje = error instanceof Error ? error.message : 'No se pudieron cargar las clases.';
+            listadoClases.replaceChildren(element('p', mensaje));
+            listadoSolicitudesClases.replaceChildren(element('p', mensaje));
         } finally {
             clasesCargando = false;
         }

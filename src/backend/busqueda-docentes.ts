@@ -577,7 +577,9 @@ export function registerDocenteSearchApi(
             const docente = await validarDisponibilidadReserva(client, reserva);
 
             // la clase la valida el SSOT (tipos y ubicacionSegunModalidad), con problemas por campo
-            const clase = await prepareEntityWrite(claseEntity, {...reserva.clase, docente: docente.id, estado: 'pendiente'}, 'create');
+            const clase = await prepareEntityWrite(claseEntity, {
+                ...reserva.clase, docente: docente.id, estado: 'pendiente', motivo_cancelacion: null,
+            }, 'create');
             if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const oferta = await client.query(
                 `SELECT 1 FROM ${dictados.table} WHERE ${dictados.column('docente')} = $1 ` +

@@ -46,7 +46,7 @@ function leerHora(value: unknown): string {
 }
 
 function leerMotivo(value: unknown, nullable = false): string | null {
-    if (nullable && (value === null || value === '')) return null;
+    if (nullable && (value === null || (typeof value === 'string' && !value.trim()))) return null;
     if (typeof value !== 'string' || !value.trim() || value.trim().length > 200) {
         throw new ApiFailure(400, 'El motivo debe tener entre 1 y 200 caracteres.');
     }
@@ -64,6 +64,80 @@ function claveRegla(clase: string, fechaInicio: string, horaInicio: string): str
     return `${clase}\u0000${fechaInicio}\u0000${horaInicio.slice(0, 8)}`;
 }
 
+async function listarClases(
+    pool: Pick<Pool, 'query'>, docente: string, estado: 'aceptada' | 'pendiente',
+): Promise<DocenteClase[]> {
+    const {rows: filasClases} = await pool.query<ClaseRow>(
+        `SELECT ${clases.column('id')} AS id, ${clases.column('materia')} AS materia, ` +
+        `${clases.column('presencial')} AS presencial, ${clases.column('ubicacion')} AS ubicacion, ` +
+        `${clases.column('motivo_cancelacion')} AS "motivoCancelacion" FROM ${clases.table} ` +
+        `WHERE ${clases.column('docente')} = $1 AND ${clases.column('estado')} = $2 ` +
+        `ORDER BY ${clases.column('materia')}, ${clases.column('id')}`,
+        [docente, estado],
+    );
+    if (!filasClases.length) return [];
+
+    const ids = filasClases.map(clase => clase.id);
+    const [filasParticipantes, filasReglas, filasCancelaciones] = await Promise.all([
+        pool.query<ParticipanteRow>(
+            `SELECT participante.${participantes.column('clase')} AS clase, ` +
+            `participante.${participantes.column('alumno')} AS alumno, usuario.${usuarios.column('nombre')} AS nombre, ` +
+            `usuario.${usuarios.column('apellido')} AS apellido, participante.${participantes.column('estado')} AS estado ` +
+            `FROM ${participantes.table} AS participante ` +
+            `JOIN ${alumnos.table} AS alumno ON ${participantes.joinFk('alumno', 'participante', 'alumno')} ` +
+            `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
+            `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
+            `AND participante.${participantes.column('estado')} IN ('aceptado', 'pendiente') ` +
+            `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
+            [ids],
+        ),
+        pool.query<ReglaRow>(
+            `SELECT ${reglas.column('clase')} AS clase, ${reglas.column('fecha_inicio')}::text AS "fechaInicio", ` +
+            `${reglas.column('hora_inicio')}::text AS "horaInicio", ${reglas.column('hora_fin')}::text AS "horaFin", ` +
+            `${reglas.column('intervalo')} AS intervalo, ${reglas.column('repeticiones')} AS repeticiones ` +
+            `FROM ${reglas.table} WHERE ${reglas.column('clase')} = ANY($1::text[]) ` +
+            `ORDER BY ${reglas.column('fecha_inicio')}, ${reglas.column('hora_inicio')}`,
+            [ids],
+        ),
+        pool.query<CancelacionRow>(
+            `SELECT ${cancelaciones.column('clase')} AS clase, ` +
+            `${cancelaciones.column('fecha_inicio')}::text AS "fechaInicio", ` +
+            `${cancelaciones.column('hora_inicio')}::text AS "horaInicio", ` +
+            `${cancelaciones.column('fecha')}::text AS fecha, ${cancelaciones.column('motivo')} AS motivo ` +
+            `FROM ${cancelaciones.table} WHERE ${cancelaciones.column('clase')} = ANY($1::text[]) ` +
+            `ORDER BY ${cancelaciones.column('fecha')}`,
+            [ids],
+        ),
+    ]);
+    const participantesPorClase = new Map<string, DocenteClaseParticipante[]>();
+    for (const {clase, ...participante} of filasParticipantes.rows) {
+        const lista = participantesPorClase.get(clase) ?? [];
+        lista.push(participante);
+        participantesPorClase.set(clase, lista);
+    }
+    const cancelacionesPorRegla = new Map<string, {fecha: string; motivo: string}[]>();
+    for (const {clase, fechaInicio, horaInicio, fecha, motivo} of filasCancelaciones.rows) {
+        const key = claveRegla(clase, fechaInicio, horaInicio);
+        const lista = cancelacionesPorRegla.get(key) ?? [];
+        lista.push({fecha, motivo});
+        cancelacionesPorRegla.set(key, lista);
+    }
+    const horariosPorClase = new Map<string, DocenteClaseHorario[]>();
+    for (const {clase, ...regla} of filasReglas.rows) {
+        const lista = horariosPorClase.get(clase) ?? [];
+        lista.push({
+            ...regla,
+            cancelaciones: cancelacionesPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
+        });
+        horariosPorClase.set(clase, lista);
+    }
+    return filasClases.map(clase => ({
+        ...clase,
+        participantes: participantesPorClase.get(clase.id) ?? [],
+        horarios: horariosPorClase.get(clase.id) ?? [],
+    }));
+}
+
 export function registerDocenteClassesApi(
     app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication,
     publish: (name: EntityName) => void = () => {},
@@ -73,80 +147,58 @@ export function registerDocenteClassesApi(
     router.use(express.json({limit: '8kb'}));
 
     router.get('/', async (_req, res) => {
-        const docente = principal(res).id;
-        const {rows: filasClases} = await pool.query<ClaseRow>(
-            `SELECT ${clases.column('id')} AS id, ${clases.column('materia')} AS materia, ` +
-            `${clases.column('presencial')} AS presencial, ${clases.column('ubicacion')} AS ubicacion, ` +
-            `${clases.column('motivo_cancelacion')} AS "motivoCancelacion" FROM ${clases.table} ` +
-            `WHERE ${clases.column('docente')} = $1 AND ${clases.column('estado')} = 'aceptada' ` +
-            `ORDER BY ${clases.column('materia')}, ${clases.column('id')}`,
-            [docente],
-        );
-        if (!filasClases.length) {
-            res.json({clases: []} satisfies DocenteClasesResponse);
-            return;
-        }
+        res.json({clases: await listarClases(pool, principal(res).id, 'aceptada')} satisfies DocenteClasesResponse);
+    });
 
-        const ids = filasClases.map(clase => clase.id);
-        const [filasParticipantes, filasReglas, filasCancelaciones] = await Promise.all([
-            pool.query<ParticipanteRow>(
-                `SELECT participante.${participantes.column('clase')} AS clase, ` +
-                `participante.${participantes.column('alumno')} AS alumno, usuario.${usuarios.column('nombre')} AS nombre, ` +
-                `usuario.${usuarios.column('apellido')} AS apellido, participante.${participantes.column('estado')} AS estado ` +
-                `FROM ${participantes.table} AS participante ` +
-                `JOIN ${alumnos.table} AS alumno ON ${participantes.joinFk('alumno', 'participante', 'alumno')} ` +
-                `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
-                `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
-                `AND participante.${participantes.column('estado')} IN ('aceptado', 'pendiente') ` +
-                `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
-                [ids],
-            ),
-            pool.query<ReglaRow>(
-                `SELECT ${reglas.column('clase')} AS clase, ${reglas.column('fecha_inicio')}::text AS "fechaInicio", ` +
-                `${reglas.column('hora_inicio')}::text AS "horaInicio", ${reglas.column('hora_fin')}::text AS "horaFin", ` +
-                `${reglas.column('intervalo')} AS intervalo, ${reglas.column('repeticiones')} AS repeticiones ` +
-                `FROM ${reglas.table} WHERE ${reglas.column('clase')} = ANY($1::text[]) ` +
-                `ORDER BY ${reglas.column('fecha_inicio')}, ${reglas.column('hora_inicio')}`,
-                [ids],
-            ),
-            pool.query<CancelacionRow>(
-                `SELECT ${cancelaciones.column('clase')} AS clase, ` +
-                `${cancelaciones.column('fecha_inicio')}::text AS "fechaInicio", ` +
-                `${cancelaciones.column('hora_inicio')}::text AS "horaInicio", ` +
-                `${cancelaciones.column('fecha')}::text AS fecha, ${cancelaciones.column('motivo')} AS motivo ` +
-                `FROM ${cancelaciones.table} WHERE ${cancelaciones.column('clase')} = ANY($1::text[]) ` +
-                `ORDER BY ${cancelaciones.column('fecha')}`,
-                [ids],
-            ),
-        ]);
-        const participantesPorClase = new Map<string, DocenteClaseParticipante[]>();
-        for (const {clase, ...participante} of filasParticipantes.rows) {
-            const lista = participantesPorClase.get(clase) ?? [];
-            lista.push(participante);
-            participantesPorClase.set(clase, lista);
+    router.get('/solicitudes', async (_req, res) => {
+        res.json({clases: await listarClases(pool, principal(res).id, 'pendiente')} satisfies DocenteClasesResponse);
+    });
+
+    router.put('/solicitudes/:clase', async (req, res) => {
+        const clase = leerId(req.params['clase'], 'clase');
+        const body = readObject(req.body, ['decision'], ['motivo']);
+        if (body['decision'] !== 'aceptar' && body['decision'] !== 'rechazar') {
+            throw new ApiFailure(400, 'La decisión de la solicitud es inválida.');
         }
-        const cancelacionesPorRegla = new Map<string, {fecha: string; motivo: string}[]>();
-        for (const {clase, fechaInicio, horaInicio, fecha, motivo} of filasCancelaciones.rows) {
-            const key = claveRegla(clase, fechaInicio, horaInicio);
-            const lista = cancelacionesPorRegla.get(key) ?? [];
-            lista.push({fecha, motivo});
-            cancelacionesPorRegla.set(key, lista);
+        const motivo = body['motivo'] === undefined ? null : leerMotivo(body['motivo'], true);
+        if (body['decision'] === 'aceptar' && motivo !== null) {
+            throw new ApiFailure(400, 'No se puede indicar un motivo al aceptar una solicitud.');
         }
-        const horariosPorClase = new Map<string, DocenteClaseHorario[]>();
-        for (const {clase, ...regla} of filasReglas.rows) {
-            const lista = horariosPorClase.get(clase) ?? [];
-            lista.push({
-                ...regla,
-                cancelaciones: cancelacionesPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
-            });
-            horariosPorClase.set(clase, lista);
+        const decision = body['decision'] === 'aceptar' ? 'aceptada' : 'rechazada';
+        const docente = principal(res).id;
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const result = await client.query(
+                `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
+                `${clases.column('motivo_cancelacion')} = $2 ` +
+                `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
+                `AND ${clases.column('estado')} = 'pendiente'`,
+                [decision, body['decision'] === 'rechazar' ? motivo : null, clase, docente],
+            );
+            if (result.rowCount !== 1) {
+                throw new ApiFailure(409, 'La solicitud ya no está pendiente o no pertenece a tu perfil.');
+            }
+            if (body['decision'] === 'aceptar') {
+                await client.query(
+                    `UPDATE ${participantes.table} SET ${participantes.column('estado')} = 'aceptado' ` +
+                    `WHERE ${participantes.column('clase')} = $1 AND ${participantes.column('estado')} = 'pendiente'`,
+                    [clase],
+                );
+            }
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
         }
-        const clasesDocente: DocenteClase[] = filasClases.map(clase => ({
-            ...clase,
-            participantes: participantesPorClase.get(clase.id) ?? [],
-            horarios: horariosPorClase.get(clase.id) ?? [],
-        }));
-        res.json({clases: clasesDocente} satisfies DocenteClasesResponse);
+        publish('clases');
+        if (decision === 'aceptada') publish('participantes');
+        res.sendStatus(204);
     });
 
     router.put('/:clase/participantes/:alumno', async (req, res) => {

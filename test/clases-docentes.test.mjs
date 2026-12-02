@@ -26,10 +26,10 @@ async function startApi(t, queryHandler, connect = async () => { throw new Error
 }
 
 test('teacher class listing joins active participants, recurring schedules, and cancellations', async t => {
-    const base = await startApi(t, async sql => {
+    const base = await startApi(t, async (sql, values) => {
         if (sql.includes('FROM "ssot"."clases"')) {
-            assert.match(sql, /"docente" = \$1/);
-            assert.match(sql, /"estado" = 'aceptada'/);
+            assert.match(sql, /"docente" = \$1 AND "estado" = \$2/);
+            assert.deepEqual(values, ['docente-1', 'aceptada']);
             return {rows: [{id: 'c1', materia: 'Álgebra', presencial: false, ubicacion: 'https://meet.example/class', motivoCancelacion: null}]};
         }
         if (sql.includes('FROM "ssot"."participantes" AS participante')) {
@@ -56,6 +56,87 @@ test('teacher class listing joins active participants, recurring schedules, and 
             }],
         }],
     });
+});
+
+test('teacher requests list contains only pending classes owned by that teacher', async t => {
+    const base = await startApi(t, async (sql, values) => {
+        assert.match(sql, /"docente" = \$1 AND "estado" = \$2/);
+        assert.deepEqual(values, ['docente-1', 'pendiente']);
+        return {rows: []};
+    });
+    const response = await fetch(`${base.base}/solicitudes`, {headers: base.headers});
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {clases: []});
+});
+
+test('accepting a class request accepts every pending participant in the same transaction', async t => {
+    const operations = [];
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
+        query: async (sql, values) => {
+            operations.push({sql, values});
+            if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
+            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            if (sql.includes('UPDATE "ssot"."participantes"')) return {rows: [], rowCount: 2};
+            throw new Error(`Unexpected transaction query: ${sql}`);
+        },
+        release() {},
+    }));
+    const response = await fetch(`${base.base}/solicitudes/c1`, {
+        method: 'PUT', headers: base.headers,
+        body: JSON.stringify({decision: 'aceptar', motivo: null}),
+    });
+    assert.equal(response.status, 204);
+    assert.equal(operations[0].sql, 'BEGIN');
+    assert.match(operations[1].sql, /"estado" = \$1/);
+    assert.match(operations[1].sql, /"motivo_cancelacion" = \$2/);
+    assert.match(operations[1].sql, /"estado" = 'pendiente'/);
+    assert.deepEqual(operations[1].values, ['aceptada', null, 'c1', 'docente-1']);
+    assert.match(operations[2].sql, /"estado" = 'aceptado'/);
+    assert.match(operations[2].sql, /"estado" = 'pendiente'/);
+    assert.deepEqual(operations[2].values, ['c1']);
+    assert.equal(operations[3].sql, 'COMMIT');
+});
+
+test('rejecting a class request stores an optional reason in motivo_cancelacion', async t => {
+    const operations = [];
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
+        query: async (sql, values) => {
+            operations.push({sql, values});
+            if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
+            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            throw new Error(`Unexpected transaction query: ${sql}`);
+        },
+        release() {},
+    }));
+    const response = await fetch(`${base.base}/solicitudes/c1`, {
+        method: 'PUT', headers: base.headers,
+        body: JSON.stringify({decision: 'rechazar', motivo: 'No tengo disponibilidad'}),
+    });
+    assert.equal(response.status, 204);
+    assert.deepEqual(operations[1].values, ['rechazada', 'No tengo disponibilidad', 'c1', 'docente-1']);
+    assert.equal(operations.length, 3);
+    assert.equal(operations[2].sql, 'COMMIT');
+});
+
+test('rejecting a class request allows an empty optional reason', async t => {
+    let updateValues;
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
+        query: async (sql, values) => {
+            if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
+            if (sql.includes('UPDATE "ssot"."clases"')) {
+                updateValues = values;
+                return {rows: [], rowCount: 1};
+            }
+            throw new Error(`Unexpected transaction query: ${sql}`);
+        },
+        release() {},
+    }));
+    const response = await fetch(`${base.base}/solicitudes/c1`, {
+        method: 'PUT', headers: base.headers,
+        body: JSON.stringify({decision: 'rechazar', motivo: '   '}),
+    });
+    assert.equal(response.status, 204);
+    assert.deepEqual(updateValues, ['rechazada', null, 'c1', 'docente-1']);
 });
 
 test('punctual cancellation rejects a date outside the selected interval and rolls back', async t => {

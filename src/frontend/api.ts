@@ -221,6 +221,19 @@ export async function obtenerClasesDocente(): Promise<DocenteClase[]> {
     }
     return response.clases;
 }
+export async function obtenerSolicitudesClasesDocente(): Promise<DocenteClase[]> {
+    const response: unknown = await (await request('/api/docentes/clases/solicitudes')).json();
+    if (typeof response !== 'object' || response === null || !('clases' in response) ||
+        !Array.isArray(response.clases) || !response.clases.every(esDocenteClase)) {
+        throw new Error('El servidor devolvió una lista de solicitudes de clase inválida.');
+    }
+    return response.clases;
+}
+export async function responderSolicitudClaseDocente(
+    clase: string, decision: 'aceptar' | 'rechazar', motivo: string | null = null,
+): Promise<void> {
+    await request(`/api/docentes/clases/solicitudes/${encodeURIComponent(clase)}`, 'PUT', {decision, motivo});
+}
 export async function decidirParticipanteDocente(clase: string, alumno: string, estado: 'aceptado' | 'rechazado'): Promise<void> {
     await request(
         `/api/docentes/clases/${encodeURIComponent(clase)}/participantes/${encodeURIComponent(alumno)}`,
