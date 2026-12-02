@@ -152,13 +152,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         return {dialog, contenido, estado};
     }
 
-    function mostrarParticipantes(clase: DocenteClase, dialogoExistente?: {
-        dialog: HTMLDialogElement; contenido: HTMLElement; estado: HTMLElement;
-    }): void {
-        const {dialog, contenido, estado} = dialogoExistente ??
-            crearDialogo(`Participantes de ${clase.materia}`, 'docente-clases-participantes-dialog');
-        contenido.replaceChildren();
-        estado.textContent = '';
+    function renderizarParticipantes(clase: DocenteClase): HTMLElement {
         const lista = element('ul');
         lista.className = 'docente-clases-participantes-lista';
         for (const participante of clase.participantes) {
@@ -176,58 +170,62 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                 rechazar.type = 'button';
                 rechazar.className = 'danger';
                 rechazar.setAttribute('aria-label', `Rechazar a ${nombreParticipante(participante)}`);
-                const decidir = async (decision: 'aceptado' | 'rechazado', boton: HTMLButtonElement): Promise<void> => {
+                const estado = element('span');
+                estado.className = 'docente-clases-participante-estado';
+                estado.setAttribute('role', 'status');
+                const decidir = async (decision: 'aceptado' | 'rechazado'): Promise<void> => {
+                    if (decision === 'rechazado' && !await confirmAction({
+                        title: 'Rechazar alumno',
+                        message: `¿Querés rechazar a ${nombreParticipante(participante)}?`,
+                        confirmText: 'Rechazar',
+                        danger: true,
+                    })) return;
                     for (const accion of acciones.querySelectorAll('button')) accion.disabled = true;
-                    estado.textContent = 'Guardando decisión…';
+                    estado.textContent = 'Guardando…';
                     try {
                         await decidirParticipanteDocente(clase.id, participante.alumno, decision);
                         await cargarClases(true);
-                        const actualizada = clasesActuales.find(itemClase => itemClase.id === clase.id);
-                        if (actualizada) mostrarParticipantes(actualizada, {dialog, contenido, estado});
                     } catch (error) {
-                        boton.disabled = false;
+                        for (const accion of acciones.querySelectorAll('button')) accion.disabled = false;
                         estado.textContent = error instanceof Error ? error.message : 'No se pudo actualizar al participante.';
                     }
                 };
-                aceptar.onclick = () => { void decidir('aceptado', aceptar); };
-                rechazar.onclick = () => { void decidir('rechazado', rechazar); };
-                acciones.append(aceptar, rechazar);
+                aceptar.onclick = () => { void decidir('aceptado'); };
+                rechazar.onclick = () => { void decidir('rechazado'); };
+                acciones.append(aceptar, rechazar, estado);
                 item.append(acciones);
                 item.classList.add('pendiente');
-            } else {
-                item.append(element('span', 'Aceptado'));
             }
             lista.append(item);
         }
         if (!clase.participantes.length) lista.append(element('li', 'No hay participantes activos.'));
-        contenido.append(lista);
+        return lista;
     }
 
-    function mostrarHorarios(clase: DocenteClase): void {
-        const {contenido, estado} = crearDialogo(`Horarios de ${clase.materia}`, 'docente-clases-horarios-dialog');
+    function crearDetalleHorarios(clase: DocenteClase): HTMLElement {
+        const horarios = element('div');
+        horarios.className = 'docente-clases-horarios';
         if (!clase.horarios.length) {
-            contenido.append(element('p', 'No hay horarios registrados.'));
-            return;
+            horarios.append(element('p', 'No hay horarios registrados.'));
+            return horarios;
         }
         for (const horario of clase.horarios) {
             const bloque = element('section');
             bloque.className = 'docente-clases-horario';
             bloque.append(element('p', textoHorario(horario)));
-            const parrafo = element('p');
-            if (!horario.cancelaciones.length) {
-                parrafo.textContent = 'No hay cancelaciones puntuales.';
-            } else {
-                const encabezado = element('strong', 'Cancelaciones puntuales: ');
-                parrafo.append(encabezado);
-                horario.cancelaciones.forEach((cancelacion, indice) => {
-                    if (indice) parrafo.append(document.createTextNode('; '));
-                    parrafo.append(document.createTextNode(`${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
-                });
+            if (horario.cancelaciones.length) {
+                const encabezado = element('p');
+                encabezado.append(element('strong', 'Cancelaciones puntuales'));
+                const lista = element('ul');
+                lista.className = 'docente-clases-cancelaciones';
+                for (const cancelacion of horario.cancelaciones) {
+                    lista.append(element('li', `${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
+                }
+                bloque.append(encabezado, lista);
             }
-            bloque.append(parrafo);
-            contenido.append(bloque);
+            horarios.append(bloque);
         }
-        estado.textContent = '';
+        return horarios;
     }
 
     function abrirDialogoCancelacionPuntual(clase: DocenteClase): void {
@@ -350,20 +348,11 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             fila.append(element('td', clase.materia));
 
             const participantes = element('td');
-            const pendientes = clase.participantes.some(participante => participante.estado === 'pendiente');
-            const verParticipantes = element('button', pendientes ? 'Ver / Confirmar pendientes' : 'Ver');
-            verParticipantes.type = 'button';
-            verParticipantes.className = pendientes ? 'docente-clases-ver-pendientes' : 'docente-clases-ver';
-            verParticipantes.onclick = () => mostrarParticipantes(clase);
-            participantes.append(verParticipantes);
+            participantes.append(renderizarParticipantes(clase));
             fila.append(participantes);
 
             const horarios = element('td');
-            const verHorarios = element('button', 'Ver');
-            verHorarios.type = 'button';
-            verHorarios.className = 'docente-clases-ver';
-            verHorarios.onclick = () => mostrarHorarios(clase);
-            horarios.append(verHorarios);
+            horarios.append(crearDetalleHorarios(clase));
             fila.append(horarios);
 
             const modalidad = element('td');
