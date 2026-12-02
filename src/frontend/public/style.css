@@ -215,6 +215,20 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 #open-tables { min-width: 44px; }
 .notification-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 8px; }
 .notification-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.notification-toggle.has-notifications { background: #f7a619; border-color: #f7a619; }
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-list > li { padding: 10px 0; }
+.notification-list > li + li { border-top: 1px solid var(--divider); }
+.notification-request { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notification-name { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
+.notification-actions { display: flex; flex: none; gap: 4px; }
+.notification-action { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 6px; font-size: 1.2rem; }
+.notification-action.accept:hover, .notification-action.accept:focus-visible { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.notification-action.reject:hover, .notification-action.reject:focus-visible { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-soft-border); }
+.notification-action.block { color: var(--danger); border-color: var(--danger-soft-border); }
+.notification-response { text-align: left; }
+.notification-dialog h3 { margin: 12px 0 4px; font-size: 1rem; }
+.notification-dialog { width: min(600px, calc(100% - 32px)); }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }

@@ -1,8 +1,7 @@
 /* La pantalla de amigos del alumno: buscar a otros alumnos y pedirles amistad, responder las
-   solicitudes recibidas, ver amigos y bloqueados. Y los avisos de las respuestas a las solicitudes
-   que envió, que se muestran una vez al entrar. Las reglas las aplica el servidor (amistades.ts). */
+   solicitudes recibidas, ver amigos y bloqueados. Las reglas las aplica el servidor (amistades.ts). */
 
-import type {AlumnoAmistad, AlumnoBusqueda, RespuestaAmistad} from '../backend/browser-contract.js';
+import type {AlumnoAmistad, AlumnoBusqueda, AvisoAmistad, RespuestaAmistad} from '../backend/browser-contract.js';
 import {avisosAmistad, borrarAmistad, buscarAlumnos, enviarSolicitudAmistad, listarAmistades, marcarAvisosVistos, responderAmistad} from './api.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 import {confirmAction} from './confirm.js';
@@ -149,21 +148,148 @@ const avisos = {
     bloqueada: 'te bloqueó.',
 } satisfies Record<RespuestaAmistad, string>;
 
-/** Muestra una vez las respuestas a las solicitudes que envió el alumno. */
-export async function mostrarAvisosAmistad(): Promise<void> {
-    const dialog = document.querySelector<HTMLDialogElement>('#avisos-amistad');
-    const list = document.querySelector<HTMLUListElement>('#avisos-amistad-list');
-    const closeButton = document.querySelector<HTMLButtonElement>('#close-avisos-amistad');
-    if (!dialog || !list || !closeButton) throw new Error('No se encontró el diálogo de avisos de amistad.');
-    let respuesta;
-    try { respuesta = await avisosAmistad(); } catch { return; } // sin avisos no se pierde nada: se piden la próxima vez
-    if (!respuesta.avisos.length) return;
-    list.replaceChildren(...respuesta.avisos.map(aviso => element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`)));
-    const usuarios = respuesta.avisos.map(aviso => aviso.usuario);
-    closeButton.onclick = () => dialog.close();
-    dialog.onclose = () => {
-        dialog.onclose = null;
-        void marcarAvisosVistos(usuarios).catch(() => {}); // si falla, se vuelven a mostrar al entrar
+const accionesNotificacion = [
+    {estado: 'aceptada', icono: '✓', clase: 'accept', texto: 'Aceptar'},
+    {estado: 'rechazada', icono: '✕', clase: 'reject', texto: 'Rechazar'},
+    {estado: 'bloqueada', icono: '⊘', clase: 'block', texto: 'Bloquear'},
+] as const satisfies readonly {estado: RespuestaAmistad; icono: string; clase: string; texto: string}[];
+
+const nombreConUsuario = (alumno: AlumnoAmistad): string => `${alumno.nombre} ${alumno.apellido} (${alumno.usuario})`;
+
+export function crearNotificacionesAmistad(button: HTMLButtonElement, status: HTMLElement) {
+    const dialog = document.querySelector<HTMLDialogElement>('#notifications-dialog')!;
+    const contenido = document.querySelector<HTMLElement>('#notifications-content')!;
+    const dialogStatus = document.querySelector<HTMLElement>('#notifications-status')!;
+    let solicitudes: AlumnoAmistad[] = [];
+    let respuestas: AvisoAmistad[] = [];
+
+    function actualizarBoton(): void {
+        const hayNotificaciones = solicitudes.length > 0 || respuestas.length > 0;
+        button.classList.toggle('has-notifications', hayNotificaciones);
+        button.setAttribute('aria-label', hayNotificaciones ? 'Notificaciones nuevas' : 'Notificaciones');
+    }
+
+    function renderizar(): void {
+        if (!dialog.open) return;
+        const secciones: HTMLElement[] = [];
+        if (solicitudes.length) {
+            const section = element('section');
+            section.append(element('h3', 'Solicitudes de amistad'));
+            const list = element('ul');
+            list.className = 'notification-list';
+            list.append(...solicitudes.map(renderizarSolicitud));
+            section.append(list);
+            secciones.push(section);
+        }
+        if (respuestas.length) {
+            const section = element('section');
+            const list = element('ul');
+            list.className = 'notification-list';
+            list.append(...respuestas.map(aviso => {
+                const item = element('li', `${nombreConUsuario(aviso)} ${avisos[aviso.estado]}`);
+                item.className = 'notification-response';
+                return item;
+            }));
+            section.append(list);
+            secciones.push(section);
+        }
+        if (!secciones.length) secciones.push(element('p', 'No tienes notificaciones'));
+        contenido.replaceChildren(...secciones);
+    }
+
+    function renderizarSolicitud(solicitud: AlumnoAmistad): HTMLLIElement {
+        const item = element('li');
+        item.className = 'notification-request';
+        item.dataset['usuario'] = solicitud.usuario;
+        const name = element('span', nombreConUsuario(solicitud));
+        name.className = 'notification-name';
+        const actions = element('div');
+        actions.className = 'notification-actions';
+        for (const {estado, icono, clase, texto} of accionesNotificacion) {
+            const action = element('button', icono);
+            action.type = 'button';
+            action.className = `notification-action ${clase}`;
+            action.dataset['estado'] = estado;
+            action.setAttribute('aria-label', `${texto} solicitud de ${nombreConUsuario(solicitud)}`);
+            action.title = texto;
+            actions.append(action);
+        }
+        item.append(name, actions);
+        return item;
+    }
+
+    async function responderSolicitud(solicitud: AlumnoAmistad, estado: RespuestaAmistad, item: HTMLLIElement): Promise<void> {
+        if (estado === 'bloqueada' && !await confirmAction({
+            title: 'Bloquear alumno',
+            confirmText: 'Bloquear',
+            message: `${nombreVisible(solicitud)} no va a poder volver a enviarte solicitudes ni encontrarte en la búsqueda.`,
+        })) return;
+        const buttons = item.querySelectorAll<HTMLButtonElement>('button');
+        buttons.forEach(action => { action.disabled = true; });
+        dialogStatus.textContent = '';
+        try {
+            await responderAmistad(solicitud.usuario, estado);
+            solicitudes = solicitudes.filter(alumno => alumno.usuario !== solicitud.usuario);
+            actualizarBoton();
+            renderizar();
+            if (estado === 'rechazada') dialogStatus.textContent = `Rechazaste la solicitud de ${nombreVisible(solicitud)}.`;
+            if (estado === 'bloqueada') dialogStatus.textContent = `Bloqueaste a ${nombreVisible(solicitud)}.`;
+        } catch (error) {
+            dialogStatus.textContent = mensajeDeError(error, 'No se pudo responder la solicitud.');
+            buttons.forEach(action => { action.disabled = false; });
+        }
+    }
+
+    contenido.onclick = event => {
+        if (!(event.target instanceof Element)) return;
+        const action = event.target.closest<HTMLButtonElement>('.notification-action');
+        const item = action?.closest<HTMLLIElement>('.notification-request');
+        const solicitud = solicitudes.find(alumno => alumno.usuario === item?.dataset['usuario']);
+        const opcion = accionesNotificacion.find(({estado}) => estado === action?.dataset['estado']);
+        if (solicitud && item && opcion) void responderSolicitud(solicitud, opcion.estado, item);
     };
-    dialog.showModal();
+
+    async function actualizar(): Promise<void> {
+        const [amistades, avisos] = await Promise.all([listarAmistades(), avisosAmistad()]);
+        solicitudes = amistades.solicitudes;
+        respuestas = avisos.avisos;
+        actualizarBoton();
+        renderizar();
+    }
+
+    function cerrarDesdeUsuario(): void {
+        if (!dialog.open) return;
+        const usuariosVistos = respuestas.map(aviso => aviso.usuario);
+        dialog.close();
+        if (usuariosVistos.length) {
+            void marcarAvisosVistos(usuariosVistos).then(() => {
+                const vistos = new Set(usuariosVistos);
+                respuestas = respuestas.filter(aviso => !vistos.has(aviso.usuario));
+                actualizarBoton();
+            }).catch(error => { status.textContent = mensajeDeError(error, 'No se pudieron marcar las notificaciones como vistas.'); });
+        }
+    }
+
+    dialog.querySelector<HTMLButtonElement>('.close-btn')!.onclick = cerrarDesdeUsuario;
+    dialog.oncancel = event => {
+        event.preventDefault();
+        cerrarDesdeUsuario();
+    };
+    button.onclick = () => {
+        if (button.hidden || dialog.open) return;
+        contenido.replaceChildren();
+        dialogStatus.textContent = 'Cargando notificaciones…';
+        dialog.showModal();
+        void actualizar().then(() => { dialogStatus.textContent = ''; }).catch(error => {
+            dialogStatus.textContent = mensajeDeError(error, 'No se pudieron cargar las notificaciones.');
+        });
+    };
+
+    actualizarBoton();
+    return {
+        actualizar,
+        cerrar(): void {
+            if (dialog.open) dialog.close();
+        },
+    };
 }

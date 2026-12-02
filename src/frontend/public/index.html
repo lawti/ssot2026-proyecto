@@ -12,7 +12,7 @@
     <main>
         <header class="page-header">
             <button id="open-tables" type="button" aria-label="Abrir planillas" aria-controls="tables-panel" aria-expanded="false" hidden>☰</button>
-            <button id="notifications" class="notification-toggle" type="button" aria-label="Notificaciones" aria-haspopup="dialog" title="Notificaciones" hidden>
+            <button id="notifications" class="notification-toggle" type="button" aria-label="Notificaciones" aria-controls="notifications-dialog" aria-haspopup="dialog" title="Notificaciones" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
                     <path d="M10 21h4" />
@@ -167,12 +167,14 @@
         <ul id="delete-dependencies-list" class="dependency-list"></ul>
     </dialog>
 
-    <dialog id="avisos-amistad" class="dependency-dialog" aria-labelledby="avisos-amistad-title">
+    <dialog id="notifications-dialog" class="notification-dialog" aria-labelledby="notifications-title">
         <div class="dialog-header">
-            <h2 id="avisos-amistad-title">Respuestas a tus solicitudes</h2>
-            <button id="close-avisos-amistad" type="button" class="close-btn" aria-label="Cerrar">✕</button>
+            <h2 id="notifications-title">Notificaciones</h2>
+            <button type="button" class="close-btn" aria-label="Cerrar notificaciones">✕</button>
         </div>
-        <ul id="avisos-amistad-list" class="dependency-list"></ul>
+        <div id="notifications-content"></div>
+        <p id="notifications-status" role="status" aria-live="polite"></p>
     </dialog>
+
 </body>
 </html>
