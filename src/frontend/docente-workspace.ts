@@ -237,12 +237,25 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
     }
 
+    let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;
+    let editandoHorarios = false;
+    let grillaHorarios: ReturnType<typeof crearGrilla> | undefined;
+    let disponibilidadInicialEdicion: string | undefined;
+    let horariosGuardando = false;
+
+    function horariosModificados(): boolean {
+        return editandoHorarios && disponibilidadInicialEdicion !== undefined &&
+            grillaHorarios?.valor() !== disponibilidadInicialEdicion;
+    }
+
     async function puedeAbandonarBorrador(): Promise<boolean> {
-        if (perfilGuardando || eliminacionMateriasEnCurso) return false;
+        if (perfilGuardando || eliminacionMateriasEnCurso || horariosGuardando) return false;
         const perfilPendiente = perfilModificado();
         const materiasPendientes = materiasSeleccionadas.size > 0;
-        if (!perfilPendiente && !materiasPendientes) {
+        const horariosPendientes = horariosModificados();
+        if (!perfilPendiente && !materiasPendientes && !horariosPendientes) {
             descartarSeleccionMaterias();
+            if (editandoHorarios) descartarCambiosHorarios();
             return true;
         }
         const descartar = await confirmAction({
@@ -254,14 +267,13 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (descartar) {
             if (perfilPendiente) descartarDatosPersonales();
             descartarSeleccionMaterias();
+            if (horariosPendientes) descartarCambiosHorarios();
         }
         return descartar;
     }
 
     let horariosCargados = false;
     let horariosCargando = false;
-    let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;
-    let editandoHorarios = false;
     let materiasCargadas = false;
     let materiasCargando = false;
     let materiasActuales: string[] = [];
@@ -484,6 +496,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                 ? 'Marcá o desmarcá los bloques disponibles y confirmá los cambios.'
                 : 'Vista semanal de disponibilidad y clases recurrentes.',
         });
+        grillaHorarios = grilla;
+        disponibilidadInicialEdicion = editandoHorarios ? grilla.valor() : undefined;
         const contenido = element('div');
         contenido.className = 'docente-horarios';
         grilla.elemento.classList.add('docente-horarios-grilla');
@@ -518,10 +532,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         estado.setAttribute('role', 'status');
         estado.setAttribute('aria-live', 'polite');
         confirmar.onclick = () => { void guardarHorarios(grilla, confirmar, descartar, estado); };
-        descartar.onclick = () => {
-            editandoHorarios = false;
-            renderizarHorarios();
-        };
+        descartar.onclick = descartarCambiosHorarios;
 
         const bloque = element('div');
         bloque.className = 'docente-horarios-bloque';
@@ -530,17 +541,25 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         grilla.mostrar();
     }
 
+    function descartarCambiosHorarios(): void {
+        editandoHorarios = false;
+        disponibilidadInicialEdicion = undefined;
+        renderizarHorarios();
+    }
+
     async function guardarHorarios(
         grilla: ReturnType<typeof crearGrilla>,
         confirmar: HTMLButtonElement,
         descartar: HTMLButtonElement,
         estado: HTMLElement,
     ): Promise<void> {
+        if (horariosGuardando) return;
         const horariosGuardados = horariosActuales;
         if (!horariosGuardados) {
             estado.textContent = 'No se pudieron cargar los horarios.';
             return;
         }
+        horariosGuardando = true;
         confirmar.disabled = true;
         descartar.disabled = true;
         estado.textContent = 'Guardando cambios…';
@@ -554,6 +573,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             estado.textContent = error instanceof Error ? error.message : 'No se pudieron guardar los horarios.';
             confirmar.disabled = false;
             descartar.disabled = false;
+        } finally {
+            horariosGuardando = false;
         }
     }
 
