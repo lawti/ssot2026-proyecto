@@ -1,5 +1,5 @@
 import type {EntityCreate, EntityKey, EntityName, EntityResponse, EntityUpdate, DeleteDependencyCheck, EntityQuery} from '../backend/browser-contract.js';
-import {ApiRequestError, checkDeleteDependencies, createRow, deleteRows, isAuthenticated, listEntities, updateRow, watchEntities} from './api.js';
+import {ApiRequestError, checkDeleteDependencies, createRow, deleteRows, isAuthenticated, listEntities, obtenerSolicitudesPendientesDocente, updateRow, watchEntities} from './api.js';
 import {createEntityCache} from './entity-cache.js';
 import {entityPage} from './entity-query.js';
 import {editColumnFilters} from './column-filters.js';
@@ -23,6 +23,16 @@ const content = document.querySelector<HTMLElement>('#content')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const notificationsButton = document.querySelector<HTMLButtonElement>('#notifications')!;
 let notificationsDialog: HTMLDialogElement | undefined;
+let solicitudesAprobadas = false;
+let notificationsError = '';
+let abrirSolicitudesAprobadas: () => Promise<void> = async () => {};
+let revisionNotificaciones = 0;
+function actualizarNotificaciones(hayAprobadas: boolean): void {
+    notificationsError = '';
+    solicitudesAprobadas = hayAprobadas;
+    notificationsButton.classList.toggle('has-notifications', hayAprobadas);
+    notificationsButton.setAttribute('aria-label', hayAprobadas ? 'Notificaciones nuevas' : 'Notificaciones');
+}
 notificationsButton.onclick = () => {
     if (notificationsDialog?.open) return;
     const dialog = element('dialog');
@@ -39,7 +49,24 @@ notificationsButton.onclick = () => {
     close.setAttribute('aria-label', 'Cerrar notificaciones');
     close.onclick = () => dialog.close();
     header.append(close);
-    dialog.append(header, element('p', 'No hay notificaciones'));
+    dialog.append(header);
+    if (notificationsError) {
+        dialog.append(element('p', notificationsError));
+    } else if (solicitudesAprobadas) {
+        const notificacion = element('div');
+        notificacion.className = 'notification-item';
+        notificacion.append(element('span', 'Tenes solicitudes de materias aprobadas'));
+        const ver = element('button', 'Ver');
+        ver.type = 'button';
+        ver.onclick = () => {
+            dialog.close();
+            void abrirSolicitudesAprobadas();
+        };
+        notificacion.append(ver);
+        dialog.append(notificacion);
+    } else {
+        dialog.append(element('p', 'No hay notificaciones'));
+    }
     dialog.addEventListener('close', () => {
         dialog.remove();
         notificationsButton.removeAttribute('aria-controls');
@@ -576,8 +603,12 @@ async function show(name: EntityName): Promise<void> {
 
 initializeAuthentication(user => {
     const active = user !== undefined;
+    const revision = ++revisionNotificaciones;
     notificationsButton.hidden = user?.rol !== 'docente';
     if (notificationsButton.hidden && notificationsDialog?.open) notificationsDialog.close();
+    notificationsError = '';
+    actualizarNotificaciones(false);
+    abrirSolicitudesAprobadas = async () => {};
     workspace.hidden = !active;
     if (!active) {
         stopWatching();
@@ -597,7 +628,15 @@ initializeAuthentication(user => {
             navigation.catalog([]);
             crearBuscadorDocentes(content);
         } else {
-            createDocenteWorkspace(content, navigation);
+            abrirSolicitudesAprobadas = createDocenteWorkspace(content, navigation, actualizarNotificaciones);
+            void obtenerSolicitudesPendientesDocente().then(({solicitudes}) => {
+                if (revision !== revisionNotificaciones) return;
+                notificationsError = '';
+                actualizarNotificaciones(solicitudes.some(solicitud => solicitud.aprobada));
+            }).catch(error => {
+                if (revision !== revisionNotificaciones) return;
+                notificationsError = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
+            });
         }
         return;
     }

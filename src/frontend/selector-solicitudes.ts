@@ -13,7 +13,7 @@ export function crearSelectorSolicitudes(
     const busqueda = element('input');
     busqueda.type = 'search';
     busqueda.value = busquedaInicial;
-    busqueda.placeholder = 'Buscar materia…';
+    busqueda.placeholder = 'Nombre de la nueva materia / buscar materia...';
     busqueda.setAttribute('aria-label', 'Buscar solicitudes de materias');
     const lista = element('div');
     lista.className = 'materias-lista';

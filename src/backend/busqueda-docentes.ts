@@ -65,6 +65,7 @@ const reglaHorariaEntity = completeEntity(myContext, myEntities.reglas_horarias)
 const participanteEntity = completeEntity(myContext, myEntities.participantes);
 const solicitudEntity = completeEntity(myContext, myEntities.solicitudes);
 const solicitanteEntity = completeEntity(myContext, myEntities.solicitantes);
+const dictadoEntity = completeEntity(myContext, myEntities.dictados);
 
 /* Los joins siguen las fks del SSOT (entitySql().joinFk): el docente con su usuario por (id, rol),
    la regla con su clase, la cancelación con su regla. */
@@ -797,14 +798,18 @@ export function registerDocenteSearchApi(
         res.json({materias: rows.map(({materia}) => materia)} satisfies DocenteMateriasResponse);
     });
     docenteRouter.get('/solicitudes', async (_req, res) => {
-        const {rows} = await pool.query<{id: string; materia: string}>(
-            `SELECT solicitud.${solicitudes.column('id')} AS id, solicitud.${solicitudes.column('materia')} AS materia ` +
+        const {rows} = await pool.query<{id: string; materia: string; aprobada: boolean}>(
+            `SELECT solicitud.${solicitudes.column('id')} AS id, solicitud.${solicitudes.column('materia')} AS materia, ` +
+            `(solicitud.${solicitudes.column('estado')} = 'aceptada') AS aprobada ` +
             `FROM ${solicitantes.table} AS solicitante JOIN ${solicitudes.table} AS solicitud ` +
             `ON ${solicitantes.joinFk('solicitud', 'solicitante', 'solicitud')} ` +
             `WHERE solicitante.${solicitantes.column('docente')} = $1 ` +
             `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
-            `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
-            `ORDER BY solicitud.${solicitudes.column('materia')}, solicitud.${solicitudes.column('id')}`,
+            `AND solicitud.${solicitudes.column('estado')} IN ('abierta', 'aceptada') ` +
+            `AND (solicitud.${solicitudes.column('estado')} = 'abierta' OR NOT EXISTS (` +
+            `SELECT 1 FROM ${dictados.table} AS dictado WHERE dictado.${dictados.column('docente')} = $1 ` +
+            `AND dictado.${dictados.column('materia')} = solicitud.${solicitudes.column('materia')})) ` +
+            `ORDER BY aprobada DESC, solicitud.${solicitudes.column('materia')}, solicitud.${solicitudes.column('id')}`,
             [principal(res).id],
         );
         res.json({solicitudes: rows} satisfies DocenteSolicitudesPendientesResponse);
@@ -846,7 +851,7 @@ export function registerDocenteSearchApi(
 
         const client = await pool.connect();
         let transactionStarted = false;
-        let solicitudesActualizadas: {id: string; materia: string}[] = [];
+        let solicitudesActualizadas: {id: string; materia: string; aprobada: boolean}[] = [];
         try {
             await client.query('BEGIN');
             transactionStarted = true;
@@ -918,7 +923,7 @@ export function registerDocenteSearchApi(
                         await insertPreparedRow(client, solicitanteEntity, relacion);
                     }
                 }
-                solicitudesActualizadas = seleccionadas.rows;
+                solicitudesActualizadas = seleccionadas.rows.map(solicitud => ({...solicitud, aprobada: false}));
             }
 
             if (nuevaSolicitud) {
@@ -934,7 +939,7 @@ export function registerDocenteSearchApi(
                     estado: 'activo',
                 }, 'create');
                 await insertPreparedRow(client, solicitanteEntity, relacion);
-                solicitudesActualizadas.push({id: idNuevaSolicitud, materia: materiaNueva});
+                solicitudesActualizadas.push({id: idNuevaSolicitud, materia: materiaNueva, aprobada: false});
             }
 
             await client.query('COMMIT');
@@ -953,6 +958,87 @@ export function registerDocenteSearchApi(
         res.status(nuevaSolicitud ? 201 : 200).json({
             solicitudes: solicitudesActualizadas,
         } satisfies DocenteSolicitudesPendientesResponse);
+    });
+    docenteRouter.post('/solicitudes/decisiones', async (req, res) => {
+        const body = readObject(req.body, ['aceptar', 'rechazar']);
+        const aceptar = leerIdsSolicitudes(body['aceptar'], true);
+        const rechazar = leerIdsSolicitudes(body['rechazar'], true);
+        if (!aceptar.length && !rechazar.length) {
+            throw new ApiFailure(400, 'Seleccioná al menos una decisión para confirmar.');
+        }
+        if (rechazar.some(id => aceptar.includes(id))) {
+            throw new ApiFailure(400, 'Una solicitud no puede aceptarse y rechazarse a la vez.');
+        }
+
+        const idDocente = principal(res).id;
+        const ids = [...aceptar, ...rechazar].sort();
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const docente = await client.query<{id: string}>(
+                `SELECT ${docentes.column('id')} AS id FROM ${docentes.table} ` +
+                `WHERE ${docentes.column('id')} = $1 FOR UPDATE`,
+                [idDocente],
+            );
+            if (!docente.rows[0]) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
+            const seleccionadas = await client.query<{id: string; materia: string}>(
+                `SELECT solicitud.${solicitudes.column('id')} AS id, solicitud.${solicitudes.column('materia')} AS materia ` +
+                `FROM ${solicitantes.table} AS solicitante JOIN ${solicitudes.table} AS solicitud ` +
+                `ON ${solicitantes.joinFk('solicitud', 'solicitante', 'solicitud')} ` +
+                `WHERE solicitante.${solicitantes.column('docente')} = $1 ` +
+                `AND solicitud.${solicitudes.column('id')} = ANY($2::text[]) ` +
+                `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+                `AND solicitud.${solicitudes.column('estado')} = 'aceptada' ` +
+                `ORDER BY solicitud.${solicitudes.column('id')} FOR UPDATE OF solicitante, solicitud`,
+                [idDocente, ids],
+            );
+            if (seleccionadas.rowCount !== ids.length) {
+                throw new ApiFailure(409, 'Una o más solicitudes ya no están aprobadas para tu perfil. Actualizá la lista e intentá de nuevo.');
+            }
+            if (aceptar.length) {
+                const {rows: conteo} = await client.query<{cantidad: number | string}>(
+                    `SELECT count(*)::int AS cantidad FROM ${dictados.table} WHERE ${dictados.column('docente')} = $1`,
+                    [idDocente],
+                );
+                if (Number(conteo[0]?.cantidad ?? 0) + aceptar.length > maximoMaterias) {
+                    throw new ApiFailure(409, `No podés ofrecer más de ${maximoMaterias} materias.`);
+                }
+                const solicitudesPorId = new Map(seleccionadas.rows.map(solicitud => [solicitud.id, solicitud]));
+                for (const id of aceptar) {
+                    const solicitud = solicitudesPorId.get(id);
+                    if (!solicitud) throw new Error('A confirmed request was not returned by the database.');
+                    const dictado = await prepareEntityWrite(dictadoEntity, {
+                        docente: idDocente,
+                        materia: solicitud.materia,
+                    }, 'create');
+                    await insertPreparedRow(client, dictadoEntity, dictado);
+                }
+            }
+            if (rechazar.length) {
+                const retiradas = await client.query(
+                    `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
+                    `WHERE ${solicitantes.column('docente')} = $1 ` +
+                    `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
+                    `AND ${solicitantes.column('estado')} = 'activo'`,
+                    [idDocente, rechazar],
+                );
+                if (retiradas.rowCount !== rechazar.length) {
+                    throw new ApiFailure(409, 'Una o más solicitudes cambiaron. Actualizá la lista e intentá de nuevo.');
+                }
+            }
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+        if (aceptar.length) publish('dictados');
+        if (rechazar.length) publish('solicitantes');
+        res.sendStatus(204);
     });
     docenteRouter.delete('/solicitudes', async (req, res) => {
         const body = readObject(req.body, ['ids']);

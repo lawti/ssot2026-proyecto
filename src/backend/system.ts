@@ -94,7 +94,8 @@ const materia = defineRecord(myTypes, {
     materia: {type: 'text', label: 'Materia', nullable: false, isName: true},
 });
 
-/* Un administrador la acepta (crea la materia y se la agrega a quienes la pidieron) o la rechaza.
+/* Un administrador la acepta (crea la materia en el catálogo) o la rechaza.
+   Cada docente solicitante decide luego si la incorpora a sus dictados.
    Se cierra sola como retirada cuando se retira el último solicitante activo.
    abierta ⇔ sin fecha_cierre: redundancia lineal, la controla cierreSegunEstado. */
 const solicitud = defineRecord(myTypes, {

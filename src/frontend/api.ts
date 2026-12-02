@@ -169,7 +169,8 @@ function esDocenteSolicitudesPendientesResponse(value: unknown): value is Docent
         Array.isArray(value.solicitudes) && value.solicitudes.every(solicitud =>
             typeof solicitud === 'object' && solicitud !== null &&
             'id' in solicitud && typeof solicitud.id === 'string' &&
-            'materia' in solicitud && typeof solicitud.materia === 'string');
+            'materia' in solicitud && typeof solicitud.materia === 'string' &&
+            'aprobada' in solicitud && typeof solicitud.aprobada === 'boolean');
 }
 export async function obtenerSolicitudesPendientesDocente(): Promise<DocenteSolicitudesPendientesResponse> {
     const response: unknown = await (await request('/api/docentes/solicitudes')).json();
@@ -180,6 +181,11 @@ export async function obtenerSolicitudesPendientesDocente(): Promise<DocenteSoli
 }
 export async function retirarSolicitudesDocente(ids: readonly string[]): Promise<void> {
     await request('/api/docentes/solicitudes', 'DELETE', {ids});
+}
+export async function guardarDecisionesSolicitudesDocente(
+    aceptar: readonly string[], rechazar: readonly string[],
+): Promise<void> {
+    await request('/api/docentes/solicitudes/decisiones', 'POST', {aceptar, rechazar});
 }
 function esDocenteSolicitudesDisponiblesResponse(value: unknown): value is DocenteSolicitudesDisponiblesResponse {
     return typeof value === 'object' && value !== null && 'solicitudes' in value &&
