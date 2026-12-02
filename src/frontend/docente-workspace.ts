@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente, obtenerSolicitudesPendientesDocente, retirarSolicitudesDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {confirmAction} from './confirm.js';
@@ -249,12 +249,14 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     }
 
     async function puedeAbandonarBorrador(): Promise<boolean> {
-        if (perfilGuardando || eliminacionMateriasEnCurso || horariosGuardando) return false;
+        if (perfilGuardando || eliminacionMateriasEnCurso || retiroSolicitudesEnCurso || horariosGuardando) return false;
         const perfilPendiente = perfilModificado();
         const materiasPendientes = materiasSeleccionadas.size > 0;
+        const solicitudesPendientes = solicitudesSeleccionadas.size > 0;
         const horariosPendientes = horariosModificados();
-        if (!perfilPendiente && !materiasPendientes && !horariosPendientes) {
+        if (!perfilPendiente && !materiasPendientes && !solicitudesPendientes && !horariosPendientes) {
             descartarSeleccionMaterias();
+            descartarSeleccionSolicitudes();
             if (editandoHorarios) descartarCambiosHorarios();
             return true;
         }
@@ -267,6 +269,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (descartar) {
             if (perfilPendiente) descartarDatosPersonales();
             descartarSeleccionMaterias();
+            descartarSeleccionSolicitudes();
             if (horariosPendientes) descartarCambiosHorarios();
         }
         return descartar;
@@ -280,21 +283,108 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     let seleccionandoMaterias = false;
     let materiasSeleccionadas = new Set<string>();
     let eliminacionMateriasEnCurso = false;
+    let solicitudesActuales: {id: string; materia: string}[] = [];
+    let seleccionandoSolicitudes = false;
+    let solicitudesSeleccionadas = new Set<string>();
+    let retiroSolicitudesEnCurso = false;
+    let estadoSolicitudes = '';
+    let botonConfirmarRetiroSolicitudes: HTMLButtonElement | undefined;
     let estadoMaterias = '';
     let botonConfirmarEliminacion: HTMLButtonElement | undefined;
+
+    function renderizarSolicitudesPendientes(): HTMLElement | undefined {
+        if (!solicitudesActuales.length) return undefined;
+        const bloque = element('section');
+        bloque.className = 'docente-solicitudes-bloque';
+        bloque.append(element('h3', 'Solicitudes pendientes'));
+
+        const acciones = element('div');
+        acciones.className = 'docente-materias-acciones';
+        const retirar = element('button', '- Retirar solicitudes');
+        retirar.type = 'button';
+        retirar.disabled = retiroSolicitudesEnCurso || eliminacionMateriasEnCurso ||
+            seleccionandoMaterias || seleccionandoSolicitudes;
+        retirar.setAttribute('aria-pressed', String(seleccionandoSolicitudes));
+        retirar.onclick = () => {
+            seleccionandoSolicitudes = true;
+            solicitudesSeleccionadas.clear();
+            estadoSolicitudes = '';
+            renderizarMaterias();
+        };
+        acciones.append(retirar);
+
+        const lista = element('ul');
+        lista.className = 'docente-materias-lista';
+        lista.setAttribute('aria-label', 'Solicitudes pendientes');
+        for (const solicitud of solicitudesActuales) {
+            const item = element('li');
+            if (seleccionandoSolicitudes) {
+                const opcion = element('label');
+                const checkbox = element('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = solicitudesSeleccionadas.has(solicitud.id);
+                checkbox.disabled = retiroSolicitudesEnCurso || eliminacionMateriasEnCurso;
+                checkbox.addEventListener('change', () => {
+                    if (checkbox.checked) solicitudesSeleccionadas.add(solicitud.id);
+                    else solicitudesSeleccionadas.delete(solicitud.id);
+                    if (botonConfirmarRetiroSolicitudes) {
+                        botonConfirmarRetiroSolicitudes.disabled =
+                            !solicitudesSeleccionadas.size || retiroSolicitudesEnCurso;
+                    }
+                });
+                opcion.append(checkbox, element('span', solicitud.materia));
+                item.append(opcion);
+            } else {
+                item.append(element('span', solicitud.materia));
+            }
+            lista.append(item);
+        }
+        bloque.append(acciones, lista);
+
+        if (seleccionandoSolicitudes) {
+            const confirmacion = element('div');
+            confirmacion.className = 'docente-materias-confirmacion';
+            botonConfirmarRetiroSolicitudes = element('button', 'Confirmar eliminación');
+            botonConfirmarRetiroSolicitudes.type = 'button';
+            botonConfirmarRetiroSolicitudes.className = 'danger primary';
+            botonConfirmarRetiroSolicitudes.disabled =
+                !solicitudesSeleccionadas.size || retiroSolicitudesEnCurso;
+            botonConfirmarRetiroSolicitudes.onclick = () => { void confirmarRetiroSolicitudes(); };
+            const descartar = element('button', 'Descartar cambios');
+            descartar.type = 'button';
+            descartar.className = 'docente-materias-descartar';
+            descartar.disabled = retiroSolicitudesEnCurso;
+            descartar.onclick = descartarSeleccionSolicitudes;
+            confirmacion.append(botonConfirmarRetiroSolicitudes, descartar);
+            bloque.append(confirmacion);
+        } else {
+            botonConfirmarRetiroSolicitudes = undefined;
+        }
+        if (estadoSolicitudes) {
+            const estado = element('p', estadoSolicitudes);
+            estado.className = 'docente-materias-estado';
+            estado.setAttribute('role', 'status');
+            estado.setAttribute('aria-live', 'polite');
+            bloque.append(estado);
+        }
+        return bloque;
+    }
 
     function renderizarMaterias(): void {
         const bloque = element('div');
         bloque.className = 'docente-materias-bloque';
+        bloque.append(element('h3', 'Materias dictadas'));
         const acciones = element('div');
         acciones.className = 'docente-materias-acciones';
         const agregar = element('button', '+ Agregar materias');
         agregar.type = 'button';
-        agregar.disabled = seleccionandoMaterias || eliminacionMateriasEnCurso;
+        agregar.disabled = seleccionandoMaterias || seleccionandoSolicitudes ||
+            eliminacionMateriasEnCurso || retiroSolicitudesEnCurso;
         agregar.onclick = abrirDialogoAgregarMaterias;
         const eliminar = element('button', '- Eliminar materias');
         eliminar.type = 'button';
-        eliminar.disabled = eliminacionMateriasEnCurso || seleccionandoMaterias || !materiasActuales.length;
+        eliminar.disabled = eliminacionMateriasEnCurso || retiroSolicitudesEnCurso ||
+            seleccionandoMaterias || seleccionandoSolicitudes || !materiasActuales.length;
         eliminar.setAttribute('aria-pressed', String(seleccionandoMaterias));
         eliminar.onclick = () => {
             seleccionandoMaterias = true;
@@ -316,7 +406,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                     const checkbox = element('input');
                     checkbox.type = 'checkbox';
                     checkbox.checked = materiasSeleccionadas.has(materia);
-                    checkbox.disabled = eliminacionMateriasEnCurso;
+                    checkbox.disabled = eliminacionMateriasEnCurso || retiroSolicitudesEnCurso;
                     checkbox.addEventListener('change', () => {
                         if (checkbox.checked) materiasSeleccionadas.add(materia);
                         else materiasSeleccionadas.delete(materia);
@@ -364,6 +454,15 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             elementos.push(estado);
         }
         bloque.replaceChildren(...elementos);
+        const solicitudes = renderizarSolicitudesPendientes();
+        if (solicitudes) bloque.append(solicitudes);
+        else if (estadoSolicitudes) {
+            const estado = element('p', estadoSolicitudes);
+            estado.className = 'docente-materias-estado';
+            estado.setAttribute('role', 'status');
+            estado.setAttribute('aria-live', 'polite');
+            bloque.append(estado);
+        }
         panelMaterias.replaceChildren(bloque);
     }
 
@@ -372,6 +471,14 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         seleccionandoMaterias = false;
         materiasSeleccionadas.clear();
         estadoMaterias = '';
+        renderizarMaterias();
+    }
+
+    function descartarSeleccionSolicitudes(): void {
+        if (!seleccionandoSolicitudes && !solicitudesSeleccionadas.size) return;
+        seleccionandoSolicitudes = false;
+        solicitudesSeleccionadas.clear();
+        estadoSolicitudes = '';
         renderizarMaterias();
     }
 
@@ -395,13 +502,37 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
     }
 
+    async function confirmarRetiroSolicitudes(): Promise<void> {
+        if (!solicitudesSeleccionadas.size || retiroSolicitudesEnCurso) return;
+        const seleccion = [...solicitudesSeleccionadas];
+        retiroSolicitudesEnCurso = true;
+        estadoSolicitudes = 'Retirando solicitudes…';
+        renderizarMaterias();
+        try {
+            await retirarSolicitudesDocente(seleccion);
+            solicitudesActuales = solicitudesActuales.filter(({id}) => !solicitudesSeleccionadas.has(id));
+            solicitudesSeleccionadas.clear();
+            seleccionandoSolicitudes = false;
+            estadoSolicitudes = 'Solicitudes retiradas.';
+        } catch (error) {
+            estadoSolicitudes = error instanceof Error ? error.message : 'No se pudieron retirar las solicitudes.';
+        } finally {
+            retiroSolicitudesEnCurso = false;
+            renderizarMaterias();
+        }
+    }
+
     async function cargarMaterias(): Promise<void> {
         if (materiasCargadas || materiasCargando) return;
         materiasCargando = true;
-        panelMaterias.replaceChildren(element('p', 'Cargando materias…'));
+        panelMaterias.replaceChildren(element('p', 'Cargando materias y solicitudes…'));
         try {
-            const {materias} = await obtenerMateriasDocente();
+            const [{materias}, {solicitudes}] = await Promise.all([
+                obtenerMateriasDocente(),
+                obtenerSolicitudesPendientesDocente(),
+            ]);
             materiasActuales = materias;
+            solicitudesActuales = solicitudes;
             renderizarMaterias();
             materiasCargadas = true;
         } catch (error) {

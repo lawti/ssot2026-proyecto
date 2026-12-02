@@ -142,6 +142,14 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(disponibles.status, 403);
     assert.deepEqual(await disponibles.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 8);
+    const solicitudes = await request('/api/docentes/solicitudes');
+    assert.equal(solicitudes.status, 403);
+    assert.deepEqual(await solicitudes.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 9);
+    const retirar = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-1']});
+    assert.equal(retirar.status, 403);
+    assert.deepEqual(await retirar.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 10);
 });
 
 test('docentes can read their registered subjects in alphabetical order', async t => {
@@ -287,6 +295,91 @@ test('docentes can add only new catalog subjects within the offer limit', async 
     const limite = await request('/api/docentes/materias', 'POST', {materias: ['Extra']});
     assert.equal(limite.status, 400);
     assert.deepEqual(actuales, Array.from({length: 30}, (_, index) => `Materia ${index}`));
+});
+
+test('docentes can read only their active requests for open subjects', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."solicitantes" AS solicitante JOIN "ssot"."solicitudes" AS solicitud')) {
+            return {
+                rows: [{id: 'solicitud-1', materia: 'Astronomía'}, {id: 'solicitud-2', materia: 'Biología'}],
+                rowCount: 2,
+            };
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/solicitudes');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        solicitudes: [{id: 'solicitud-1', materia: 'Astronomía'}, {id: 'solicitud-2', materia: 'Biología'}],
+    });
+    assert.deepEqual(calls.at(-1).values, [docente.id]);
+    assert.match(calls.at(-1).sql, /solicitante\."estado" = 'activo'/);
+    assert.match(calls.at(-1).sql, /solicitud\."estado" = 'abierta'/);
+    assert.match(calls.at(-1).sql, /ORDER BY solicitud\."materia"/);
+});
+
+test('docentes can retire only their selected active requests without deleting history', async t => {
+    const statements = [];
+    const published = [];
+    let selected = [{id: 'solicitud-1'}, {id: 'solicitud-2'}];
+    let updatedSolicitantes = 2;
+    let connections = 0;
+    const {request} = await start(t, async sql => {
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, async () => {
+        connections++;
+        return {
+            async query(sql, values) {
+                statements.push({sql, values});
+                if (sql.startsWith('SELECT solicitud."id" AS id')) {
+                    return {rows: selected, rowCount: selected.length};
+                }
+                if (sql.startsWith('UPDATE "ssot"."solicitantes"')) {
+                    return {rows: [], rowCount: updatedSolicitantes};
+                }
+                if (sql.startsWith('UPDATE "ssot"."solicitudes"')) {
+                    return {rows: [], rowCount: 1};
+                }
+                return {rows: [], rowCount: 1};
+            },
+            release() {},
+        };
+    }, docente, name => published.push(name));
+
+    const response = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-1', 'solicitud-2']});
+    assert.equal(response.status, 204);
+    assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'UPDATE', 'UPDATE', 'COMMIT']);
+    assert.deepEqual(statements[2].values, [docente.id, ['solicitud-1', 'solicitud-2']]);
+    assert.match(statements[2].sql, /SET "estado" = 'retirado'/);
+    assert.match(statements[3].sql, /NOT EXISTS/);
+    assert.match(statements[3].sql, /SET "estado" = 'retirada', "fecha_cierre" = now\(\)/);
+    assert.deepEqual(published, ['solicitantes', 'solicitudes']);
+    assert.equal(connections, 1);
+
+    selected = [];
+    const stale = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-1']});
+    assert.equal(stale.status, 409);
+    assert.deepEqual(statements.slice(-3).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'ROLLBACK']);
+    assert.deepEqual(published, ['solicitantes', 'solicitudes']);
+
+    updatedSolicitantes = 0;
+    selected = [{id: 'solicitud-3'}];
+    const concurrent = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-3']});
+    assert.equal(concurrent.status, 409);
+    assert.deepEqual(statements.slice(-4).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'UPDATE', 'ROLLBACK']);
+    assert.deepEqual(published, ['solicitantes', 'solicitudes']);
+    const empty = await request('/api/docentes/solicitudes', 'DELETE', {ids: []});
+    assert.equal(empty.status, 400);
+    assert.equal(connections, 3);
 });
 
 test('docentes can read and atomically update their own personal data', async t => {

@@ -274,6 +274,8 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-datos-personales-acciones { display: flex; justify-content: center; margin-top: 4px; }
 .docente-perfil-estado { margin: 8px 0; }
 .docente-materias-bloque { width: min(40vw, 480px); max-width: 100%; margin: 0 auto; }
+.docente-materias-bloque > h3, .docente-solicitudes-bloque > h3 { margin: 0 0 8px; text-align: left; font-weight: 700; }
+.docente-solicitudes-bloque { margin-top: 24px; }
 .docente-materias-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
 .docente-materias-lista { width: 100%; max-height: min(50vh, 360px); overflow-y: auto; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
 .docente-materias-lista > li { padding: 8px 12px; text-align: center; }

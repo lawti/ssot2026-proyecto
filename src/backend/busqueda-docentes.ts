@@ -11,7 +11,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, RegistroMaterias, ReservaClaseResponse} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocenteSolicitudesPendientesResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, RegistroMaterias, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, EntityName, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -53,6 +53,8 @@ const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
 const dictados = entitySql('dictados');
 const catalogoMaterias = entitySql('materias');
+const solicitudes = entitySql('solicitudes');
+const solicitantes = entitySql('solicitantes');
 const clases = entitySql('clases');
 const reglasHorarias = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
@@ -152,6 +154,20 @@ function leerBusqueda(value: unknown): string {
         throw new ApiFailure(400, 'Búsqueda inválida.');
     }
     return typeof value === 'string' ? value.trim() : '';
+}
+
+function leerIdsSolicitudes(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.length) {
+        throw new ApiFailure(400, 'Seleccioná al menos una solicitud para retirar.');
+    }
+    const ids: string[] = [];
+    for (const id of value) {
+        if (typeof id !== 'string' || !id || id.trim() !== id || id.length > 100 || ids.includes(id)) {
+            throw new ApiFailure(400, 'La selección de solicitudes es inválida.');
+        }
+        ids.push(id);
+    }
+    return ids;
 }
 
 function leerLimite(value: unknown): number | undefined {
@@ -778,6 +794,75 @@ export function registerDocenteSearchApi(
             [principal(res).id],
         );
         res.json({materias: rows.map(({materia}) => materia)} satisfies DocenteMateriasResponse);
+    });
+    docenteRouter.get('/solicitudes', async (_req, res) => {
+        const {rows} = await pool.query<{id: string; materia: string}>(
+            `SELECT solicitud.${solicitudes.column('id')} AS id, solicitud.${solicitudes.column('materia')} AS materia ` +
+            `FROM ${solicitantes.table} AS solicitante JOIN ${solicitudes.table} AS solicitud ` +
+            `ON ${solicitantes.joinFk('solicitud', 'solicitante', 'solicitud')} ` +
+            `WHERE solicitante.${solicitantes.column('docente')} = $1 ` +
+            `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+            `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+            `ORDER BY solicitud.${solicitudes.column('materia')}, solicitud.${solicitudes.column('id')}`,
+            [principal(res).id],
+        );
+        res.json({solicitudes: rows} satisfies DocenteSolicitudesPendientesResponse);
+    });
+    docenteRouter.delete('/solicitudes', async (req, res) => {
+        const body = readObject(req.body, ['ids']);
+        const ids = leerIdsSolicitudes(body['ids']);
+        const idDocente = principal(res).id;
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const seleccionadas = await client.query<{id: string}>(
+                `SELECT solicitud.${solicitudes.column('id')} AS id ` +
+                `FROM ${solicitantes.table} AS solicitante JOIN ${solicitudes.table} AS solicitud ` +
+                `ON ${solicitantes.joinFk('solicitud', 'solicitante', 'solicitud')} ` +
+                `WHERE solicitante.${solicitantes.column('docente')} = $1 ` +
+                `AND solicitud.${solicitudes.column('id')} = ANY($2::text[]) ` +
+                `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+                `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+                `ORDER BY solicitud.${solicitudes.column('id')} ` +
+                `FOR UPDATE OF solicitante, solicitud`,
+                [idDocente, ids],
+            );
+            if (seleccionadas.rowCount !== ids.length) {
+                throw new ApiFailure(409, 'Una o más solicitudes ya no están pendientes para tu perfil.');
+            }
+            const retiradas = await client.query(
+                `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
+                `WHERE ${solicitantes.column('docente')} = $1 ` +
+                `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
+                `AND ${solicitantes.column('estado')} = 'activo'`,
+                [idDocente, ids],
+            );
+            if (retiradas.rowCount !== ids.length) {
+                throw new ApiFailure(409, 'Una o más solicitudes ya no están pendientes para tu perfil.');
+            }
+            await client.query(
+                `UPDATE ${solicitudes.table} AS solicitud ` +
+                `SET ${solicitudes.column('estado')} = 'retirada', ${solicitudes.column('fecha_cierre')} = now() ` +
+                `WHERE solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
+                `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+                `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
+                `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
+                `AND solicitante.${solicitantes.column('estado')} = 'activo')`,
+                [ids],
+            );
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+        publish('solicitantes');
+        publish('solicitudes');
+        res.sendStatus(204);
     });
     docenteRouter.post('/materias', async (req, res) => {
         const body = readObject(req.body, ['materias']);
