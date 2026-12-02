@@ -1,8 +1,9 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
+import {crearSelectorMaterias} from './selector-materias.js';
 import {confirmAction} from './confirm.js';
 
 const sections = [
@@ -277,6 +278,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         acciones.className = 'docente-materias-acciones';
         const agregar = element('button', '+ Agregar materias');
         agregar.type = 'button';
+        agregar.disabled = seleccionandoMaterias || eliminacionMateriasEnCurso;
+        agregar.onclick = abrirDialogoAgregarMaterias;
         const eliminar = element('button', '- Eliminar materias');
         eliminar.type = 'button';
         eliminar.disabled = eliminacionMateriasEnCurso || seleccionandoMaterias || !materiasActuales.length;
@@ -394,6 +397,80 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
                 error instanceof Error ? error.message : 'No se pudieron cargar las materias.'));
         } finally {
             materiasCargando = false;
+        }
+    }
+
+    function abrirDialogoAgregarMaterias(): void {
+        const dialog = element('dialog');
+        dialog.className = 'docente-materias-dialog';
+        const titulo = element('h2', 'Agregar materias');
+        titulo.id = 'docente-agregar-materias-titulo';
+        dialog.setAttribute('aria-labelledby', titulo.id);
+
+        const estado = element('p');
+        estado.className = 'docente-materias-dialog-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        const acciones = element('div');
+        acciones.className = 'docente-materias-dialog-acciones';
+        const confirmar = element('button', 'Agregar materias');
+        confirmar.type = 'button';
+        confirmar.className = 'primary';
+        confirmar.disabled = true;
+        const descartar = element('button', 'Descartar cambios');
+        descartar.type = 'button';
+        descartar.className = 'docente-materias-descartar';
+        acciones.append(confirmar, descartar);
+
+        let guardando = false;
+        let selector: ReturnType<typeof crearSelectorMaterias> | undefined;
+        selector = crearSelectorMaterias(async q => {
+            const catalogo = await obtenerMateriasDisponiblesDocente(q);
+            return {
+                ...catalogo,
+                maximo: Math.max(0, catalogo.maximo - materiasActuales.length),
+            };
+        }, 'Seleccioná las materias que querés agregar.', () => {
+            if (selector) confirmar.disabled = guardando || !selector.elegidas().length;
+        });
+        confirmar.onclick = () => { void guardar(); };
+        descartar.onclick = () => cerrar();
+        dialog.addEventListener('cancel', event => {
+            if (guardando) event.preventDefault();
+        });
+        dialog.addEventListener('close', () => dialog.remove());
+        dialog.append(titulo, selector.elemento, estado, acciones);
+        document.body.append(dialog);
+        dialog.showModal();
+        selector.mostrar();
+
+        function cerrar(): void {
+            if (dialog.open) dialog.close();
+            dialog.remove();
+        }
+
+        async function guardar(): Promise<void> {
+            if (!selector || guardando) return;
+            const seleccionadas = selector.elegidas();
+            if (!seleccionadas.length) return;
+            guardando = true;
+            confirmar.disabled = true;
+            descartar.disabled = true;
+            estado.textContent = 'Agregando materias…';
+            try {
+                await agregarMateriasDocente(seleccionadas);
+                materiasActuales = [...materiasActuales, ...seleccionadas]
+                    .sort((a, b) => a.localeCompare(b, 'es'));
+                estadoMaterias = 'Materias agregadas.';
+                renderizarMaterias();
+                cerrar();
+            } catch (error) {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudieron agregar las materias.';
+            } finally {
+                guardando = false;
+                confirmar.disabled = !selector.elegidas().length;
+                descartar.disabled = false;
+            }
         }
     }
 

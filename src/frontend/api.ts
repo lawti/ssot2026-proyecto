@@ -152,6 +152,15 @@ export async function obtenerMateriasDocente(): Promise<DocenteMateriasResponse>
     }
     return response;
 }
+export async function obtenerMateriasDisponiblesDocente(q?: string): Promise<RegistroMaterias> {
+    const query = new URLSearchParams();
+    if (q) query.set('q', q);
+    return (await request(`/api/docentes/materias/disponibles${query.size ? `?${query}` : ''}`))
+        .json() as Promise<RegistroMaterias>;
+}
+export async function agregarMateriasDocente(materias: readonly string[]): Promise<void> {
+    await request('/api/docentes/materias', 'POST', {materias});
+}
 export async function eliminarMateriasDocente(materias: readonly string[]): Promise<void> {
     await request('/api/docentes/materias', 'DELETE', {materias});
 }

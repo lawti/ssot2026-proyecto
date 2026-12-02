@@ -278,13 +278,20 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-materias-lista { width: 100%; max-height: min(50vh, 360px); overflow-y: auto; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
 .docente-materias-lista > li { padding: 8px 12px; text-align: center; }
 .docente-materias-lista > li + li { border-top: 1px solid var(--divider); }
-.docente-materias-lista > li > label { display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
+.docente-materias-lista > li > label { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; cursor: pointer; }
+.docente-materias-lista > li > label > input { justify-self: start; }
+.docente-materias-lista > li > label > span { grid-column: 2; text-align: center; }
 .docente-materias-lista input[type=checkbox] { width: auto; margin: 0; }
 .docente-materias-confirmacion { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .docente-materias-descartar { background: var(--surface-alt); }
 .docente-materias-descartar:hover:not(:disabled) { background: var(--hover); }
 .docente-materias-estado { margin: 8px 0; }
 .docente-materias-vacio { text-align: center; }
+.docente-materias-dialog { width: min(920px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; }
+.docente-materias-dialog > h2 { margin-top: 0; }
+.docente-materias-dialog .materias-lista { max-height: min(52vh, 480px); }
+.docente-materias-dialog-estado { margin: 8px 0; }
+.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .docente-horarios-bloque { width: fit-content; max-width: 100%; margin: 0 auto; }
 .docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
 .docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
@@ -306,6 +313,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 @media (max-width: 640px) {
     .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
     .docente-materias-bloque { width: min(100%, 480px); }
+    .docente-materias-dialog { width: calc(100% - 16px); padding: 16px; }
     .docente-horarios { flex-direction: column; align-items: stretch; }
     .docente-horarios-grilla { flex: 0 1 auto; }
     .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }

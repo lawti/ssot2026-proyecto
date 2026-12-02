@@ -134,6 +134,14 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(eliminar.status, 403);
     assert.deepEqual(await eliminar.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 6);
+    const agregar = await request('/api/docentes/materias', 'POST', {materias: ['Física']});
+    assert.equal(agregar.status, 403);
+    assert.deepEqual(await agregar.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 7);
+    const disponibles = await request('/api/docentes/materias/disponibles');
+    assert.equal(disponibles.status, 403);
+    assert.deepEqual(await disponibles.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 8);
 });
 
 test('docentes can read their registered subjects in alphabetical order', async t => {
@@ -154,6 +162,29 @@ test('docentes can read their registered subjects in alphabetical order', async 
     assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física']});
     assert.deepEqual(calls.at(-1).values, [docente.id]);
     assert.match(calls.at(-1).sql, /ORDER BY dictado\."materia"/);
+});
+
+test('docente materia search lists all catalog matches except subjects already taught', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."materias" AS catalogo')) {
+            return {rows: [{materia: 'Química'}, {materia: 'Química orgánica'}], rowCount: 2};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/materias/disponibles?q=quim');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        materias: ['Química', 'Química orgánica'], completo: true, maximo: 30,
+    });
+    assert.deepEqual(calls.at(-1).values, [docente.id, 'quim']);
+    assert.match(calls.at(-1).sql, /NOT EXISTS \(SELECT 1 FROM "ssot"\."dictados"/);
+    assert.match(calls.at(-1).sql, /ORDER BY catalogo\."materia"/);
 });
 
 test('docentes can delete only their selected subject offerings atomically', async t => {
@@ -206,6 +237,56 @@ test('docentes can delete only their selected subject offerings atomically', asy
     const empty = await request('/api/docentes/materias', 'DELETE', {materias: []});
     assert.equal(empty.status, 400);
     assert.equal(connections, 3);
+});
+
+test('docentes can add only new catalog subjects within the offer limit', async t => {
+    const statements = [];
+    const published = [];
+    let actuales = ['Álgebra'];
+    let fallaFk = false;
+    const {request} = await start(t, async sql => {
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, async () => ({
+        async query(sql, values) {
+            statements.push({sql, values});
+            if (sql.includes('FOR UPDATE')) return {rows: [{id: docente.id}], rowCount: 1};
+            if (sql.startsWith('SELECT "materia" AS materia FROM "ssot"."dictados"')) {
+                return {rows: actuales.map(materia => ({materia})), rowCount: actuales.length};
+            }
+            if (sql.startsWith('INSERT INTO "ssot"."dictados"')) {
+                if (fallaFk) throw Object.assign(new Error('foreign key violation'), {code: '23503'});
+                actuales.push(values[1]);
+                return {rows: [], rowCount: 1};
+            }
+            return {rows: [], rowCount: 1};
+        },
+        release() {},
+    }), docente, name => published.push(name));
+
+    const response = await request('/api/docentes/materias', 'POST', {materias: ['Física']});
+    assert.equal(response.status, 204);
+    assert.deepEqual(statements[3].values, [docente.id, 'Física']);
+    assert.deepEqual(actuales, ['Álgebra', 'Física']);
+    assert.deepEqual(published, ['dictados']);
+
+    const duplicate = await request('/api/docentes/materias', 'POST', {materias: ['Álgebra']});
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(statements.slice(-4).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'SELECT', 'ROLLBACK']);
+
+    fallaFk = true;
+    const missing = await request('/api/docentes/materias', 'POST', {materias: ['Química']});
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), {error: 'Alguna de las materias seleccionadas no existe.'});
+    assert.deepEqual(published, ['dictados']);
+
+    fallaFk = false;
+    actuales = Array.from({length: 30}, (_, index) => `Materia ${index}`);
+    const limite = await request('/api/docentes/materias', 'POST', {materias: ['Extra']});
+    assert.equal(limite.status, 400);
+    assert.deepEqual(actuales, Array.from({length: 30}, (_, index) => `Materia ${index}`));
 });
 
 test('docentes can read and atomically update their own personal data', async t => {

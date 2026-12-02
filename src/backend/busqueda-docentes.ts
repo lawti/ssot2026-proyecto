@@ -9,9 +9,9 @@ import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {textoBuscable} from './entity-query.js';
 import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
-import {leerMaterias} from './materias.js';
+import {leerMaterias, maximoMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, RegistroMaterias, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, EntityName, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -52,6 +52,7 @@ type DisponibilidadPuntaje = {
 const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
 const dictados = entitySql('dictados');
+const catalogoMaterias = entitySql('materias');
 const clases = entitySql('clases');
 const reglasHorarias = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
@@ -752,6 +753,24 @@ export function registerDocenteSearchApi(
     const docenteRouter = express.Router();
     docenteRouter.use(auth.requireUser, auth.requireRol('docente'));
     docenteRouter.use(express.json({limit: '8kb'}));
+    docenteRouter.get('/materias/disponibles', async (req, res) => {
+        const busqueda = leerBusqueda(req.query['q']);
+        const materia = `catalogo.${catalogoMaterias.column('materia')}`;
+        const materiaDictada = `dictado.${dictados.column('materia')}`;
+        const {rows} = await pool.query<{materia: string}>(
+            `SELECT ${materia} AS materia FROM ${catalogoMaterias.table} AS catalogo ` +
+            `WHERE strpos(${textoBuscable(materia)}, ${textoBuscable('$2')}) > 0 ` +
+            `AND NOT EXISTS (SELECT 1 FROM ${dictados.table} AS dictado ` +
+            `WHERE dictado.${dictados.column('docente')} = $1 AND ${materiaDictada} = ${materia}) ` +
+            `ORDER BY ${materia}`,
+            [principal(res).id, busqueda],
+        );
+        res.json({
+            materias: rows.map(({materia: nombre}) => nombre),
+            completo: true,
+            maximo: maximoMaterias,
+        } satisfies RegistroMaterias);
+    });
     docenteRouter.get('/materias', async (_req, res) => {
         const {rows} = await pool.query<{materia: string}>(
             `SELECT dictado.${dictados.column('materia')} AS materia FROM ${dictados.table} AS dictado ` +
@@ -759,6 +778,58 @@ export function registerDocenteSearchApi(
             [principal(res).id],
         );
         res.json({materias: rows.map(({materia}) => materia)} satisfies DocenteMateriasResponse);
+    });
+    docenteRouter.post('/materias', async (req, res) => {
+        const body = readObject(req.body, ['materias']);
+        const materias = leerMaterias(body['materias']);
+        if (!materias.length) throw new ApiFailure(400, 'Seleccioná al menos una materia para agregar.');
+        const id = principal(res).id;
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const docente = await client.query<{id: string}>(
+                `SELECT ${docentes.column('id')} AS id FROM ${docentes.table} ` +
+                `WHERE ${docentes.column('id')} = $1 FOR UPDATE`,
+                [id],
+            );
+            if (!docente.rows[0]) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
+            const actuales = await client.query<{materia: string}>(
+                `SELECT ${dictados.column('materia')} AS materia FROM ${dictados.table} ` +
+                `WHERE ${dictados.column('docente')} = $1`,
+                [id],
+            );
+            const existentes = new Set(actuales.rows.map(({materia}) => materia));
+            if (materias.some(materia => existentes.has(materia))) {
+                throw new ApiFailure(409, 'Una o más materias seleccionadas ya son dictadas por este docente.');
+            }
+            if (actuales.rows.length + materias.length > maximoMaterias) {
+                throw new ApiFailure(400, `No se pueden ofrecer más de ${maximoMaterias} materias.`);
+            }
+            for (const materia of materias) {
+                await client.query(
+                    `INSERT INTO ${dictados.table} (${dictados.column('docente')}, ${dictados.column('materia')}) ` +
+                    `VALUES ($1, $2)`,
+                    [id, materia],
+                );
+            }
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            if (error instanceof Error && 'code' in error && error.code === '23503') {
+                throw new ApiFailure(400, 'Alguna de las materias seleccionadas no existe.');
+            }
+            if (error instanceof Error && 'code' in error && error.code === '23505') {
+                throw new ApiFailure(409, 'Una o más materias seleccionadas ya son dictadas por este docente.');
+            }
+            throw error;
+        } finally {
+            client.release();
+        }
+        publish('dictados');
+        res.sendStatus(204);
     });
     docenteRouter.delete('/materias', async (req, res) => {
         const body = readObject(req.body, ['materias']);
