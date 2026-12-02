@@ -12,7 +12,7 @@ import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
 import type {ConfiguracionBusquedaHorario, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
-import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
+import type {DocentesBusquedaResponse, EntityName, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
@@ -493,7 +493,12 @@ function mascaraClases(
     return mascara.join('');
 }
 
-export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication): void {
+export function registerDocenteSearchApi(
+    app: Express,
+    pool: Pick<Pool, 'query' | 'connect'>,
+    auth: Authentication,
+    publish: (name: EntityName) => void = () => {},
+): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
     router.use(express.json({limit: '8kb'}));
@@ -693,6 +698,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
 
     const docenteRouter = express.Router();
     docenteRouter.use(auth.requireUser, auth.requireRol('docente'));
+    docenteRouter.use(express.json({limit: '8kb'}));
     docenteRouter.get('/horarios', async (_req, res) => {
         const id = principal(res).id;
         const {rows: perfiles} = await pool.query<{disponibilidad: string | null}>(
@@ -713,6 +719,21 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             disponibilidadPendiente: mascaraClases(reglas, 'pendiente', hoy()),
             disponibilidadConfirmada: mascaraClases(reglas, 'aceptada', hoy()),
         } satisfies DocenteHorariosResponse);
+    });
+    docenteRouter.put('/horarios', async (req, res) => {
+        const body = readObject(req.body, ['disponibilidad']);
+        const disponibilidad = body['disponibilidad'];
+        if (!appTypeBehaviours.disponibilidad.check(disponibilidad)) {
+            throw new ApiFailure(400, 'La máscara de disponibilidad es inválida.');
+        }
+        const {rowCount} = await pool.query(
+            `UPDATE ${docentes.table} SET ${docentes.column('disponibilidad')} = $1 ` +
+            `WHERE ${docentes.column('id')} = $2`,
+            [disponibilidad, principal(res).id],
+        );
+        if (!rowCount) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
+        publish('docentes');
+        res.sendStatus(204);
     });
     docenteRouter.use(apiErrorHandler);
     app.use('/api/docentes', docenteRouter);

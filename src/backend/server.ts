@@ -17,7 +17,7 @@ const auth = createAuthentication(pool);
 const publish = registerEntityEvents(app, auth);
 registerAuthApi(app, pool, auth);
 registerRegistroApi(app, pool, auth);
-registerDocenteSearchApi(app, pool, auth);
+registerDocenteSearchApi(app, pool, auth, publish);
 registerEntityApi(app, pool, auth, publish);
 registerLandingApi(app);
 

@@ -18,11 +18,11 @@ const proximaFechaDeDia = dia => {
     return hoy().add({days: diferencia || 7}).toString();
 };
 
-async function start(t, query, connect, identity = user) {
+async function start(t, query, connect, identity = user, publish = () => {}) {
     const app = express();
     const pool = {query, connect};
     const auth = createAuthentication(pool, secret);
-    registerDocenteSearchApi(app, pool, auth);
+    registerDocenteSearchApi(app, pool, auth, publish);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -112,6 +112,39 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(response.status, 403);
     assert.deepEqual(await response.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 1);
+    const update = await request('/api/docentes/horarios', 'PUT', {disponibilidad: '0'.repeat(slotsPorSemana)});
+    assert.equal(update.status, 403);
+    assert.deepEqual(await update.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 2);
+});
+
+test('docentes can update only their own valid availability', async t => {
+    const calls = [];
+    const published = [];
+    const disponibilidad = mascaraHorario(2, 20, 3);
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.startsWith('UPDATE "ssot"."docentes"')) return {rows: [], rowCount: 1};
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente, name => published.push(name));
+
+    const response = await request('/api/docentes/horarios', 'PUT', {disponibilidad});
+    assert.equal(response.status, 204);
+    assert.deepEqual(calls.at(-1), {
+        sql: 'UPDATE "ssot"."docentes" SET "disponibilidad" = $1 WHERE "id" = $2',
+        values: [disponibilidad, docente.id],
+    });
+    assert.deepEqual(published, ['docentes']);
+
+    const cantidadConsultas = calls.length;
+    const invalid = await request('/api/docentes/horarios', 'PUT', {disponibilidad: 'x'.repeat(slotsPorSemana)});
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), {error: 'La máscara de disponibilidad es inválida.'});
+    assert.equal(calls.length, cantidadConsultas + 1);
+    assert.ok(calls.at(-1).sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"'));
 });
 
 function mascaraHorario(dia, bloque, cantidad = 1) {

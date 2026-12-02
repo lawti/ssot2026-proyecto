@@ -135,6 +135,9 @@ export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse>
     if (!esDocenteHorariosResponse(response)) throw new Error('El servidor devolvió horarios de docente inválidos.');
     return response;
 }
+export async function actualizarDisponibilidadDocente(disponibilidad: string): Promise<void> {
+    await request('/api/docentes/horarios', 'PUT', {disponibilidad});
+}
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
     return typeof value === 'object' && value !== null && 'direccion' in value &&
         (typeof value.direccion === 'string' || value.direccion === null);
