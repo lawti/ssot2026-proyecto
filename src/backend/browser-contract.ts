@@ -121,6 +121,7 @@ export type RespuestaAmistadRequest = {estado: RespuestaAmistad};
    largoBusqueda: el tope del buscador de alumnos, el mismo que valida el servidor */
 export type AmistadesResponse = {solicitudes: AlumnoAmistad[]; amigos: AlumnoAmistad[]; bloqueados: AlumnoAmistad[]} &
     Pick<typeof browsing, 'largoBusqueda'>;
+export type AmistadesDisponiblesResponse = {amigos: AlumnoAmistad[]};
 // las respuestas a solicitudes que envié y que todavía no vi
 export type AvisoAmistad = AlumnoAmistad & {estado: RespuestaAmistad};
 export type AvisosAmistadResponse = {avisos: AvisoAmistad[]};

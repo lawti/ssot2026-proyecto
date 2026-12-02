@@ -11,7 +11,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, appTypeDefs, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
+import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -33,6 +33,8 @@ type ReglaClaseRow = {
     repeticiones: number | null;
     cancelaciones: string[];
 };
+type ReglaAlumnoRow = Omit<ReglaClaseRow, 'docente'> & {alumno: string};
+type AmigoReservaRow = {id: string; usuario: string; nombre: string; apellido: string};
 type ReglaAceptada = {
     fechaInicio: Temporal.PlainDate;
     horaInicio: number;
@@ -81,6 +83,21 @@ const sqlReglasDeClases = (filtro: string): string =>
     `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
     `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
     `WHERE ${filtro}`;
+const sqlReglasDeParticipantes =
+    `SELECT participante.${participantes.column('alumno')} AS alumno, clase.${clases.column('estado')} AS estado, ` +
+    `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
+    `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
+    `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
+    `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
+    `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
+    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
+    `FROM ${participantes.table} AS participante ` +
+    `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
+    `JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
+    `WHERE participante.${participantes.column('alumno')} = ANY($1::text[]) ` +
+    `AND participante.${participantes.column('estado')} IN ('aceptado', 'pendiente') ` +
+    `AND clase.${clases.column('estado')} IN ('aceptada', 'pendiente')`;
 // posInteger se guarda como integer de Postgres: este es su tope, no una regla del negocio
 const maximoEnteroSql = 2_147_483_647;
 const maximoInvitados = 100;
@@ -224,6 +241,23 @@ async function buscarAmigosInvitados(
         throw new ApiFailure(400, 'Solo podés invitar a alumnos que sean tus amigos.');
     }
     return rows;
+}
+
+async function bloquearAlumnosDeReserva(
+    db: Pick<Pool, 'query'>,
+    alumno: string,
+    invitados: readonly {id: string}[],
+): Promise<void> {
+    const ids = [...new Set([alumno, ...invitados.map(invitado => invitado.id)])].sort();
+    const {rows} = await db.query<{id: string}>(
+        `SELECT alumno.${alumnos.column('id')} AS id FROM ${alumnos.table} AS alumno ` +
+        `WHERE alumno.${alumnos.column('id')} = ANY($1::text[]) ` +
+        `ORDER BY alumno.${alumnos.column('id')} FOR UPDATE OF alumno`,
+        [ids],
+    );
+    if (rows.length !== ids.length) {
+        throw new ApiFailure(409, 'No se pudo confirmar la disponibilidad de los participantes.');
+    }
 }
 
 const respuestasInvitacion = appTypeDefs.estadoParticipante.values.filter(
@@ -469,24 +503,78 @@ function prepararReglasDocente(rows: readonly ReglaClaseRow[]): Map<string, Regl
     const reglasPorDocente = new Map<string, ReglasDocente>();
     for (const row of rows) {
         const grupo = reglasPorDocente.get(row.docente) ?? {aceptadas: [], pendientes: []};
-        const regla: ReglaAceptada = {
-            fechaInicio: Temporal.PlainDate.from(row.fechaInicio),
-            horaInicio: minutosDeHora(row.horaInicio),
-            horaFin: minutosDeHora(row.horaFin),
-            intervalo: BigInt(row.intervalo),
-            repeticiones: row.repeticiones === null ? null : BigInt(row.repeticiones),
-            cancelaciones: new Set(row.cancelaciones.map(fecha => semanaDe(Temporal.PlainDate.from(fecha)))),
-        };
+        const regla = prepararRegla(row);
         (row.estado === 'aceptada' ? grupo.aceptadas : grupo.pendientes).push(regla);
         reglasPorDocente.set(row.docente, grupo);
     }
     return reglasPorDocente;
 }
 
+function prepararRegla(row: Pick<ReglaClaseRow, 'fechaInicio' | 'horaInicio' | 'horaFin' | 'intervalo' | 'repeticiones' | 'cancelaciones'>): ReglaAceptada {
+    return {
+        fechaInicio: Temporal.PlainDate.from(row.fechaInicio),
+        horaInicio: minutosDeHora(row.horaInicio),
+        horaFin: minutosDeHora(row.horaFin),
+        intervalo: BigInt(row.intervalo),
+        repeticiones: row.repeticiones === null ? null : BigInt(row.repeticiones),
+        cancelaciones: new Set(row.cancelaciones.map(fecha => semanaDe(Temporal.PlainDate.from(fecha)))),
+    };
+}
+
+async function alumnosConChoque(
+    db: Pick<Pool, 'query'>,
+    ids: readonly string[],
+    reserva: ReturnType<typeof leerReservaClase>,
+): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const {rows} = await db.query<ReglaAlumnoRow>(sqlReglasDeParticipantes, [ids]);
+    const dia = reserva.fechaInicio.dayOfWeek - 1;
+    const ocupados = new Set<string>();
+    for (const row of rows) {
+        if (serieChocaConRegla(
+            reserva.fechaInicio,
+            dia,
+            reserva.inicioMinutos,
+            reserva.finMinutos,
+            reserva.intervalo,
+            reserva.repeticiones,
+            prepararRegla(row),
+        )) {
+            ocupados.add(row.alumno);
+        }
+    }
+    return ocupados;
+}
+
+async function buscarAmigosDisponibles(
+    db: Pick<Pool, 'query'>,
+    alumno: string,
+    reserva: ReturnType<typeof leerReservaClase>,
+): Promise<AmistadesDisponiblesResponse> {
+    const {rows: amigos} = await db.query<AmigoReservaRow>(
+        `SELECT usuario.${usuarios.column('id')} AS id, usuario.${usuarios.column('usuario')} AS usuario, ` +
+        `usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido ` +
+        `FROM ${amistades.table} AS amistad JOIN ${alumnos.table} AS amigo ON (` +
+        `(amistad.${amistades.column('alumno_a')} = $1 AND ${amistades.joinFk('alumno_b', 'amistad', 'amigo')}) OR ` +
+        `(amistad.${amistades.column('alumno_b')} = $1 AND ${amistades.joinFk('alumno_a', 'amistad', 'amigo')})) ` +
+        `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'amigo', 'usuario')} ` +
+        `WHERE amistad.${amistades.column('estado')} = $2 ` +
+        `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}, usuario.${usuarios.column('usuario')}`,
+        [alumno, 'aceptada'],
+    );
+    const ocupados = await alumnosConChoque(db, amigos.map(amigo => amigo.id), reserva);
+    return {amigos: amigos.filter(amigo => !ocupados.has(amigo.id))
+        .map(({usuario, nombre, apellido}) => ({usuario, nombre, apellido}))};
+}
+
 export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication): void {
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('alumno'));
     router.use(express.json({limit: '8kb'}));
+    router.post('/amistades/disponibles', async (req, res) => {
+        const reserva = leerReservaClase(req.body, hoy());
+        res.json(await buscarAmigosDisponibles(pool, principal(res).id, reserva));
+    });
     router.get('/docentes/:usuario/reserva', async (req, res) => {
         // el nombre de usuario se lee con la misma regla con que se guarda (transform 'username')
         const usuario = readUsername(req.params['usuario']);
@@ -529,6 +617,11 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             }, 'create');
             const alumnoActual = principal(res).id;
             const invitados = await buscarAmigosInvitados(client, alumnoActual, reserva.invitados);
+            await bloquearAlumnosDeReserva(client, alumnoActual, invitados);
+            const ocupados = await alumnosConChoque(client, invitados.map(invitado => invitado.id), reserva);
+            if (ocupados.size) {
+                throw new ApiFailure(409, 'Uno de los amigos ya tiene una clase o una invitación pendiente en ese horario. Volvé a cargar la lista e intentá de nuevo.');
+            }
             const participante = await prepareEntityWrite(participanteEntity, {
                 clase: clase['id'],
                 alumno: alumnoActual,
