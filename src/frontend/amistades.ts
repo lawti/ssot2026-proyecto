@@ -154,8 +154,6 @@ const accionesNotificacion = [
     {estado: 'bloqueada', icono: '⊘', clase: 'block', texto: 'Bloquear'},
 ] as const satisfies readonly {estado: RespuestaAmistad; icono: string; clase: string; texto: string}[];
 
-const nombreConUsuario = (alumno: AlumnoAmistad): string => `${alumno.nombre} ${alumno.apellido} (${alumno.usuario})`;
-
 export function crearNotificacionesAmistad(button: HTMLButtonElement, status: HTMLElement) {
     const dialog = document.querySelector<HTMLDialogElement>('#notifications-dialog')!;
     const contenido = document.querySelector<HTMLElement>('#notifications-content')!;
@@ -186,7 +184,7 @@ export function crearNotificacionesAmistad(button: HTMLButtonElement, status: HT
             const list = element('ul');
             list.className = 'notification-list';
             list.append(...respuestas.map(aviso => {
-                const item = element('li', `${nombreConUsuario(aviso)} ${avisos[aviso.estado]}`);
+                const item = element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`);
                 item.className = 'notification-response';
                 return item;
             }));
@@ -201,7 +199,7 @@ export function crearNotificacionesAmistad(button: HTMLButtonElement, status: HT
         const item = element('li');
         item.className = 'notification-request';
         item.dataset['usuario'] = solicitud.usuario;
-        const name = element('span', nombreConUsuario(solicitud));
+        const name = element('span', nombreVisible(solicitud));
         name.className = 'notification-name';
         const actions = element('div');
         actions.className = 'notification-actions';
@@ -210,7 +208,7 @@ export function crearNotificacionesAmistad(button: HTMLButtonElement, status: HT
             action.type = 'button';
             action.className = `notification-action ${clase}`;
             action.dataset['estado'] = estado;
-            action.setAttribute('aria-label', `${texto} solicitud de ${nombreConUsuario(solicitud)}`);
+            action.setAttribute('aria-label', `${texto} solicitud de ${nombreVisible(solicitud)}`);
             action.title = texto;
             actions.append(action);
         }
