@@ -9,14 +9,20 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
     function fit() {
         frame = 0;
         // la planilla, no otras tablas de la pantalla (la grilla de disponibilidad, el calendario)
-        const table = content.querySelector<HTMLTableElement>('.table-scroll > table');
+        const table = content.querySelector<HTMLTableElement>('.table-scroll table');
         if (table !== observedTable) {
             resize.disconnect();
             resize.observe(workspace);
             if (table) resize.observe(table);
             observedTable = table;
         }
-        if (workspace.hidden || !table || panel.matches(':modal')) return;
+        if (workspace.hidden || panel.matches(':modal')) return;
+        if (!table) {
+            workspace.classList.remove('docked');
+            toggle.hidden = panel.hidden;
+            if (panel.open) panel.close();
+            return;
+        }
         const panelStyle = panel.getAttribute('style');
         panel.style.cssText = 'display: block; visibility: hidden; width: max-content; max-width: none';
         const panelWidth = panel.getBoundingClientRect().width;

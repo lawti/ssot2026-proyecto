@@ -1,0 +1,633 @@
+import {element} from './dom.js';
+import type {createTableNavigation} from './table-navigation.js';
+import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente} from './api.js';
+import {crearGrilla} from './disponibilidad.js';
+import {crearSelectorMaterias} from './selector-materias.js';
+import {confirmAction} from './confirm.js';
+
+const sections = [
+    {name: 'clases', label: 'Clases'},
+    {name: 'configuracion', label: 'Configuración'},
+] as const;
+
+const configTabs = [
+    {id: 'datos-personales', label: 'Datos personales'},
+    {id: 'horarios', label: 'Horarios'},
+    {id: 'materias', label: 'Materias'},
+] as const;
+
+type DocenteNavigation = Pick<ReturnType<typeof createTableNavigation>, 'sections' | 'activate'>;
+type DocenteSection = typeof sections[number]['name'];
+type ConfigTab = typeof configTabs[number]['id'];
+type CampoPerfil = HTMLInputElement | HTMLTextAreaElement;
+
+function crearCampoPerfil(
+    labelText: string,
+    name: string,
+    value: string | null,
+    type: string,
+    maxLength: number,
+    required = false,
+    multiline = false,
+): {field: HTMLElement; control: CampoPerfil} {
+    const field = element('div');
+    field.className = multiline ? 'field docente-descripcion-field' : 'field';
+    const label = element('label', labelText);
+    const control = multiline ? element('textarea') : element('input');
+    control.id = `docente-dato-${name}`;
+    control.name = name;
+    control.value = value ?? '';
+    control.maxLength = maxLength;
+    control.required = required;
+    if (control instanceof HTMLInputElement) control.type = type;
+    else control.rows = 6;
+    label.htmlFor = control.id;
+    field.append(label, control);
+    return {field, control};
+}
+
+function crearLeyendaHorarios(): HTMLElement {
+    const leyenda = element('ul');
+    leyenda.className = 'docente-horarios-leyenda';
+    const estados = [
+        ['disponible', 'Disponible'],
+        ['confirmada', 'Clase confirmada'],
+        ['pendiente', 'Clase pendiente'],
+        ['no-disponible', 'No disponible'],
+    ] as const;
+    for (const [estado, texto] of estados) {
+        const item = element('li');
+        const muestra = element('span');
+        muestra.className = `docente-horarios-color ${estado}`;
+        muestra.setAttribute('aria-hidden', 'true');
+        item.append(muestra, element('span', texto));
+        leyenda.append(item);
+    }
+    return leyenda;
+}
+
+export function createDocenteWorkspace(content: HTMLElement, navigation: DocenteNavigation): void {
+    const clases = element('section');
+    clases.className = 'docente-view';
+    clases.append(element('h2', 'Clases'));
+
+    const configuracion = element('section');
+    configuracion.className = 'docente-view';
+    configuracion.append(element('h2', 'Configuración'));
+
+    const tablist = element('div');
+    tablist.className = 'docente-pasos';
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Configuración del docente');
+    const configTabElements = configTabs.map(({id, label}) => {
+        const button = element('button', label);
+        button.type = 'button';
+        button.id = `docente-tab-${id}`;
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-controls', `docente-panel-${id}`);
+
+        const panel = element('div');
+        panel.id = `docente-panel-${id}`;
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', button.id);
+        panel.tabIndex = 0;
+        panel.hidden = true;
+        tablist.append(button);
+        return {id, button, panel};
+    });
+    configuracion.append(tablist, ...configTabElements.map(({panel}) => panel));
+
+    const views = {clases, configuracion} satisfies Record<DocenteSection, HTMLElement>;
+    const panelDatosPersonales = configTabElements.find(({id}) => id === 'datos-personales')!.panel;
+    const panelHorarios = configTabElements.find(({id}) => id === 'horarios')!.panel;
+    const panelMaterias = configTabElements.find(({id}) => id === 'materias')!.panel;
+    const camposPerfil = [
+        'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
+    ] as const;
+    let datosPersonalesGuardados: DocenteDatosPersonalesResponse | undefined;
+    let controlesPerfil: Record<typeof camposPerfil[number], CampoPerfil> | undefined;
+    let botonGuardarPerfil: HTMLButtonElement | undefined;
+    let estadoPerfil: HTMLElement | undefined;
+    let perfilCargado = false;
+    let perfilCargando = false;
+    let perfilGuardando = false;
+    let pestanaActual: ConfigTab = 'datos-personales';
+
+    function leerPerfilActual(): DocenteDatosPersonalesResponse | undefined {
+        if (!controlesPerfil) return undefined;
+        const nullable = (value: string): string | null => value === '' ? null : value;
+        return {
+            nombre: controlesPerfil.nombre.value,
+            apellido: controlesPerfil.apellido.value,
+            email: nullable(controlesPerfil.email.value),
+            telefono: nullable(controlesPerfil.telefono.value),
+            fecha_nacimiento: nullable(controlesPerfil.fecha_nacimiento.value),
+            descripcion: nullable(controlesPerfil.descripcion.value),
+            direccion: nullable(controlesPerfil.direccion.value),
+        };
+    }
+
+    function perfilModificado(): boolean {
+        const actual = leerPerfilActual();
+        const guardados = datosPersonalesGuardados;
+        return !!actual && !!guardados &&
+            camposPerfil.some(campo => (actual[campo] ?? '') !== (guardados[campo] ?? ''));
+    }
+
+    function actualizarEstadoPerfil(): void {
+        if (!botonGuardarPerfil) return;
+        botonGuardarPerfil.hidden = !perfilModificado();
+        if (perfilModificado() && estadoPerfil) estadoPerfil.textContent = '';
+    }
+
+    function descartarDatosPersonales(): void {
+        if (!datosPersonalesGuardados || !controlesPerfil) return;
+        for (const campo of camposPerfil) controlesPerfil[campo].value = datosPersonalesGuardados[campo] ?? '';
+        if (estadoPerfil) estadoPerfil.textContent = '';
+        actualizarEstadoPerfil();
+    }
+
+    function renderizarDatosPersonales(datos: DocenteDatosPersonalesResponse): void {
+        datosPersonalesGuardados = datos;
+        const formulario = element('form');
+        formulario.className = 'docente-datos-personales';
+        const nombre = crearCampoPerfil('Nombre', 'nombre', datos.nombre, 'text', 100, true);
+        const apellido = crearCampoPerfil('Apellido', 'apellido', datos.apellido, 'text', 100, true);
+        const email = crearCampoPerfil('Email', 'email', datos.email, 'email', 100);
+        const telefono = crearCampoPerfil('Teléfono', 'telefono', datos.telefono, 'tel', 100);
+        const fechaNacimiento = crearCampoPerfil(
+            'Fecha de nacimiento', 'fecha_nacimiento', datos.fecha_nacimiento, 'date', 10,
+        );
+        const descripcion = crearCampoPerfil(
+            'Descripción', 'descripcion', datos.descripcion, 'text', 500, false, true,
+        );
+        const direccion = crearCampoPerfil('Dirección', 'direccion', datos.direccion, 'text', 100);
+        controlesPerfil = {
+            nombre: nombre.control,
+            apellido: apellido.control,
+            email: email.control,
+            telefono: telefono.control,
+            fecha_nacimiento: fechaNacimiento.control,
+            descripcion: descripcion.control,
+            direccion: direccion.control,
+        };
+        formulario.append(
+            nombre.field, apellido.field, email.field, telefono.field,
+            fechaNacimiento.field, descripcion.field, direccion.field,
+        );
+        botonGuardarPerfil = element('button', 'Guardar cambios');
+        botonGuardarPerfil.type = 'submit';
+        botonGuardarPerfil.className = 'primary';
+        botonGuardarPerfil.hidden = true;
+        const acciones = element('div');
+        acciones.className = 'docente-datos-personales-acciones';
+        acciones.append(botonGuardarPerfil);
+        formulario.append(acciones);
+        estadoPerfil = element('p');
+        estadoPerfil.className = 'docente-perfil-estado';
+        estadoPerfil.setAttribute('role', 'status');
+        estadoPerfil.setAttribute('aria-live', 'polite');
+        formulario.onsubmit = event => {
+            event.preventDefault();
+            void guardarPerfil(formulario);
+        };
+        for (const control of Object.values(controlesPerfil)) {
+            control.addEventListener('input', actualizarEstadoPerfil);
+            control.addEventListener('change', actualizarEstadoPerfil);
+        }
+        panelDatosPersonales.replaceChildren(formulario, estadoPerfil);
+    }
+
+    async function guardarPerfil(formulario: HTMLFormElement): Promise<void> {
+        if (!formulario.reportValidity()) return;
+        const datos = leerPerfilActual();
+        if (!datos || !perfilModificado() || !botonGuardarPerfil || !estadoPerfil) return;
+        perfilGuardando = true;
+        botonGuardarPerfil.disabled = true;
+        for (const control of Object.values(controlesPerfil ?? {})) control.disabled = true;
+        estadoPerfil.textContent = 'Guardando cambios…';
+        try {
+            await guardarDatosPersonalesDocente(datos);
+            datosPersonalesGuardados = datos;
+            actualizarEstadoPerfil();
+            estadoPerfil.textContent = 'Cambios guardados.';
+        } catch (error) {
+            estadoPerfil.textContent = error instanceof Error ? error.message : 'No se pudieron guardar los datos personales.';
+        } finally {
+            perfilGuardando = false;
+            botonGuardarPerfil.disabled = false;
+            for (const control of Object.values(controlesPerfil ?? {})) control.disabled = false;
+        }
+    }
+
+    async function cargarDatosPersonales(): Promise<void> {
+        if (perfilCargado || perfilCargando) return;
+        perfilCargando = true;
+        panelDatosPersonales.replaceChildren(element('p', 'Cargando datos personales…'));
+        try {
+            const datos = await obtenerDatosPersonalesDocente();
+            renderizarDatosPersonales(datos);
+            perfilCargado = true;
+        } catch (error) {
+            panelDatosPersonales.replaceChildren(element('p',
+                error instanceof Error ? error.message : 'No se pudieron cargar los datos personales.'));
+        } finally {
+            perfilCargando = false;
+        }
+    }
+
+    let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;
+    let editandoHorarios = false;
+    let grillaHorarios: ReturnType<typeof crearGrilla> | undefined;
+    let disponibilidadInicialEdicion: string | undefined;
+    let horariosGuardando = false;
+
+    function horariosModificados(): boolean {
+        return editandoHorarios && disponibilidadInicialEdicion !== undefined &&
+            grillaHorarios?.valor() !== disponibilidadInicialEdicion;
+    }
+
+    async function puedeAbandonarBorrador(): Promise<boolean> {
+        if (perfilGuardando || eliminacionMateriasEnCurso || horariosGuardando) return false;
+        const perfilPendiente = perfilModificado();
+        const materiasPendientes = materiasSeleccionadas.size > 0;
+        const horariosPendientes = horariosModificados();
+        if (!perfilPendiente && !materiasPendientes && !horariosPendientes) {
+            descartarSeleccionMaterias();
+            if (editandoHorarios) descartarCambiosHorarios();
+            return true;
+        }
+        const descartar = await confirmAction({
+            title: 'Descartar borrador',
+            message: 'Cambiar de vista descartará los cambios sin guardar. ¿Continuar?',
+            confirmText: 'Descartar',
+            danger: true,
+        });
+        if (descartar) {
+            if (perfilPendiente) descartarDatosPersonales();
+            descartarSeleccionMaterias();
+            if (horariosPendientes) descartarCambiosHorarios();
+        }
+        return descartar;
+    }
+
+    let horariosCargados = false;
+    let horariosCargando = false;
+    let materiasCargadas = false;
+    let materiasCargando = false;
+    let materiasActuales: string[] = [];
+    let seleccionandoMaterias = false;
+    let materiasSeleccionadas = new Set<string>();
+    let eliminacionMateriasEnCurso = false;
+    let estadoMaterias = '';
+    let botonConfirmarEliminacion: HTMLButtonElement | undefined;
+
+    function renderizarMaterias(): void {
+        const bloque = element('div');
+        bloque.className = 'docente-materias-bloque';
+        const acciones = element('div');
+        acciones.className = 'docente-materias-acciones';
+        const agregar = element('button', '+ Agregar materias');
+        agregar.type = 'button';
+        agregar.disabled = seleccionandoMaterias || eliminacionMateriasEnCurso;
+        agregar.onclick = abrirDialogoAgregarMaterias;
+        const eliminar = element('button', '- Eliminar materias');
+        eliminar.type = 'button';
+        eliminar.disabled = eliminacionMateriasEnCurso || seleccionandoMaterias || !materiasActuales.length;
+        eliminar.setAttribute('aria-pressed', String(seleccionandoMaterias));
+        eliminar.onclick = () => {
+            seleccionandoMaterias = true;
+            materiasSeleccionadas.clear();
+            estadoMaterias = '';
+            renderizarMaterias();
+        };
+        acciones.append(agregar, eliminar);
+
+        const elementos: HTMLElement[] = [acciones];
+        if (materiasActuales.length) {
+            const lista = element('ul');
+            lista.className = 'docente-materias-lista';
+            lista.setAttribute('aria-label', 'Materias que ofrecés');
+            for (const materia of materiasActuales) {
+                const item = element('li');
+                if (seleccionandoMaterias) {
+                    const opcion = element('label');
+                    const checkbox = element('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.checked = materiasSeleccionadas.has(materia);
+                    checkbox.disabled = eliminacionMateriasEnCurso;
+                    checkbox.addEventListener('change', () => {
+                        if (checkbox.checked) materiasSeleccionadas.add(materia);
+                        else materiasSeleccionadas.delete(materia);
+                        if (botonConfirmarEliminacion) {
+                            botonConfirmarEliminacion.disabled = !materiasSeleccionadas.size || eliminacionMateriasEnCurso;
+                        }
+                    });
+                    opcion.append(checkbox, element('span', materia));
+                    item.append(opcion);
+                } else {
+                    item.append(element('span', materia));
+                }
+                lista.append(item);
+            }
+            elementos.push(lista);
+        } else {
+            const vacio = element('p', 'No tenés materias registradas.');
+            vacio.className = 'docente-materias-vacio';
+            elementos.push(vacio);
+        }
+
+        if (seleccionandoMaterias) {
+            const confirmacion = element('div');
+            confirmacion.className = 'docente-materias-confirmacion';
+            botonConfirmarEliminacion = element('button', 'Confirmar eliminación');
+            botonConfirmarEliminacion.type = 'button';
+            botonConfirmarEliminacion.className = 'danger primary';
+            botonConfirmarEliminacion.disabled = !materiasSeleccionadas.size || eliminacionMateriasEnCurso;
+            botonConfirmarEliminacion.onclick = () => { void confirmarEliminacionMaterias(); };
+            const descartar = element('button', 'Descartar cambios');
+            descartar.type = 'button';
+            descartar.className = 'docente-materias-descartar';
+            descartar.disabled = eliminacionMateriasEnCurso;
+            descartar.onclick = descartarSeleccionMaterias;
+            confirmacion.append(botonConfirmarEliminacion, descartar);
+            elementos.push(confirmacion);
+        } else {
+            botonConfirmarEliminacion = undefined;
+        }
+        if (estadoMaterias) {
+            const estado = element('p', estadoMaterias);
+            estado.className = 'docente-materias-estado';
+            estado.setAttribute('role', 'status');
+            estado.setAttribute('aria-live', 'polite');
+            elementos.push(estado);
+        }
+        bloque.replaceChildren(...elementos);
+        panelMaterias.replaceChildren(bloque);
+    }
+
+    function descartarSeleccionMaterias(): void {
+        if (!seleccionandoMaterias && !materiasSeleccionadas.size) return;
+        seleccionandoMaterias = false;
+        materiasSeleccionadas.clear();
+        estadoMaterias = '';
+        renderizarMaterias();
+    }
+
+    async function confirmarEliminacionMaterias(): Promise<void> {
+        if (!materiasSeleccionadas.size || eliminacionMateriasEnCurso) return;
+        const seleccion = [...materiasSeleccionadas];
+        eliminacionMateriasEnCurso = true;
+        estadoMaterias = 'Eliminando materias…';
+        renderizarMaterias();
+        try {
+            await eliminarMateriasDocente(seleccion);
+            materiasActuales = materiasActuales.filter(materia => !materiasSeleccionadas.has(materia));
+            materiasSeleccionadas.clear();
+            seleccionandoMaterias = false;
+            estadoMaterias = 'Materias eliminadas.';
+        } catch (error) {
+            estadoMaterias = error instanceof Error ? error.message : 'No se pudieron eliminar las materias.';
+        } finally {
+            eliminacionMateriasEnCurso = false;
+            renderizarMaterias();
+        }
+    }
+
+    async function cargarMaterias(): Promise<void> {
+        if (materiasCargadas || materiasCargando) return;
+        materiasCargando = true;
+        panelMaterias.replaceChildren(element('p', 'Cargando materias…'));
+        try {
+            const {materias} = await obtenerMateriasDocente();
+            materiasActuales = materias;
+            renderizarMaterias();
+            materiasCargadas = true;
+        } catch (error) {
+            panelMaterias.replaceChildren(element('p',
+                error instanceof Error ? error.message : 'No se pudieron cargar las materias.'));
+        } finally {
+            materiasCargando = false;
+        }
+    }
+
+    function abrirDialogoAgregarMaterias(): void {
+        const dialog = element('dialog');
+        dialog.className = 'docente-materias-dialog';
+        const titulo = element('h2', 'Agregar materias');
+        titulo.id = 'docente-agregar-materias-titulo';
+        dialog.setAttribute('aria-labelledby', titulo.id);
+
+        const estado = element('p');
+        estado.className = 'docente-materias-dialog-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        const acciones = element('div');
+        acciones.className = 'docente-materias-dialog-acciones';
+        const confirmar = element('button', 'Agregar materias');
+        confirmar.type = 'button';
+        confirmar.className = 'primary';
+        confirmar.disabled = true;
+        const descartar = element('button', 'Descartar cambios');
+        descartar.type = 'button';
+        descartar.className = 'docente-materias-descartar';
+        acciones.append(confirmar, descartar);
+
+        let guardando = false;
+        let selector: ReturnType<typeof crearSelectorMaterias> | undefined;
+        selector = crearSelectorMaterias(async q => {
+            const catalogo = await obtenerMateriasDisponiblesDocente(q);
+            return {
+                ...catalogo,
+                maximo: Math.max(0, catalogo.maximo - materiasActuales.length),
+            };
+        }, 'Seleccioná las materias que querés agregar.', () => {
+            if (selector) confirmar.disabled = guardando || !selector.elegidas().length;
+        });
+        confirmar.onclick = () => { void guardar(); };
+        descartar.onclick = () => cerrar();
+        dialog.addEventListener('cancel', event => {
+            if (guardando) event.preventDefault();
+        });
+        dialog.addEventListener('close', () => dialog.remove());
+        dialog.append(titulo, selector.elemento, estado, acciones);
+        document.body.append(dialog);
+        dialog.showModal();
+        selector.mostrar();
+
+        function cerrar(): void {
+            if (dialog.open) dialog.close();
+            dialog.remove();
+        }
+
+        async function guardar(): Promise<void> {
+            if (!selector || guardando) return;
+            const seleccionadas = selector.elegidas();
+            if (!seleccionadas.length) return;
+            guardando = true;
+            confirmar.disabled = true;
+            descartar.disabled = true;
+            estado.textContent = 'Agregando materias…';
+            try {
+                await agregarMateriasDocente(seleccionadas);
+                materiasActuales = [...materiasActuales, ...seleccionadas]
+                    .sort((a, b) => a.localeCompare(b, 'es'));
+                estadoMaterias = 'Materias agregadas.';
+                renderizarMaterias();
+                cerrar();
+            } catch (error) {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudieron agregar las materias.';
+            } finally {
+                guardando = false;
+                confirmar.disabled = !selector.elegidas().length;
+                descartar.disabled = false;
+            }
+        }
+    }
+
+    function renderizarHorarios(mensaje = ''): void {
+        if (!horariosActuales) return;
+        const grilla = crearGrilla(horariosActuales.disponibilidad, {
+            soloLectura: !editandoHorarios,
+            disponibilidadPendiente: horariosActuales.disponibilidadPendiente,
+            disponibilidadConfirmada: horariosActuales.disponibilidadConfirmada,
+            mensajeAyuda: editandoHorarios
+                ? 'Marcá o desmarcá los bloques disponibles y confirmá los cambios.'
+                : 'Vista semanal de disponibilidad y clases recurrentes.',
+        });
+        grillaHorarios = grilla;
+        disponibilidadInicialEdicion = editandoHorarios ? grilla.valor() : undefined;
+        const contenido = element('div');
+        contenido.className = 'docente-horarios';
+        grilla.elemento.classList.add('docente-horarios-grilla');
+        contenido.append(grilla.elemento, crearLeyendaHorarios());
+
+        const acciones = element('div');
+        acciones.className = 'docente-horarios-acciones';
+        const editar = element('button', 'Editar horarios');
+        editar.type = 'button';
+        editar.className = 'docente-horarios-editar';
+        editar.hidden = editandoHorarios;
+        editar.onclick = () => {
+            editandoHorarios = true;
+            renderizarHorarios();
+        };
+        const confirmar = element('button', 'Confirmar cambios');
+        confirmar.type = 'button';
+        confirmar.className = 'primary';
+        confirmar.hidden = !editandoHorarios;
+        const descartar = element('button', 'Descartar cambios');
+        descartar.type = 'button';
+        descartar.className = 'danger primary';
+        descartar.hidden = !editandoHorarios;
+        const accionesEdicion = element('div');
+        accionesEdicion.className = 'actions';
+        accionesEdicion.hidden = !editandoHorarios;
+        accionesEdicion.append(confirmar, descartar);
+        acciones.append(editar, accionesEdicion);
+
+        const estado = element('p', mensaje);
+        estado.className = 'docente-horarios-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        confirmar.onclick = () => { void guardarHorarios(grilla, confirmar, descartar, estado); };
+        descartar.onclick = descartarCambiosHorarios;
+
+        const bloque = element('div');
+        bloque.className = 'docente-horarios-bloque';
+        bloque.append(contenido, acciones, estado);
+        panelHorarios.replaceChildren(bloque);
+        grilla.mostrar();
+    }
+
+    function descartarCambiosHorarios(): void {
+        editandoHorarios = false;
+        disponibilidadInicialEdicion = undefined;
+        renderizarHorarios();
+    }
+
+    async function guardarHorarios(
+        grilla: ReturnType<typeof crearGrilla>,
+        confirmar: HTMLButtonElement,
+        descartar: HTMLButtonElement,
+        estado: HTMLElement,
+    ): Promise<void> {
+        if (horariosGuardando) return;
+        const horariosGuardados = horariosActuales;
+        if (!horariosGuardados) {
+            estado.textContent = 'No se pudieron cargar los horarios.';
+            return;
+        }
+        horariosGuardando = true;
+        confirmar.disabled = true;
+        descartar.disabled = true;
+        estado.textContent = 'Guardando cambios…';
+        try {
+            const disponibilidad = grilla.valor();
+            await actualizarDisponibilidadDocente(disponibilidad);
+            horariosActuales = {...horariosGuardados, disponibilidad};
+            editandoHorarios = false;
+            renderizarHorarios('Cambios guardados.');
+        } catch (error) {
+            estado.textContent = error instanceof Error ? error.message : 'No se pudieron guardar los horarios.';
+            confirmar.disabled = false;
+            descartar.disabled = false;
+        } finally {
+            horariosGuardando = false;
+        }
+    }
+
+    async function cargarHorarios(): Promise<void> {
+        if (horariosCargando) return;
+        horariosCargando = true;
+        panelHorarios.replaceChildren(element('p', 'Cargando horarios…'));
+        try {
+            horariosActuales = await obtenerHorariosDocente();
+            horariosCargados = true;
+            renderizarHorarios();
+        } catch (error) {
+            panelHorarios.replaceChildren(element('p',
+                error instanceof Error ? error.message : 'No se pudieron cargar los horarios.'));
+        } finally {
+            horariosCargando = false;
+        }
+    }
+    const showConfigTab = (name: ConfigTab) => {
+        pestanaActual = name;
+        for (const {id, button, panel} of configTabElements) {
+            const active = id === name;
+            button.setAttribute('aria-selected', String(active));
+            panel.hidden = !active;
+        }
+        if (name === 'datos-personales') void cargarDatosPersonales();
+        if (name === 'horarios' && !horariosCargados && !horariosCargando) void cargarHorarios();
+        if (name === 'materias') void cargarMaterias();
+    };
+    async function seleccionarPestanaConfiguracion(name: ConfigTab): Promise<void> {
+        if (name !== pestanaActual && !await puedeAbandonarBorrador()) return;
+        navigation.activate('configuracion');
+        showConfigTab(name);
+    }
+    for (const {id, button} of configTabElements) button.onclick = () => {
+        void seleccionarPestanaConfiguracion(id);
+    };
+
+    let seccionActual: DocenteSection | undefined;
+    async function showSection(name: string): Promise<void> {
+        if (name !== 'clases' && name !== 'configuracion') return;
+        const section: DocenteSection = name;
+        if (section !== seccionActual && !await puedeAbandonarBorrador()) return;
+        if (section === seccionActual) {
+            navigation.activate(section);
+            return;
+        }
+        seccionActual = section;
+        navigation.activate(section);
+        content.replaceChildren(views[section]);
+        if (section === 'configuracion') showConfigTab('datos-personales');
+    }
+
+    navigation.sections('Menú docente', sections, name => { void showSection(name); });
+    void showSection('clases');
+}

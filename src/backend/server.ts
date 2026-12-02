@@ -10,6 +10,7 @@ import {registerLandingApi} from './landing.js';
 import {registerRegistroApi} from './registro.js';
 import {registerDocenteSearchApi} from './busqueda-docentes.js';
 import {registerAmistadesApi} from './amistades.js';
+import {registerPerfilDocenteApi} from './perfil-docente.js';
 
 const pool = new Pool(databaseConfig);
 const app = express();
@@ -20,6 +21,7 @@ registerAuthApi(app, pool, auth);
 registerRegistroApi(app, pool, auth);
 registerAmistadesApi(app, pool, auth);
 registerDocenteSearchApi(app, pool, auth);
+registerPerfilDocenteApi(app, pool, auth, publish);
 registerEntityApi(app, pool, auth, publish);
 registerLandingApi(app);
 

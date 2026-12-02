@@ -14,6 +14,7 @@ import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
+import {createDocenteWorkspace} from './docente-workspace.js';
 import {crearAmistades, crearNotificacionesAmistad} from './amistades.js';
 
 let labels: Readonly<Record<string, string>> = {};
@@ -45,7 +46,7 @@ let resumeLive = () => {};
 let canLeaveView = async () => true;
 let viewGeneration = 0;
 let currentEntity: EntityName | null = null;
-// las pantallas del alumno, en el mismo panel de navegación que las planillas del admin
+// las pantallas del alumno, en el mismo menú lateral que las del docente (navigation.sections)
 const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
     docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
     amigos: {label: 'Amigos', crear: crearAmistades},
@@ -58,7 +59,6 @@ function mostrarVistaAlumno(name: string): void {
     navigation.activate(name);
 }
 const navigation = createTableNavigation(name => {
-    if (esAlumno) { mostrarVistaAlumno(name); return; }
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
@@ -594,12 +594,11 @@ initializeAuthentication(user => {
     if (user.rol !== 'administrador') {
         workspace.disabled = false;
         if (esAlumno) {
-            navigation.catalog(Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})));
+            navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
             mostrarVistaAlumno('docentes');
             actualizarNotificaciones();
         } else {
-            navigation.catalog([]);
-            content.textContent = 'Front del docente';
+            createDocenteWorkspace(content, navigation);
         }
         return;
     }

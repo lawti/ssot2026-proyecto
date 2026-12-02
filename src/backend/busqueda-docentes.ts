@@ -23,7 +23,7 @@ type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
     disponibilidadCoincidente: string;
 };
 type DocenteReservaRow = Pick<StoredRow<'docentes'>, 'id' | 'direccion' | 'disponibilidad'>;
-type ReglaClaseRow = {
+export type ReglaClaseRow = {
     docente: string;
     estado: 'aceptada' | 'pendiente';
     fechaInicio: string;
@@ -61,13 +61,13 @@ const participanteEntity = completeEntity(myContext, myEntities.participantes);
 
 /* Los joins siguen las fks del SSOT (entitySql().joinFk): el docente con su usuario por (id, rol),
    la regla con su clase, la cancelación con su regla. */
-const docenteConUsuario = `${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
+export const docenteConUsuario = `${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
     `ON ${docentes.joinFk('usuario', 'docente', 'usuario')}`;
 // las materias que ofrece cada docente (alias docente), como subconsulta correlacionada
 const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk('docente', 'dictado', 'docente')}`;
 /* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
    canceladas de cada regla. La usan la reserva y la búsqueda por horario. */
-const sqlReglasDeClases = (filtro: string): string =>
+export const sqlReglasDeClases = (filtro: string): string =>
     `SELECT clase.${clases.column('docente')} AS docente, clase.${clases.column('estado')} AS estado, ` +
     `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
     `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
@@ -88,7 +88,7 @@ const duracionClaseConfig = {
 } as const satisfies DuracionClaseConfig;
 const lunesEpoca = Temporal.PlainDate.from('1970-01-05');
 // "hoy" en la zona de los usuarios (value-types.ts), no en la del servidor
-const hoy = (): Temporal.PlainDate => Temporal.Now.plainDateISO(zonaHoraria);
+export const hoy = (): Temporal.PlainDate => Temporal.Now.plainDateISO(zonaHoraria);
 // el mismo orden alfabético que la base, sin mandar los acentos al final
 const compararTexto = new Intl.Collator('es').compare;
 
@@ -228,13 +228,13 @@ async function validarDisponibilidadReserva(
     return docente;
 }
 
-function minutosDeHora(value: string): number {
+export function minutosDeHora(value: string): number {
     const match = /^([01]\d|2[0-3]):([0-5]\d)(?::00(?:\.0+)?)?$/.exec(value);
     if (!match) throw new Error('La base devolvió una hora inválida para una regla horaria.');
     return Number(match[1]) * 60 + Number(match[2]);
 }
 
-function semanaDe(fecha: Temporal.PlainDate): bigint {
+export function semanaDe(fecha: Temporal.PlainDate): bigint {
     const dias = lunesEpoca.until(fecha, {largestUnit: 'days'}).days;
     return BigInt(Math.floor(dias / 7));
 }
@@ -625,4 +625,5 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
     });
     router.use(apiErrorHandler);
     app.use('/api/alumnos', router);
+
 }
