@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -117,6 +117,29 @@ export async function registroCampos(): Promise<RegistroCampos> {
 }
 export async function registroMaterias(q?: string): Promise<RegistroMaterias> {
     return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroMaterias>;
+}
+function esDocenteDatosPersonalesResponse(value: unknown): value is DocenteDatosPersonalesResponse {
+    if (typeof value !== 'object' || value === null ||
+        !('nombre' in value) || !('apellido' in value) || !('email' in value) ||
+        !('telefono' in value) || !('fecha_nacimiento' in value) || !('descripcion' in value) || !('direccion' in value)) {
+        return false;
+    }
+    return typeof value.nombre === 'string' && typeof value.apellido === 'string' &&
+        (typeof value.email === 'string' || value.email === null) &&
+        (typeof value.telefono === 'string' || value.telefono === null) &&
+        (typeof value.fecha_nacimiento === 'string' || value.fecha_nacimiento === null) &&
+        (typeof value.descripcion === 'string' || value.descripcion === null) &&
+        (typeof value.direccion === 'string' || value.direccion === null);
+}
+export async function obtenerDatosPersonalesDocente(): Promise<DocenteDatosPersonalesResponse> {
+    const response: unknown = await (await request('/api/docentes/perfil')).json();
+    if (!esDocenteDatosPersonalesResponse(response)) {
+        throw new Error('El servidor devolvió datos personales de docente inválidos.');
+    }
+    return response;
+}
+export async function guardarDatosPersonalesDocente(datos: DocenteDatosPersonalesResponse): Promise<void> {
+    await request('/api/docentes/perfil', 'PUT', datos);
 }
 export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
     const query = new URLSearchParams({q});
