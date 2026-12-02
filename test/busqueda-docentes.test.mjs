@@ -126,6 +126,30 @@ test('alumnos cannot read a teacher private schedule', async t => {
         assert.deepEqual(await profile.json(), {error: 'No tenés permiso para realizar esta operación.'});
         assert.equal(calls.length, method === 'GET' ? 3 : 4);
     }
+    const materias = await request('/api/docentes/materias');
+    assert.equal(materias.status, 403);
+    assert.deepEqual(await materias.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 5);
+});
+
+test('docentes can read their registered subjects in alphabetical order', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."dictados" AS dictado')) {
+            return {rows: [{materia: 'Álgebra'}, {materia: 'Física'}], rowCount: 2};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/materias');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física']});
+    assert.deepEqual(calls.at(-1).values, [docente.id]);
+    assert.match(calls.at(-1).sql, /ORDER BY dictado\."materia"/);
 });
 
 test('docentes can read and atomically update their own personal data', async t => {

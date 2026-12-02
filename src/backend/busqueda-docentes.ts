@@ -11,7 +11,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, EntityName, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -752,6 +752,14 @@ export function registerDocenteSearchApi(
     const docenteRouter = express.Router();
     docenteRouter.use(auth.requireUser, auth.requireRol('docente'));
     docenteRouter.use(express.json({limit: '8kb'}));
+    docenteRouter.get('/materias', async (_req, res) => {
+        const {rows} = await pool.query<{materia: string}>(
+            `SELECT dictado.${dictados.column('materia')} AS materia FROM ${dictados.table} AS dictado ` +
+            `WHERE dictado.${dictados.column('docente')} = $1 ORDER BY dictado.${dictados.column('materia')}`,
+            [principal(res).id],
+        );
+        res.json({materias: rows.map(({materia}) => materia)} satisfies DocenteMateriasResponse);
+    });
     docenteRouter.get('/perfil', async (_req, res) => {
         const {rows} = await pool.query<DocenteDatosPersonalesResponse>(
             `SELECT usuario.${usuarios.column('nombre')} AS nombre, ` +

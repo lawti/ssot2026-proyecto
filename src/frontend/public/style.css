@@ -273,6 +273,10 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-descripcion-field, .docente-datos-personales-acciones { grid-column: 1; }
 .docente-datos-personales-acciones { display: flex; justify-content: center; margin-top: 4px; }
 .docente-perfil-estado { margin: 8px 0; }
+.docente-materias-lista { width: min(40vw, 480px); max-height: min(50vh, 360px); overflow-y: auto; margin: 0 auto; padding: 0; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
+.docente-materias-lista > li { padding: 8px 12px; text-align: center; }
+.docente-materias-lista > li + li { border-top: 1px solid var(--divider); }
+.docente-materias-vacio { text-align: center; }
 .docente-horarios-bloque { width: fit-content; max-width: 100%; margin: 0 auto; }
 .docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
 .docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
@@ -293,6 +297,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }
 @media (max-width: 640px) {
     .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
+    .docente-materias-lista { width: min(100%, 480px); }
     .docente-horarios { flex-direction: column; align-items: stretch; }
     .docente-horarios-grilla { flex: 0 1 auto; }
     .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }

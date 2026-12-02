@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente} from './api.js';
+import {actualizarDisponibilidadDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {confirmAction} from './confirm.js';
 
@@ -100,6 +100,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     const views = {clases, configuracion} satisfies Record<DocenteSection, HTMLElement>;
     const panelDatosPersonales = configTabElements.find(({id}) => id === 'datos-personales')!.panel;
     const panelHorarios = configTabElements.find(({id}) => id === 'horarios')!.panel;
+    const panelMaterias = configTabElements.find(({id}) => id === 'materias')!.panel;
     const camposPerfil = [
         'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
     ] as const;
@@ -252,6 +253,38 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     let horariosCargando = false;
     let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;
     let editandoHorarios = false;
+    let materiasCargadas = false;
+    let materiasCargando = false;
+
+    function renderizarMaterias(materias: readonly string[]): void {
+        if (!materias.length) {
+            const vacio = element('p', 'No tenés materias registradas.');
+            vacio.className = 'docente-materias-vacio';
+            panelMaterias.replaceChildren(vacio);
+            return;
+        }
+        const lista = element('ul');
+        lista.className = 'docente-materias-lista';
+        lista.setAttribute('aria-label', 'Materias que ofrecés');
+        lista.append(...materias.map(materia => element('li', materia)));
+        panelMaterias.replaceChildren(lista);
+    }
+
+    async function cargarMaterias(): Promise<void> {
+        if (materiasCargadas || materiasCargando) return;
+        materiasCargando = true;
+        panelMaterias.replaceChildren(element('p', 'Cargando materias…'));
+        try {
+            const {materias} = await obtenerMateriasDocente();
+            renderizarMaterias(materias);
+            materiasCargadas = true;
+        } catch (error) {
+            panelMaterias.replaceChildren(element('p',
+                error instanceof Error ? error.message : 'No se pudieron cargar las materias.'));
+        } finally {
+            materiasCargando = false;
+        }
+    }
 
     function renderizarHorarios(mensaje = ''): void {
         if (!horariosActuales) return;
@@ -360,6 +393,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
         if (name === 'datos-personales') void cargarDatosPersonales();
         if (name === 'horarios' && !horariosCargados && !horariosCargando) void cargarHorarios();
+        if (name === 'materias') void cargarMaterias();
     };
     async function seleccionarPestanaConfiguracion(name: ConfigTab): Promise<void> {
         if (name !== pestanaActual && !await puedeAbandonarDatosPersonales()) return;

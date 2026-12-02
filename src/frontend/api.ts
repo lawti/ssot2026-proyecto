@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -140,6 +140,17 @@ export async function obtenerDatosPersonalesDocente(): Promise<DocenteDatosPerso
 }
 export async function guardarDatosPersonalesDocente(datos: DocenteDatosPersonalesResponse): Promise<void> {
     await request('/api/docentes/perfil', 'PUT', datos);
+}
+function esDocenteMateriasResponse(value: unknown): value is DocenteMateriasResponse {
+    return typeof value === 'object' && value !== null && 'materias' in value &&
+        Array.isArray(value.materias) && value.materias.every(materia => typeof materia === 'string');
+}
+export async function obtenerMateriasDocente(): Promise<DocenteMateriasResponse> {
+    const response: unknown = await (await request('/api/docentes/materias')).json();
+    if (!esDocenteMateriasResponse(response)) {
+        throw new Error('El servidor devolvió una lista de materias inválida.');
+    }
+    return response;
 }
 export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
     const query = new URLSearchParams({q});
