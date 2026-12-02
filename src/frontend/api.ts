@@ -1,4 +1,4 @@
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocenteSolicitudesPendientesResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -180,6 +180,36 @@ export async function obtenerSolicitudesPendientesDocente(): Promise<DocenteSoli
 }
 export async function retirarSolicitudesDocente(ids: readonly string[]): Promise<void> {
     await request('/api/docentes/solicitudes', 'DELETE', {ids});
+}
+function esDocenteSolicitudesDisponiblesResponse(value: unknown): value is DocenteSolicitudesDisponiblesResponse {
+    return typeof value === 'object' && value !== null && 'solicitudes' in value &&
+        Array.isArray(value.solicitudes) && value.solicitudes.every(solicitud =>
+            typeof solicitud === 'object' && solicitud !== null &&
+            'id' in solicitud && typeof solicitud.id === 'string' &&
+            'materia' in solicitud && typeof solicitud.materia === 'string');
+}
+export async function obtenerSolicitudesDisponiblesDocente(q?: string): Promise<DocenteSolicitudesDisponiblesResponse> {
+    const query = new URLSearchParams();
+    if (q) query.set('q', q);
+    const response: unknown = await (await request(
+        `/api/docentes/solicitudes/disponibles${query.size ? `?${query}` : ''}`,
+    )).json();
+    if (!esDocenteSolicitudesDisponiblesResponse(response)) {
+        throw new Error('El servidor devolvió una lista de solicitudes activas inválida.');
+    }
+    return response;
+}
+export async function solicitarMateriasDocente(
+    ids: readonly string[], nuevaMateria?: string,
+): Promise<DocenteSolicitudesPendientesResponse> {
+    const response: unknown = await (await request('/api/docentes/solicitudes', 'POST', {
+        solicitudes: ids,
+        nuevaMateria: nuevaMateria ?? null,
+    })).json();
+    if (!esDocenteSolicitudesPendientesResponse(response)) {
+        throw new Error('El servidor devolvió una confirmación de solicitud inválida.');
+    }
+    return response;
 }
 export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
     const query = new URLSearchParams({q});

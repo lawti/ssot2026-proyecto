@@ -11,7 +11,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
 import {appTypeBehaviours, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocenteSolicitudesPendientesResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, RegistroMaterias, ReservaClaseResponse} from './browser-contract.js';
+import type {ConfiguracionBusquedaHorario, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, PeriodicidadClase, RegistroMaterias, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, EntityName, StoredRow} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -63,6 +63,8 @@ const docenteEntity = completeEntity(myContext, myEntities.docentes);
 const claseEntity = completeEntity(myContext, myEntities.clases);
 const reglaHorariaEntity = completeEntity(myContext, myEntities.reglas_horarias);
 const participanteEntity = completeEntity(myContext, myEntities.participantes);
+const solicitudEntity = completeEntity(myContext, myEntities.solicitudes);
+const solicitanteEntity = completeEntity(myContext, myEntities.solicitantes);
 
 /* Los joins siguen las fks del SSOT (entitySql().joinFk): el docente con su usuario por (id, rol),
    la regla con su clase, la cancelación con su regla. */
@@ -156,10 +158,9 @@ function leerBusqueda(value: unknown): string {
     return typeof value === 'string' ? value.trim() : '';
 }
 
-function leerIdsSolicitudes(value: unknown): string[] {
-    if (!Array.isArray(value) || !value.length) {
-        throw new ApiFailure(400, 'Seleccioná al menos una solicitud para retirar.');
-    }
+function leerIdsSolicitudes(value: unknown, permitirVacio = false): string[] {
+    if (!Array.isArray(value)) throw new ApiFailure(400, 'La selección de solicitudes es inválida.');
+    if (!permitirVacio && !value.length) throw new ApiFailure(400, 'Seleccioná al menos una solicitud.');
     const ids: string[] = [];
     for (const id of value) {
         if (typeof id !== 'string' || !id || id.trim() !== id || id.length > 100 || ids.includes(id)) {
@@ -807,6 +808,151 @@ export function registerDocenteSearchApi(
             [principal(res).id],
         );
         res.json({solicitudes: rows} satisfies DocenteSolicitudesPendientesResponse);
+    });
+    docenteRouter.get('/solicitudes/disponibles', async (req, res) => {
+        const busqueda = leerBusqueda(req.query['q']);
+        const materia = `solicitud.${solicitudes.column('materia')}`;
+        const {rows} = await pool.query<{id: string; materia: string}>(
+            `SELECT solicitud.${solicitudes.column('id')} AS id, ${materia} AS materia ` +
+            `FROM ${solicitudes.table} AS solicitud ` +
+            `WHERE solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+            `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
+            `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
+            `AND solicitante.${solicitantes.column('docente')} = $1 ` +
+            `AND solicitante.${solicitantes.column('estado')} = 'activo') ` +
+            `AND strpos(${textoBuscable(materia)}, ${textoBuscable('$2')}) > 0 ` +
+            `ORDER BY ${materia}, solicitud.${solicitudes.column('id')}`,
+            [principal(res).id, busqueda],
+        );
+        res.json({solicitudes: rows} satisfies DocenteSolicitudesDisponiblesResponse);
+    });
+    docenteRouter.post('/solicitudes', async (req, res) => {
+        const body = readObject(req.body, ['solicitudes', 'nuevaMateria']);
+        const ids = leerIdsSolicitudes(body['solicitudes'], true);
+        const nuevaMateriaLeida = body['nuevaMateria'] === null
+            ? null
+            : leerTexto(body['nuevaMateria'], 'nuevaMateria').trim();
+        const nuevaMateria = nuevaMateriaLeida === '' ? null : nuevaMateriaLeida;
+        if (!ids.length && nuevaMateria === null) {
+            throw new ApiFailure(400, 'Seleccioná solicitudes o escribí una materia nueva.');
+        }
+
+        const idDocente = principal(res).id;
+        const nuevaSolicitud = nuevaMateria === null ? undefined : await prepareEntityWrite(
+            solicitudEntity,
+            {materia: nuevaMateria, estado: 'abierta', fecha_cierre: null},
+            'create',
+        );
+
+        const client = await pool.connect();
+        let transactionStarted = false;
+        let solicitudesActualizadas: {id: string; materia: string}[] = [];
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+
+            if (nuevaMateria !== null) {
+                await client.query(
+                    `SELECT pg_advisory_xact_lock(hashtext(${textoBuscable('$1')}))`,
+                    [nuevaMateria],
+                );
+                const yaExisteEnCatalogo = await client.query(
+                    `SELECT 1 FROM ${catalogoMaterias.table} AS catalogo ` +
+                    `WHERE ${textoBuscable(`catalogo.${catalogoMaterias.column('materia')}`)} = ${textoBuscable('$1')} LIMIT 1`,
+                    [nuevaMateria],
+                );
+                if (yaExisteEnCatalogo.rowCount) {
+                    throw new ApiFailure(409, 'Esa materia ya existe en el catálogo. Podés agregarla desde la lista de materias.');
+                }
+                const yaHaySolicitud = await client.query(
+                    `SELECT solicitud.${solicitudes.column('id')} FROM ${solicitudes.table} AS solicitud ` +
+                    `WHERE solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+                    `AND ${textoBuscable(`solicitud.${solicitudes.column('materia')}`)} = ${textoBuscable('$1')} ` +
+                    `FOR UPDATE`,
+                    [nuevaMateria],
+                );
+                if (yaHaySolicitud.rowCount) {
+                    throw new ApiFailure(409, 'Ya hay una solicitud activa para esa materia. Seleccionala de la lista.');
+                }
+            }
+
+            if (ids.length) {
+                const seleccionadas = await client.query<{id: string; materia: string}>(
+                    `SELECT solicitud.${solicitudes.column('id')} AS id, solicitud.${solicitudes.column('materia')} AS materia ` +
+                    `FROM ${solicitudes.table} AS solicitud ` +
+                    `WHERE solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
+                    `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+                    `ORDER BY solicitud.${solicitudes.column('id')} FOR UPDATE`,
+                    [ids],
+                );
+                if (seleccionadas.rowCount !== ids.length) {
+                    throw new ApiFailure(409, 'Una o más solicitudes ya no están activas.');
+                }
+                const relaciones = await client.query<{solicitud: string; estado: string}>(
+                    `SELECT ${solicitantes.column('solicitud')} AS solicitud, ${solicitantes.column('estado')} AS estado ` +
+                    `FROM ${solicitantes.table} WHERE ${solicitantes.column('docente')} = $1 ` +
+                    `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) FOR UPDATE`,
+                    [idDocente, ids],
+                );
+                const relacionesPorSolicitud = new Map(relaciones.rows.map(relacion => [relacion.solicitud, relacion.estado]));
+                if (ids.some(id => relacionesPorSolicitud.get(id) === 'activo')) {
+                    throw new ApiFailure(409, 'Ya participás en una o más de las solicitudes seleccionadas.');
+                }
+                for (const id of ids) {
+                    if (relacionesPorSolicitud.get(id) === 'retirado') {
+                        const reactivada = await client.query(
+                            `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'activo' ` +
+                            `WHERE ${solicitantes.column('solicitud')} = $1 AND ${solicitantes.column('docente')} = $2 ` +
+                            `AND ${solicitantes.column('estado')} = 'retirado'`,
+                            [id, idDocente],
+                        );
+                        if (reactivada.rowCount !== 1) {
+                            throw new ApiFailure(409, 'Una o más solicitudes cambiaron. Actualizá la lista e intentá de nuevo.');
+                        }
+                    } else {
+                        const relacion = await prepareEntityWrite(solicitanteEntity, {
+                            solicitud: id,
+                            docente: idDocente,
+                            estado: 'activo',
+                        }, 'create');
+                        await insertPreparedRow(client, solicitanteEntity, relacion);
+                    }
+                }
+                solicitudesActualizadas = seleccionadas.rows;
+            }
+
+            if (nuevaSolicitud) {
+                const idNuevaSolicitud = nuevaSolicitud['id'];
+                const materiaNueva = nuevaSolicitud['materia'];
+                if (typeof idNuevaSolicitud !== 'string' || typeof materiaNueva !== 'string') {
+                    throw new Error('La solicitud no recibió sus datos generados correctamente.');
+                }
+                await insertPreparedRow(client, solicitudEntity, nuevaSolicitud);
+                const relacion = await prepareEntityWrite(solicitanteEntity, {
+                    solicitud: idNuevaSolicitud,
+                    docente: idDocente,
+                    estado: 'activo',
+                }, 'create');
+                await insertPreparedRow(client, solicitanteEntity, relacion);
+                solicitudesActualizadas.push({id: idNuevaSolicitud, materia: materiaNueva});
+            }
+
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            if (error instanceof Error && 'code' in error && error.code === '23505') {
+                throw new ApiFailure(409, 'Ya participás en esa solicitud o alguien la creó al mismo tiempo.');
+            }
+            throw error;
+        } finally {
+            client.release();
+        }
+        publish('solicitantes');
+        if (nuevaSolicitud) publish('solicitudes');
+        res.status(nuevaSolicitud ? 201 : 200).json({
+            solicitudes: solicitudesActualizadas,
+        } satisfies DocenteSolicitudesPendientesResponse);
     });
     docenteRouter.delete('/solicitudes', async (req, res) => {
         const body = readObject(req.body, ['ids']);

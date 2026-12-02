@@ -293,7 +293,9 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-materias-dialog > h2 { margin-top: 0; }
 .docente-materias-dialog .materias-lista { max-height: min(52vh, 480px); }
 .docente-materias-dialog-estado { margin: 8px 0; }
-.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.docente-materias-dialog-pie { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 16px; }
+.docente-materias-dialog-solicitar { display: flex; align-items: center; gap: 8px; }
+.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
 .docente-horarios-bloque { width: fit-content; max-width: 100%; margin: 0 auto; }
 .docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
 .docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
@@ -316,6 +318,8 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
     .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
     .docente-materias-bloque { width: min(100%, 480px); }
     .docente-materias-dialog { width: calc(100% - 16px); padding: 16px; }
+    .docente-materias-dialog-pie { flex-direction: column; align-items: stretch; }
+    .docente-materias-dialog-solicitar, .docente-materias-dialog-acciones { flex-wrap: wrap; }
     .docente-horarios { flex-direction: column; align-items: stretch; }
     .docente-horarios-grilla { flex: 0 1 auto; }
     .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }

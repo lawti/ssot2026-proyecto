@@ -150,6 +150,16 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(retirar.status, 403);
     assert.deepEqual(await retirar.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 10);
+    const disponiblesSolicitudes = await request('/api/docentes/solicitudes/disponibles');
+    assert.equal(disponiblesSolicitudes.status, 403);
+    assert.deepEqual(await disponiblesSolicitudes.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 11);
+    const crearSolicitud = await request('/api/docentes/solicitudes', 'POST', {
+        solicitudes: [], nuevaMateria: 'Astronomía',
+    });
+    assert.equal(crearSolicitud.status, 403);
+    assert.deepEqual(await crearSolicitud.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 12);
 });
 
 test('docentes can read their registered subjects in alphabetical order', async t => {
@@ -322,6 +332,94 @@ test('docentes can read only their active requests for open subjects', async t =
     assert.match(calls.at(-1).sql, /solicitante\."estado" = 'activo'/);
     assert.match(calls.at(-1).sql, /solicitud\."estado" = 'abierta'/);
     assert.match(calls.at(-1).sql, /ORDER BY solicitud\."materia"/);
+});
+
+test('docentes can search active requests excluding ones they already joined', async t => {
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        if (sql.includes('NOT EXISTS (SELECT 1 FROM "ssot"."solicitantes" AS solicitante')) {
+            return {
+                rows: [{id: 'solicitud-1', materia: 'Astronomía'}],
+                rowCount: 1,
+            };
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, undefined, docente);
+
+    const response = await request('/api/docentes/solicitudes/disponibles?q=astro');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        solicitudes: [{id: 'solicitud-1', materia: 'Astronomía'}],
+    });
+    assert.deepEqual(calls.at(-1).values, [docente.id, 'astro']);
+    assert.match(calls.at(-1).sql, /solicitud\."estado" = 'abierta'/);
+    assert.match(calls.at(-1).sql, /strpos\(translate\(lower\(solicitud\."materia"\)/);
+    assert.match(calls.at(-1).sql, /NOT EXISTS \(SELECT 1 FROM "ssot"\."solicitantes"/);
+});
+
+test('docentes can join active subject requests and create a new one transactionally', async t => {
+    const statements = [];
+    const published = [];
+    let duplicateActiveRequest = false;
+    const {request} = await start(t, async sql => {
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, async () => ({
+        async query(sql, values) {
+            statements.push({sql, values});
+            if (sql.includes('FROM "ssot"."materias" AS catalogo')) return {rows: [], rowCount: 0};
+            if (sql.startsWith('SELECT solicitud."id" FROM "ssot"."solicitudes" AS solicitud')) {
+                const rows = duplicateActiveRequest ? [{id: 'solicitud-existente'}] : [];
+                return {rows, rowCount: rows.length};
+            }
+            if (sql.startsWith('SELECT solicitud."id" AS id, solicitud."materia" AS materia')) {
+                return {rows: [{id: 'solicitud-existente', materia: 'Astronomía'}], rowCount: 1};
+            }
+            if (sql.startsWith('SELECT "solicitud" AS solicitud, "estado" AS estado')) {
+                return {rows: [{solicitud: 'solicitud-existente', estado: 'retirado'}], rowCount: 1};
+            }
+            if (sql.startsWith('INSERT INTO "ssot"."solicitudes"')) return {rows: [], rowCount: 1};
+            if (sql.startsWith('INSERT INTO "ssot"."solicitantes"')) return {rows: [], rowCount: 1};
+            if (sql.startsWith('UPDATE "ssot"."solicitantes"')) return {rows: [], rowCount: 1};
+            return {rows: [], rowCount: 1};
+        },
+        release() {},
+    }), docente, name => published.push(name));
+
+    const response = await request('/api/docentes/solicitudes', 'POST', {
+        solicitudes: ['solicitud-existente'],
+        nuevaMateria: 'Biología marina',
+    });
+    assert.equal(response.status, 201);
+    const resultado = await response.json();
+    assert.deepEqual(resultado.solicitudes[0], {id: 'solicitud-existente', materia: 'Astronomía'});
+    assert.match(resultado.solicitudes[1].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    assert.equal(resultado.solicitudes[1].materia, 'Biología marina');
+    assert.match(statements.find(({sql}) => sql.startsWith('UPDATE "ssot"."solicitantes"')).sql, /SET "estado" = 'activo'/);
+    assert.equal(statements.filter(({sql}) => sql.startsWith('INSERT INTO "ssot"."solicitudes"')).length, 1);
+    assert.equal(statements.filter(({sql}) => sql.startsWith('INSERT INTO "ssot"."solicitantes"')).length, 1);
+    assert.equal(statements.at(-1).sql, 'COMMIT');
+    assert.deepEqual(published, ['solicitantes', 'solicitudes']);
+
+    duplicateActiveRequest = true;
+    const duplicada = await request('/api/docentes/solicitudes', 'POST', {
+        solicitudes: [],
+        nuevaMateria: 'Astronomia',
+    });
+    assert.equal(duplicada.status, 409);
+    assert.deepEqual(await duplicada.json(), {
+        error: 'Ya hay una solicitud activa para esa materia. Seleccionala de la lista.',
+    });
+    assert.deepEqual(statements.slice(-5).map(({sql}) => sql.split(' ')[0]), [
+        'BEGIN', 'SELECT', 'SELECT', 'SELECT', 'ROLLBACK',
+    ]);
+    assert.deepEqual(published, ['solicitantes', 'solicitudes']);
 });
 
 test('docentes can retire only their selected active requests without deleting history', async t => {

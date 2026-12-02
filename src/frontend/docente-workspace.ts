@@ -1,9 +1,10 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente, obtenerSolicitudesPendientesDocente, retirarSolicitudesDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente, obtenerMateriasDisponiblesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
+import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
 
 const sections = [
@@ -373,7 +374,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     function renderizarMaterias(): void {
         const bloque = element('div');
         bloque.className = 'docente-materias-bloque';
-        bloque.append(element('h3', 'Materias dictadas'));
+        const titulo = element('h3', 'Materias conocidas');
         const acciones = element('div');
         acciones.className = 'docente-materias-acciones';
         const agregar = element('button', '+ Agregar materias');
@@ -394,7 +395,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         };
         acciones.append(agregar, eliminar);
 
-        const elementos: HTMLElement[] = [acciones];
+        const elementos: HTMLElement[] = [titulo, acciones];
         if (materiasActuales.length) {
             const lista = element('ul');
             lista.className = 'docente-materias-lista';
@@ -564,6 +565,15 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         descartar.type = 'button';
         descartar.className = 'docente-materias-descartar';
         acciones.append(confirmar, descartar);
+        const solicitar = element('button', 'Solicitar nueva materia');
+        solicitar.type = 'button';
+        const pregunta = element('div', '¿No encontraste la que buscas?');
+        const enlaceSolicitud = element('div');
+        enlaceSolicitud.className = 'docente-materias-dialog-solicitar';
+        enlaceSolicitud.append(pregunta, solicitar);
+        const pie = element('div');
+        pie.className = 'docente-materias-dialog-pie';
+        pie.append(enlaceSolicitud, acciones);
 
         let guardando = false;
         let selector: ReturnType<typeof crearSelectorMaterias> | undefined;
@@ -578,11 +588,16 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         });
         confirmar.onclick = () => { void guardar(); };
         descartar.onclick = () => cerrar();
+        solicitar.onclick = () => {
+            const busquedaInicial = selector?.busquedaActual() ?? '';
+            cerrar();
+            abrirDialogoSolicitarMaterias(busquedaInicial);
+        };
         dialog.addEventListener('cancel', event => {
             if (guardando) event.preventDefault();
         });
         dialog.addEventListener('close', () => dialog.remove());
-        dialog.append(titulo, selector.elemento, estado, acciones);
+        dialog.append(titulo, selector.elemento, estado, pie);
         document.body.append(dialog);
         dialog.showModal();
         selector.mostrar();
@@ -599,6 +614,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             guardando = true;
             confirmar.disabled = true;
             descartar.disabled = true;
+            solicitar.disabled = true;
             estado.textContent = 'Agregando materias…';
             try {
                 await agregarMateriasDocente(seleccionadas);
@@ -612,6 +628,90 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
             } finally {
                 guardando = false;
                 confirmar.disabled = !selector.elegidas().length;
+                descartar.disabled = false;
+                solicitar.disabled = false;
+            }
+        }
+    }
+
+    function abrirDialogoSolicitarMaterias(busquedaInicial: string): void {
+        const dialog = element('dialog');
+        dialog.className = 'docente-materias-dialog';
+        const titulo = element('h2', 'Solicitar materias');
+        titulo.id = 'docente-solicitar-materias-titulo';
+        dialog.setAttribute('aria-labelledby', titulo.id);
+
+        const estado = element('p');
+        estado.className = 'docente-materias-dialog-estado';
+        estado.setAttribute('role', 'status');
+        estado.setAttribute('aria-live', 'polite');
+        const acciones = element('div');
+        acciones.className = 'docente-materias-dialog-acciones';
+        const confirmar = element('button', 'Solicitar materias');
+        confirmar.type = 'button';
+        confirmar.className = 'primary';
+        confirmar.disabled = true;
+        const descartar = element('button', 'Descartar cambios');
+        descartar.type = 'button';
+        descartar.className = 'docente-materias-descartar';
+        acciones.append(confirmar, descartar);
+
+        let guardando = false;
+        let selector: ReturnType<typeof crearSelectorSolicitudes> | undefined;
+        selector = crearSelectorSolicitudes(async q => {
+            const resultado = await obtenerSolicitudesDisponiblesDocente(q);
+            return resultado.solicitudes;
+        }, busquedaInicial, () => {
+            if (!selector) return;
+            const seleccion = selector.elegidas();
+            confirmar.disabled = guardando || (!seleccion.ids.length && !seleccion.nuevaMateria);
+            estado.textContent = '';
+        });
+        confirmar.onclick = () => { void guardar(); };
+        descartar.onclick = () => cerrar();
+        dialog.addEventListener('cancel', event => {
+            if (guardando) event.preventDefault();
+        });
+        dialog.addEventListener('close', () => {
+            selector?.cancelar();
+            dialog.remove();
+        });
+        dialog.append(titulo, selector.elemento, estado, acciones);
+        document.body.append(dialog);
+        dialog.showModal();
+
+        function cerrar(): void {
+            if (dialog.open) dialog.close();
+            dialog.remove();
+        }
+
+        async function guardar(): Promise<void> {
+            if (!selector || guardando) return;
+            const seleccion = selector.elegidas();
+            if (!seleccion.ids.length && !seleccion.nuevaMateria) return;
+            guardando = true;
+            confirmar.disabled = true;
+            descartar.disabled = true;
+            selector.bloquear(true);
+            estado.textContent = 'Enviando solicitudes…';
+            try {
+                const resultado = await solicitarMateriasDocente(seleccion.ids, seleccion.nuevaMateria);
+                const solicitudesPorId = new Map(solicitudesActuales.map(solicitud => [solicitud.id, solicitud]));
+                for (const solicitud of resultado.solicitudes) solicitudesPorId.set(solicitud.id, solicitud);
+                solicitudesActuales = [...solicitudesPorId.values()]
+                    .sort((a, b) => a.materia.localeCompare(b.materia, 'es'));
+                estadoSolicitudes = 'Solicitudes enviadas.';
+                renderizarMaterias();
+                cerrar();
+            } catch (error) {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudieron enviar las solicitudes.';
+            } finally {
+                guardando = false;
+                if (selector) {
+                    selector.bloquear(false);
+                    const seleccion = selector.elegidas();
+                    confirmar.disabled = !seleccion.ids.length && !seleccion.nuevaMateria;
+                }
                 descartar.disabled = false;
             }
         }
