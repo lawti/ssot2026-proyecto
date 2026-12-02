@@ -130,6 +130,10 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(materias.status, 403);
     assert.deepEqual(await materias.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 5);
+    const eliminar = await request('/api/docentes/materias', 'DELETE', {materias: ['Álgebra']});
+    assert.equal(eliminar.status, 403);
+    assert.deepEqual(await eliminar.json(), {error: 'No tenés permiso para realizar esta operación.'});
+    assert.equal(calls.length, 6);
 });
 
 test('docentes can read their registered subjects in alphabetical order', async t => {
@@ -150,6 +154,58 @@ test('docentes can read their registered subjects in alphabetical order', async 
     assert.deepEqual(await response.json(), {materias: ['Álgebra', 'Física']});
     assert.deepEqual(calls.at(-1).values, [docente.id]);
     assert.match(calls.at(-1).sql, /ORDER BY dictado\."materia"/);
+});
+
+test('docentes can delete only their selected subject offerings atomically', async t => {
+    const statements = [];
+    const published = [];
+    let rowsToDelete = [{materia: 'Álgebra'}];
+    let foreignKeyViolation = false;
+    let connections = 0;
+    const {request} = await start(t, async sql => {
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [docente], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    }, async () => {
+        connections++;
+        return {
+            async query(sql, values) {
+                statements.push({sql, values});
+                if (sql.startsWith('DELETE FROM "ssot"."dictados"')) {
+                    if (foreignKeyViolation) throw Object.assign(new Error('foreign key violation'), {code: '23503'});
+                    return {rows: rowsToDelete, rowCount: rowsToDelete.length};
+                }
+                return {rows: [], rowCount: 1};
+            },
+            release() {},
+        };
+    }, docente, name => published.push(name));
+
+    const response = await request('/api/docentes/materias', 'DELETE', {materias: ['Álgebra']});
+    assert.equal(response.status, 204);
+    assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'DELETE', 'COMMIT']);
+    assert.deepEqual(statements[1].values, [docente.id, ['Álgebra']]);
+    assert.deepEqual(published, ['dictados']);
+    assert.equal(connections, 1);
+
+    rowsToDelete = [];
+    const stale = await request('/api/docentes/materias', 'DELETE', {materias: ['Física']});
+    assert.equal(stale.status, 409);
+    assert.deepEqual(statements.slice(-3).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'DELETE', 'ROLLBACK']);
+    assert.deepEqual(published, ['dictados']);
+    rowsToDelete = [{materia: 'Física'}];
+    foreignKeyViolation = true;
+    const referenced = await request('/api/docentes/materias', 'DELETE', {materias: ['Física']});
+    assert.equal(referenced.status, 409);
+    assert.deepEqual(await referenced.json(), {
+        error: 'No se pueden eliminar las materias seleccionadas porque hay clases registradas que las utilizan.',
+    });
+    assert.deepEqual(statements.slice(-3).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'DELETE', 'ROLLBACK']);
+    assert.deepEqual(published, ['dictados']);
+    const empty = await request('/api/docentes/materias', 'DELETE', {materias: []});
+    assert.equal(empty.status, 400);
+    assert.equal(connections, 3);
 });
 
 test('docentes can read and atomically update their own personal data', async t => {

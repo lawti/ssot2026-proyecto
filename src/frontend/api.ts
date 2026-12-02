@@ -152,6 +152,9 @@ export async function obtenerMateriasDocente(): Promise<DocenteMateriasResponse>
     }
     return response;
 }
+export async function eliminarMateriasDocente(materias: readonly string[]): Promise<void> {
+    await request('/api/docentes/materias', 'DELETE', {materias});
+}
 export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
     const query = new URLSearchParams({q});
     if (limit !== undefined) query.set('limit', String(limit));

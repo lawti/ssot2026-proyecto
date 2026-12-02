@@ -760,6 +760,39 @@ export function registerDocenteSearchApi(
         );
         res.json({materias: rows.map(({materia}) => materia)} satisfies DocenteMateriasResponse);
     });
+    docenteRouter.delete('/materias', async (req, res) => {
+        const body = readObject(req.body, ['materias']);
+        const materias = leerMaterias(body['materias']);
+        if (!materias.length) throw new ApiFailure(400, 'Seleccioná al menos una materia para eliminar.');
+        const id = principal(res).id;
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const deleted = await client.query<{materia: string}>(
+                `DELETE FROM ${dictados.table} WHERE ${dictados.column('docente')} = $1 ` +
+                `AND ${dictados.column('materia')} = ANY($2::text[]) ` +
+                `RETURNING ${dictados.column('materia')}`,
+                [id, materias],
+            );
+            if (deleted.rowCount !== materias.length) {
+                throw new ApiFailure(409, 'Una o más materias seleccionadas ya no están asociadas a tu perfil.');
+            }
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            if (error instanceof Error && 'code' in error && error.code === '23503') {
+                throw new ApiFailure(409, 'No se pueden eliminar las materias seleccionadas porque hay clases registradas que las utilizan.');
+            }
+            throw error;
+        } finally {
+            client.release();
+        }
+        publish('dictados');
+        res.sendStatus(204);
+    });
     docenteRouter.get('/perfil', async (_req, res) => {
         const {rows} = await pool.query<DocenteDatosPersonalesResponse>(
             `SELECT usuario.${usuarios.column('nombre')} AS nombre, ` +

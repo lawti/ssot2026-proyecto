@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteDatosPersonalesResponse} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {confirmAction} from './confirm.js';
 
@@ -236,16 +236,24 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         }
     }
 
-    async function puedeAbandonarDatosPersonales(): Promise<boolean> {
-        if (perfilGuardando) return false;
-        if (!perfilModificado()) return true;
+    async function puedeAbandonarBorrador(): Promise<boolean> {
+        if (perfilGuardando || eliminacionMateriasEnCurso) return false;
+        const perfilPendiente = perfilModificado();
+        const materiasPendientes = materiasSeleccionadas.size > 0;
+        if (!perfilPendiente && !materiasPendientes) {
+            descartarSeleccionMaterias();
+            return true;
+        }
         const descartar = await confirmAction({
             title: 'Descartar borrador',
             message: 'Cambiar de vista descartará los cambios sin guardar. ¿Continuar?',
             confirmText: 'Descartar',
             danger: true,
         });
-        if (descartar) descartarDatosPersonales();
+        if (descartar) {
+            if (perfilPendiente) descartarDatosPersonales();
+            descartarSeleccionMaterias();
+        }
         return descartar;
     }
 
@@ -255,19 +263,121 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     let editandoHorarios = false;
     let materiasCargadas = false;
     let materiasCargando = false;
+    let materiasActuales: string[] = [];
+    let seleccionandoMaterias = false;
+    let materiasSeleccionadas = new Set<string>();
+    let eliminacionMateriasEnCurso = false;
+    let estadoMaterias = '';
+    let botonConfirmarEliminacion: HTMLButtonElement | undefined;
 
-    function renderizarMaterias(materias: readonly string[]): void {
-        if (!materias.length) {
+    function renderizarMaterias(): void {
+        const bloque = element('div');
+        bloque.className = 'docente-materias-bloque';
+        const acciones = element('div');
+        acciones.className = 'docente-materias-acciones';
+        const agregar = element('button', '+ Agregar materias');
+        agregar.type = 'button';
+        const eliminar = element('button', '- Eliminar materias');
+        eliminar.type = 'button';
+        eliminar.disabled = eliminacionMateriasEnCurso || seleccionandoMaterias || !materiasActuales.length;
+        eliminar.setAttribute('aria-pressed', String(seleccionandoMaterias));
+        eliminar.onclick = () => {
+            seleccionandoMaterias = true;
+            materiasSeleccionadas.clear();
+            estadoMaterias = '';
+            renderizarMaterias();
+        };
+        acciones.append(agregar, eliminar);
+
+        const elementos: HTMLElement[] = [acciones];
+        if (materiasActuales.length) {
+            const lista = element('ul');
+            lista.className = 'docente-materias-lista';
+            lista.setAttribute('aria-label', 'Materias que ofrecés');
+            for (const materia of materiasActuales) {
+                const item = element('li');
+                if (seleccionandoMaterias) {
+                    const opcion = element('label');
+                    const checkbox = element('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.checked = materiasSeleccionadas.has(materia);
+                    checkbox.disabled = eliminacionMateriasEnCurso;
+                    checkbox.addEventListener('change', () => {
+                        if (checkbox.checked) materiasSeleccionadas.add(materia);
+                        else materiasSeleccionadas.delete(materia);
+                        if (botonConfirmarEliminacion) {
+                            botonConfirmarEliminacion.disabled = !materiasSeleccionadas.size || eliminacionMateriasEnCurso;
+                        }
+                    });
+                    opcion.append(checkbox, element('span', materia));
+                    item.append(opcion);
+                } else {
+                    item.append(element('span', materia));
+                }
+                lista.append(item);
+            }
+            elementos.push(lista);
+        } else {
             const vacio = element('p', 'No tenés materias registradas.');
             vacio.className = 'docente-materias-vacio';
-            panelMaterias.replaceChildren(vacio);
-            return;
+            elementos.push(vacio);
         }
-        const lista = element('ul');
-        lista.className = 'docente-materias-lista';
-        lista.setAttribute('aria-label', 'Materias que ofrecés');
-        lista.append(...materias.map(materia => element('li', materia)));
-        panelMaterias.replaceChildren(lista);
+
+        if (seleccionandoMaterias) {
+            const confirmacion = element('div');
+            confirmacion.className = 'docente-materias-confirmacion';
+            botonConfirmarEliminacion = element('button', 'Confirmar eliminación');
+            botonConfirmarEliminacion.type = 'button';
+            botonConfirmarEliminacion.className = 'danger primary';
+            botonConfirmarEliminacion.disabled = !materiasSeleccionadas.size || eliminacionMateriasEnCurso;
+            botonConfirmarEliminacion.onclick = () => { void confirmarEliminacionMaterias(); };
+            const descartar = element('button', 'Descartar cambios');
+            descartar.type = 'button';
+            descartar.className = 'docente-materias-descartar';
+            descartar.disabled = eliminacionMateriasEnCurso;
+            descartar.onclick = descartarSeleccionMaterias;
+            confirmacion.append(botonConfirmarEliminacion, descartar);
+            elementos.push(confirmacion);
+        } else {
+            botonConfirmarEliminacion = undefined;
+        }
+        if (estadoMaterias) {
+            const estado = element('p', estadoMaterias);
+            estado.className = 'docente-materias-estado';
+            estado.setAttribute('role', 'status');
+            estado.setAttribute('aria-live', 'polite');
+            elementos.push(estado);
+        }
+        bloque.replaceChildren(...elementos);
+        panelMaterias.replaceChildren(bloque);
+    }
+
+    function descartarSeleccionMaterias(): void {
+        if (!seleccionandoMaterias && !materiasSeleccionadas.size) return;
+        seleccionandoMaterias = false;
+        materiasSeleccionadas.clear();
+        estadoMaterias = '';
+        renderizarMaterias();
+    }
+
+    async function confirmarEliminacionMaterias(): Promise<void> {
+        if (!materiasSeleccionadas.size || eliminacionMateriasEnCurso) return;
+        const seleccion = [...materiasSeleccionadas];
+        eliminacionMateriasEnCurso = true;
+        estadoMaterias = 'Eliminando materias…';
+        renderizarMaterias();
+        try {
+            await eliminarMateriasDocente(seleccion);
+            materiasActuales = materiasActuales.filter(materia => !materiasSeleccionadas.has(materia));
+            materiasSeleccionadas.clear();
+            seleccionandoMaterias = false;
+            estadoMaterias = 'Materias eliminadas.';
+        } catch (error) {
+            estadoMaterias = error instanceof Error ? error.message : 'No se pudieron eliminar las materias.';
+        } finally {
+            eliminacionMateriasEnCurso = false;
+            renderizarMaterias();
+        }
     }
 
     async function cargarMaterias(): Promise<void> {
@@ -276,7 +386,8 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         panelMaterias.replaceChildren(element('p', 'Cargando materias…'));
         try {
             const {materias} = await obtenerMateriasDocente();
-            renderizarMaterias(materias);
+            materiasActuales = materias;
+            renderizarMaterias();
             materiasCargadas = true;
         } catch (error) {
             panelMaterias.replaceChildren(element('p',
@@ -396,7 +507,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
         if (name === 'materias') void cargarMaterias();
     };
     async function seleccionarPestanaConfiguracion(name: ConfigTab): Promise<void> {
-        if (name !== pestanaActual && !await puedeAbandonarDatosPersonales()) return;
+        if (name !== pestanaActual && !await puedeAbandonarBorrador()) return;
         navigation.activate('configuracion');
         showConfigTab(name);
     }
@@ -408,7 +519,7 @@ export function createDocenteWorkspace(content: HTMLElement, navigation: Docente
     async function showSection(name: string): Promise<void> {
         if (name !== 'clases' && name !== 'configuracion') return;
         const section: DocenteSection = name;
-        if (section !== seccionActual && !await puedeAbandonarDatosPersonales()) return;
+        if (section !== seccionActual && !await puedeAbandonarBorrador()) return;
         if (section === seccionActual) {
             navigation.activate(section);
             return;
