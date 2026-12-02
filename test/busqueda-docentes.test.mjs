@@ -121,6 +121,7 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
         '/api/alumnos/docentes/horarios/configuracion',
         `/api/alumnos/docentes/horarios?disponibilidad=${'1'.repeat(336)}&duracion=30`,
         '/api/alumnos/docentes/ffg/reserva',
+        '/api/alumnos/amistades/disponibles',
         '/api/alumnos/reservas',
         '/api/alumnos/invitaciones',
         '/api/alumnos/invitaciones/class-1',
@@ -150,6 +151,44 @@ test('alumnos can retrieve the selected teacher address', async t => {
     assert.match(calls.at(-1).sql, /docente\."direccion" AS direccion/);
 });
 
+test('only friends without overlapping active classes or pending invitations are listed', async t => {
+    const fechaInicio = hoy().add({days: 1});
+    const amigos = [
+        {id: 'amiga-ocupada', usuario: 'luna', nombre: 'Luna', apellido: 'Amiga'},
+        {id: 'amiga-libre', usuario: 'mara', nombre: 'Mara', apellido: 'Libre'},
+    ];
+    const calls = [];
+    const {request} = await start(t, async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."amistades" AS amistad')) return {rows: amigos, rowCount: amigos.length};
+        if (sql.includes('FROM "ssot"."participantes" AS participante')) {
+            return {rows: [{
+                alumno: 'amiga-ocupada', estado: 'pendiente',
+                fechaInicio: fechaInicio.add({weeks: 1}).toString(),
+                horaInicio: '18:30', horaFin: '19:30', intervalo: 3, repeticiones: null, cancelaciones: [],
+            }], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada: ${sql}`);
+    });
+    const response = await request('/api/alumnos/amistades/disponibles', 'POST', {
+        docenteUsuario: 'pia.rios', materia: 'Álgebra', fechaInicio: fechaInicio.toString(),
+        horaInicio: '18:00', duracionMinutos: 60,
+        periodicidad: {intervaloSemanas: 2, repeticiones: 4}, presencial: false, ubicacion: null,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        amigos: [{usuario: 'mara', nombre: 'Mara', apellido: 'Libre'}],
+    });
+    const consultaReglas = calls.find(({sql}) => sql.includes('FROM "ssot"."participantes" AS participante'));
+    assert.deepEqual(consultaReglas.values, [['amiga-ocupada', 'amiga-libre']]);
+    assert.match(consultaReglas.sql, /participante\."estado" IN \('aceptado', 'pendiente'\)/);
+    assert.match(consultaReglas.sql, /clase\."estado" IN \('aceptada', 'pendiente'\)/);
+    assert.equal(calls.filter(({sql}) => sql.includes('FROM "ssot"."participantes" AS participante')).length, 1);
+});
+
 test('class reservation rechecks availability in its transaction before inserting', async t => {
     const fechaInicio = hoy().add({days: 1}).toString();
     const fecha = Temporal.PlainDate.from(fechaInicio);
@@ -171,6 +210,9 @@ test('class reservation rechecks availability in its transaction before insertin
                 statements.push({sql, values});
                 if (sql.includes('FOR UPDATE OF docente')) {
                     return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+                }
+                if (sql.includes('FOR UPDATE OF alumno')) {
+                    return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
                 }
                 if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
                 if (sql.includes('AS "fechaInicio"')) return {rows: reglas, rowCount: reglas.length};
@@ -219,7 +261,7 @@ test('class reservation adds accepted friends as pending participants and reject
         duracionMinutos: 60, periodicidad: {intervaloSemanas: 1, repeticiones: 1},
         presencial: false, ubicacion: null, invitados: ['Luna.Amiga'],
     };
-    async function reservar(amigos, cambios = {}) {
+    async function reservar(amigos, cambios = {}, reglasAlumnos = []) {
         const statements = [];
         let conexiones = 0;
         const connect = async () => {
@@ -228,7 +270,14 @@ test('class reservation adds accepted friends as pending participants and reject
                 async query(sql, values) {
                     statements.push({sql, values});
                     if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+                    if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
                     if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
+                    if (sql.includes('FOR UPDATE OF alumno')) {
+                        return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
+                    }
+                    if (sql.includes('FROM "ssot"."participantes" AS participante')) {
+                        return {rows: reglasAlumnos, rowCount: reglasAlumnos.length};
+                    }
                     if (sql.includes('AS "fechaInicio"')) return {rows: [], rowCount: 0};
                     if (sql.includes('FOR SHARE OF amistad')) return {rows: amigos, rowCount: amigos.length};
                     return {rows: [], rowCount: 1};
@@ -258,6 +307,15 @@ test('class reservation adds accepted friends as pending participants and reject
     assert.ok(filasParticipantes.some(({values}) => values.includes('alumno-id') && values.includes('aceptado')));
     assert.ok(filasParticipantes.some(({values}) => values.includes('amiga-id') && values.includes('pendiente')));
     assert.equal(aceptada.statements.at(-1).sql, 'COMMIT');
+
+    const ocupada = await reservar([{id: 'amiga-id', usuario: 'luna.amiga'}], {}, [{
+        alumno: 'amiga-id', estado: 'pendiente', fechaInicio: fecha.toString(),
+        horaInicio: '18:30', horaFin: '19:00', intervalo: 1, repeticiones: null, cancelaciones: [],
+    }]);
+    assert.equal(ocupada.response.status, 409);
+    assert.match((await ocupada.response.json()).error, /invitación pendiente/);
+    assert.ok(!ocupada.statements.some(({sql}) => sql.startsWith('INSERT INTO')));
+    assert.equal(ocupada.statements.at(-1).sql, 'ROLLBACK');
 
     const noEsAmiga = await reservar([]);
     assert.equal(noEsAmiga.response.status, 400);
@@ -502,6 +560,7 @@ async function reservarSinChoques(t, cambios) {
         async query(sql, values) {
             statements.push({sql, values});
             if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+            if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
             if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
             if (sql.includes('AS "fechaInicio"')) return {rows: [], rowCount: 0};
             return {rows: [], rowCount: 1};

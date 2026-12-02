@@ -57,7 +57,7 @@ test('PostgreSQL: a friend becomes a pending participant and a non-friend is rej
                 ...(body === undefined ? {} : {body: JSON.stringify(body)}),
             });
 
-            const reserva = await request('/api/alumnos/reservas', 'POST', {
+            const datosReserva = {
                 docenteUsuario: teacher.usuario,
                 materia: 'Álgebra',
                 fechaInicio: fechaInicio.toString(),
@@ -66,7 +66,15 @@ test('PostgreSQL: a friend becomes a pending participant and a non-friend is rej
                 periodicidad: {intervaloSemanas: 1, repeticiones: 1},
                 presencial: false,
                 ubicacion: null,
-                invitados: [invitee.usuario],
+            };
+            const disponiblesAntes = await request('/api/alumnos/amistades/disponibles', 'POST', datosReserva, requester.usuario);
+            assert.equal(disponiblesAntes.status, 200, await disponiblesAntes.clone().text());
+            assert.deepEqual(await disponiblesAntes.json(), {
+                amigos: [{usuario: invitee.usuario, nombre: invitee.nombre, apellido: invitee.apellido}],
+            });
+
+            const reserva = await request('/api/alumnos/reservas', 'POST', {
+                ...datosReserva, invitados: [invitee.usuario],
             }, requester.usuario);
             const creada = await reserva.json();
             assert.equal(reserva.status, 201, JSON.stringify(creada));
@@ -78,6 +86,17 @@ test('PostgreSQL: a friend becomes a pending participant and a non-friend is rej
                 {alumno: requester.id, estado: 'aceptado'},
                 {alumno: invitee.id, estado: 'pendiente'},
             ]);
+
+            const disponiblesConInvitacionPendiente = await request(
+                '/api/alumnos/amistades/disponibles', 'POST', datosReserva, requester.usuario,
+            );
+            assert.deepEqual(await disponiblesConInvitacionPendiente.json(), {amigos: []});
+            const duplicada = await request('/api/alumnos/reservas', 'POST', {
+                ...datosReserva, invitados: [invitee.usuario],
+            }, requester.usuario);
+            assert.equal(duplicada.status, 409);
+            assert.match((await duplicada.json()).error, /invitación pendiente/);
+            assert.equal((await pool.query('SELECT count(*)::int AS total FROM ssot.clases')).rows[0].total, 1);
 
             const invitaciones = await request('/api/alumnos/invitaciones', 'GET', undefined, invitee.usuario);
             assert.equal(invitaciones.status, 200);
