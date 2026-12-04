@@ -13,11 +13,11 @@ const fetch = (url, options = {}) => globalThis.fetch(url, {...options,
     headers: {...options.headers, Authorization: `Bearer ${tokens.get(new URL(url).origin)}`},
 });
 
-async function startApi(t, query) {
+async function startApi(t, query, publish = () => {}) {
     const app = express();
     const user = {id: 'admin', usuario: 'admin', rol: 'administrador', version_sesion: 'test-version'};
     const auth = createAuthentication({query: async () => ({rows: [user]})}, 'test-only-secret-with-at-least-32-bytes');
-    registerEntityApi(app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth);
+    registerEntityApi(app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth, publish);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -264,6 +264,43 @@ test('CRUD uses parameters and targets the original key when the key is edited',
     assert.deepEqual(queries[2].values, ['Renamed']);
     assert.equal((await send(base, 'dictados', 'POST', {docente: '', materia: 'Álgebra'})).status, 204);
     assert.deepEqual(queries[3].values, ['', 'Álgebra']);
+});
+
+test('admin approval creates the catalog subject and closes the request atomically', async t => {
+    const statements = [];
+    const published = [];
+    const fechaCierre = '2026-03-26T14:30:00.000Z';
+    const pool = {
+        query: async () => { throw new Error('Expected the transaction connection to handle this update'); },
+        connect: async () => ({
+            async query(sql, values) {
+                statements.push({sql, values});
+                if (sql.startsWith('SELECT "estado", xmin::text AS version')) {
+                    return {rows: [{estado: 'abierta', version: '1'}], rowCount: 1};
+                }
+                if (sql.startsWith('SELECT to_char(now()')) {
+                    return {rows: [{fecha_cierre: fechaCierre}], rowCount: 1};
+                }
+                return {rowCount: 1};
+            },
+            release() {},
+        }),
+    };
+    const base = await startApi(t, pool, name => published.push(name));
+    const response = await send(base, 'solicitudes', 'PUT', {
+        key: {id: 'solicitud-1'},
+        row: {materia: 'Astronomía', estado: 'aceptada', fecha_cierre: null},
+        version: '1',
+    });
+    assert.equal(response.status, 204);
+    assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), [
+        'BEGIN', 'SELECT', 'SELECT', 'INSERT', 'UPDATE', 'COMMIT',
+    ]);
+    assert.match(statements[3].sql, /^INSERT INTO "ssot"\."materias"/);
+    assert.deepEqual(statements[3].values, ['Astronomía']);
+    assert.match(statements[4].sql, /UPDATE "ssot"\."solicitudes" SET "materia" = \$1, "estado" = \$2, "fecha_cierre" = \$3/);
+    assert.deepEqual(statements[4].values, ['Astronomía', 'aceptada', fechaCierre, 'solicitud-1', '1']);
+    assert.deepEqual(published, ['materias', 'solicitudes']);
 });
 
 test('invalid shapes, types, keys and SSOT business rules fail before querying', async t => {

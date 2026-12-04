@@ -14,13 +14,31 @@ import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
-import {createDocenteWorkspace} from './docente-workspace.js';
+import {createDocenteWorkspace, notificacionesDocente} from './docente-workspace.js';
+import {crearAmistades, notificacionesAmistad} from './amistades.js';
+import {crearCampanita} from './notificaciones.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
 const workspace = document.querySelector<HTMLFieldSetElement>('#workspace')!;
 const content = document.querySelector<HTMLElement>('#content')!;
 const status = document.querySelector<HTMLElement>('#status')!;
+const notificationsButton = document.querySelector<HTMLButtonElement>('#notifications')!;
+// una sola campanita para todos los roles; cada uno le da su fuente al iniciar sesión
+const campanita = crearCampanita(notificationsButton);
+
+function actualizarNotificaciones(): void {
+    void campanita.actualizar().catch(error => {
+        status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
+    });
+}
+
+window.addEventListener('focus', () => {
+    if (!notificationsButton.hidden) actualizarNotificaciones();
+});
+window.setInterval(() => {
+    if (!notificationsButton.hidden && !document.hidden) actualizarNotificaciones();
+}, 30_000);
 
 const cache = createEntityCache();
 const load = cache.load;
@@ -30,6 +48,18 @@ let resumeLive = () => {};
 let canLeaveView = async () => true;
 let viewGeneration = 0;
 let currentEntity: EntityName | null = null;
+// las pantallas del alumno, en el mismo menú lateral que las del docente (navigation.sections)
+const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
+    docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
+    amigos: {label: 'Amigos', crear: crearAmistades},
+};
+let esAlumno = false;
+function mostrarVistaAlumno(name: string): void {
+    const vista = vistasAlumno[name];
+    if (!vista) return;
+    vista.crear(content);
+    navigation.activate(name);
+}
 const navigation = createTableNavigation(name => {
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
@@ -547,6 +577,9 @@ async function show(name: EntityName): Promise<void> {
 
 initializeAuthentication(user => {
     const active = user !== undefined;
+    esAlumno = user?.rol === 'alumno';
+    notificationsButton.hidden = user?.rol !== 'alumno' && user?.rol !== 'docente';
+    campanita.usar(undefined);
     workspace.hidden = !active;
     if (!active) {
         stopWatching();
@@ -562,11 +595,18 @@ initializeAuthentication(user => {
     }
     if (user.rol !== 'administrador') {
         workspace.disabled = false;
-        if (user.rol === 'alumno') {
-            navigation.catalog([]);
-            crearBuscadorDocentes(content);
+        if (esAlumno) {
+            navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
+            mostrarVistaAlumno('docentes');
+            campanita.usar(notificacionesAmistad(campanita, status));
+            actualizarNotificaciones();
         } else {
-            createDocenteWorkspace(content, navigation);
+            // "Ver" en la campanita abre las solicitudes aprobadas en Configuración
+            let abrirSolicitudesAprobadas = async (): Promise<void> => {};
+            const docente = notificacionesDocente(campanita, () => abrirSolicitudesAprobadas());
+            abrirSolicitudesAprobadas = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
+            campanita.usar(docente.fuente);
+            actualizarNotificaciones();
         }
         return;
     }

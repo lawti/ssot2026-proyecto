@@ -94,7 +94,8 @@ const materia = defineRecord(myTypes, {
     materia: {type: 'text', label: 'Materia', nullable: false, isName: true},
 });
 
-/* Un administrador la acepta (crea la materia y se la agrega a quienes la pidieron) o la rechaza.
+/* Un administrador la acepta (crea la materia en el catálogo) o la rechaza.
+   Cada docente solicitante decide luego si la incorpora a sus dictados.
    Se cierra sola como retirada cuando se retira el último solicitante activo.
    abierta ⇔ sin fecha_cierre: redundancia lineal, la controla cierreSegunEstado. */
 const solicitud = defineRecord(myTypes, {
@@ -172,7 +173,10 @@ const docentes = defineEntity(ctx2, {
 
 /* Simétrica: cada par se guarda una sola vez, ordenado (ver amistadOrdenada), sin importar quién
    la envió. Empieza como solicitud: el destinatario es el otro integrante, y solo él la acepta,
-   la rechaza o la bloquea. Bloqueada, no se puede volver a enviar. */
+   la rechaza o la bloquea mientras está pendiente. Rechazada, se puede volver a enviar (la misma
+   fila vuelve a pendiente); pendiente, aceptada o bloqueada, no. Bloquea el destinatario, y solo
+   él desbloquea, borrando la fila; mientras tanto ninguno aparece en la búsqueda del otro.
+   Eliminar una amistad aceptada también borra la fila, y lo puede hacer cualquiera de los dos. */
 const amistad = defineRecord(myTypes, {
     alumno_a: {...extractPk(alumnos).id, label: 'Alumno'},
     alumno_b: {...extractPk(alumnos).id, label: 'Amigo'},
@@ -180,6 +184,10 @@ const amistad = defineRecord(myTypes, {
     enviada_por: {...extractPk(alumnos).id, label: 'Enviada por'},
     estado: {type: 'estadoAmistad', label: 'Estado', nullable: false},
     creada: {type: 'instante', label: 'Creada', nullable: false, writable: false as const, onCreate: 'now' as const},
+    /* el aviso a quien la envió: hay uno sin ver si ya no está pendiente y esto está vacío.
+       Cada cambio de estado la vuelve a vaciar */
+    respuesta_vista: {type: 'instante', label: 'Respuesta vista', writable: false as const,
+        description: 'cuándo vio quien la envió que se la respondieron; vacía mientras no la vio'},
 });
 
 // DocenteDictaMateria: el docente sabe/ofrece la materia

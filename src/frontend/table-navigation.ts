@@ -1,4 +1,3 @@
-import type {EntityNamesResponse} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {observeSheetLayout} from './sheet-layout.js';
 
@@ -31,7 +30,8 @@ export function createTableNavigation(select: (name: string) => void) {
         }));
     };
     return {
-        catalog(entries: EntityNamesResponse) {
+        // las planillas del admin
+        catalog(entries: readonly {name: string; label: string}[]) {
             toggle.hidden = entries.length === 0;
             panel.hidden = entries.length === 0;
             toggle.setAttribute('aria-label', 'Abrir planillas');
@@ -46,16 +46,17 @@ export function createTableNavigation(select: (name: string) => void) {
             renderItems(entries, select);
             layout();
         },
-        sections(entries: readonly {name: string; label: string}[], select: (name: string) => void) {
+        // las pantallas de un rol (alumno, docente), con el título de su menú
+        sections(titulo: string, entries: readonly {name: string; label: string}[], select: (name: string) => void) {
             toggle.hidden = entries.length === 0;
             panel.hidden = entries.length === 0;
-            toggle.setAttribute('aria-label', 'Abrir menú docente');
-            toggle.title = 'Abrir menú docente';
-            title.textContent = 'Menú docente';
-            close.setAttribute('aria-label', 'Cerrar menú docente');
+            toggle.setAttribute('aria-label', `Abrir ${titulo.toLocaleLowerCase()}`);
+            toggle.title = `Abrir ${titulo.toLocaleLowerCase()}`;
+            title.textContent = titulo;
+            close.setAttribute('aria-label', `Cerrar ${titulo.toLocaleLowerCase()}`);
             search.hidden = true;
             search.value = '';
-            list.setAttribute('aria-label', 'Navegación docente');
+            list.setAttribute('aria-label', titulo);
             panel.close();
             renderItems(entries, select);
             layout();
