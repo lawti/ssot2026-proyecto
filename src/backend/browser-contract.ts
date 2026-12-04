@@ -94,6 +94,31 @@ export type DocenteHorariosResponse = {
     disponibilidadPendiente: string;
     disponibilidadConfirmada: string;
 };
+export type DocenteClaseParticipante = {
+    alumno: string;
+    nombre: string;
+    apellido: string;
+    estado: 'aceptado' | 'pendiente';
+};
+export type DocenteClaseCancelacion = {fecha: string; motivo: string};
+export type DocenteClaseHorario = {
+    fechaInicio: string;
+    horaInicio: string;
+    horaFin: string;
+    intervalo: number;
+    repeticiones: number | null;
+    cancelaciones: DocenteClaseCancelacion[];
+};
+export type DocenteClase = {
+    id: string;
+    materia: string;
+    presencial: boolean;
+    ubicacion: string | null;
+    motivoCancelacion: string | null;
+    participantes: DocenteClaseParticipante[];
+    horarios: DocenteClaseHorario[];
+};
+export type DocenteClasesResponse = {clases: DocenteClase[]};
 export type ReservaClaseRequest = {
     docenteUsuario: string;
     materia: string;
