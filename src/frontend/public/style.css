@@ -359,9 +359,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-clases-solicitud-estado { display: block; }
 .docente-clases-dialog { width: min(600px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; }
 .docente-clases-participantes-lista > li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px; border-bottom: 1px solid var(--divider); }
-.docente-clases-participantes-lista > li.pendiente { background: var(--warning-soft); }
-.docente-clases-participante-acciones, .docente-clases-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
-.docente-clases-participante-acciones > button { min-width: 40px; }
+.docente-clases-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
 .docente-clases-dialog-estado { margin: 8px 0 0; }
 .docente-clases-horarios > p { margin: 4px 0; }
 .docente-clases-cancelaciones { margin: 4px 0; padding-left: 22px; }

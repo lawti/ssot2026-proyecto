@@ -58,9 +58,11 @@ test('teacher class listing joins active participants, recurring schedules, and 
     });
 });
 
-test('teacher requests list contains only pending classes owned by that teacher', async t => {
+test('teacher requests list contains only pending classes owned by that teacher whose group already answered', async t => {
     const base = await startApi(t, async (sql, values) => {
         assert.match(sql, /"docente" = \$1 AND "estado" = \$2/);
+        // con el grupo armado: ningún invitado sin responder
+        assert.match(sql, /NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado WHERE invitado\."clase" = "ssot"\."clases"\."id" AND invitado\."estado" = 'pendiente'\)/);
         assert.deepEqual(values, ['docente-1', 'pendiente']);
         return {rows: []};
     });
@@ -69,14 +71,13 @@ test('teacher requests list contains only pending classes owned by that teacher'
     assert.deepEqual(await response.json(), {clases: []});
 });
 
-test('accepting a class request accepts every pending participant in the same transaction', async t => {
+test('accepting a class request decides the whole class, only once its group answered, without touching participants', async t => {
     const operations = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             operations.push({sql, values});
             if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
             if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
-            if (sql.includes('UPDATE "ssot"."participantes"')) return {rows: [], rowCount: 2};
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
@@ -86,15 +87,34 @@ test('accepting a class request accepts every pending participant in the same tr
         body: JSON.stringify({decision: 'aceptar', motivo: null}),
     });
     assert.equal(response.status, 204);
-    assert.equal(operations[0].sql, 'BEGIN');
+    assert.deepEqual(operations.map(({sql}) => sql === 'BEGIN' || sql === 'COMMIT' ? sql : 'UPDATE clases'),
+        ['BEGIN', 'UPDATE clases', 'COMMIT']);
     assert.match(operations[1].sql, /"estado" = \$1/);
     assert.match(operations[1].sql, /"motivo_cancelacion" = \$2/);
-    assert.match(operations[1].sql, /"estado" = 'pendiente'/);
+    assert.match(operations[1].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
     assert.deepEqual(operations[1].values, ['aceptada', null, 'c1', 'docente-1']);
-    assert.match(operations[2].sql, /"estado" = 'aceptado'/);
-    assert.match(operations[2].sql, /"estado" = 'pendiente'/);
-    assert.deepEqual(operations[2].values, ['c1']);
-    assert.equal(operations[3].sql, 'COMMIT');
+});
+
+test('a class request cannot be decided while an invited friend has not answered', async t => {
+    const operations = [];
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
+        query: async (sql, values) => {
+            operations.push({sql, values});
+            if (sql === 'BEGIN' || sql === 'ROLLBACK') return {rows: [], rowCount: 0};
+            // el UPDATE no encuentra la clase: queda un invitado pendiente
+            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 0};
+            throw new Error(`Unexpected transaction query: ${sql}`);
+        },
+        release() {},
+    }));
+    const response = await fetch(`${base.base}/solicitudes/c1`, {
+        method: 'PUT', headers: base.headers,
+        body: JSON.stringify({decision: 'aceptar', motivo: null}),
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error,
+        'La solicitud ya no está pendiente, todavía espera la respuesta de los invitados o no pertenece a tu perfil.');
+    assert.equal(operations.at(-1).sql, 'ROLLBACK');
 });
 
 test('rejecting a class request stores an optional reason in motivo_cancelacion', async t => {
@@ -167,23 +187,12 @@ test('punctual cancellation rejects a date outside the selected interval and rol
     assert.equal(operations[2], 'ROLLBACK');
 });
 
-test('teacher can accept or reject a pending participant only on an accepted owned class', async t => {
-    let updateSql;
-    let updateValues;
-    const base = await startApi(t, async (sql, values) => {
-        updateSql = sql;
-        updateValues = values;
-        return {rowCount: 1};
-    });
+test('participants are not accepted or rejected one by one', async t => {
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); });
     const response = await fetch(`${base.base}/c1/participantes/a1`, {
         method: 'PUT', headers: base.headers, body: JSON.stringify({estado: 'rechazado'}),
     });
-    assert.equal(response.status, 204);
-    assert.match(updateSql, /FROM "ssot"\."clases" AS clase/);
-    assert.match(updateSql, /"estado" = 'pendiente'/);
-    assert.match(updateSql, /"docente" = \$4/);
-    assert.match(updateSql, /"estado" = 'aceptada'/);
-    assert.deepEqual(updateValues, ['rechazado', 'c1', 'a1', 'docente-1']);
+    assert.equal(response.status, 404);
 });
 
 test('full class cancellation persists the optional reason only for an accepted class owned by the teacher', async t => {

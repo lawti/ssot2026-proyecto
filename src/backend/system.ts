@@ -278,9 +278,10 @@ const regla_horaria = defineRecord(myTypes, {
     repeticiones: {type: 'posInteger', label: 'Repeticiones', description: 'vacío: sin fin'},
 });
 
-/* Quienes piden la clase entran aceptados: el pedido es la clase misma. Quien se suma después
-   entra pendiente, y el docente lo acepta o lo rechaza. La baja la da el alumno; la fila queda,
-   así que sigue contando para el mínimo de participantes. */
+/* Quien pide la clase entra aceptado: el pedido es la clase misma. Los amigos que invita entran
+   pendientes y cada uno acepta o rechaza. El docente no decide por alumno: ve la solicitud recién
+   cuando ningún participante está pendiente y la acepta o la rechaza entera, con los que aceptaron.
+   La baja la da el alumno; la fila queda, así que sigue contando para el mínimo de participantes. */
 const participante = defineRecord(myTypes, {
     clase: {...extractPk(clases).id, ...comoReferencia, label: 'Clase', requeridoPorReferido: true},
     alumno: {...extractPk(alumnos).id, label: 'Alumno'},

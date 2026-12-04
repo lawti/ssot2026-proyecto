@@ -64,6 +64,13 @@ function claveRegla(clase: string, fechaInicio: string, horaInicio: string): str
     return `${clase}\u0000${fechaInicio}\u0000${horaInicio.slice(0, 8)}`;
 }
 
+/* El grupo está armado cuando ningún participante sigue pendiente: todos los amigos invitados ya
+   aceptaron o rechazaron. Recién entonces el docente ve la solicitud y la decide, para la clase
+   entera y con los que aceptaron. */
+const grupoArmado = `NOT EXISTS (SELECT 1 FROM ${participantes.table} AS invitado ` +
+    `WHERE invitado.${participantes.column('clase')} = ${clases.table}.${clases.column('id')} ` +
+    `AND invitado.${participantes.column('estado')} = 'pendiente')`;
+
 async function listarClases(
     pool: Pick<Pool, 'query'>, docente: string, estado: 'aceptada' | 'pendiente',
 ): Promise<DocenteClase[]> {
@@ -72,6 +79,8 @@ async function listarClases(
         `${clases.column('presencial')} AS presencial, ${clases.column('ubicacion')} AS ubicacion, ` +
         `${clases.column('motivo_cancelacion')} AS "motivoCancelacion" FROM ${clases.table} ` +
         `WHERE ${clases.column('docente')} = $1 AND ${clases.column('estado')} = $2 ` +
+        // las solicitudes se muestran recién con el grupo armado
+        (estado === 'pendiente' ? `AND ${grupoArmado} ` : '') +
         `ORDER BY ${clases.column('materia')}, ${clases.column('id')}`,
         [docente, estado],
     );
@@ -175,18 +184,11 @@ export function registerDocenteClassesApi(
                 `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
                 `${clases.column('motivo_cancelacion')} = $2 ` +
                 `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
-                `AND ${clases.column('estado')} = 'pendiente'`,
+                `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado}`,
                 [decision, body['decision'] === 'rechazar' ? motivo : null, clase, docente],
             );
             if (result.rowCount !== 1) {
-                throw new ApiFailure(409, 'La solicitud ya no está pendiente o no pertenece a tu perfil.');
-            }
-            if (body['decision'] === 'aceptar') {
-                await client.query(
-                    `UPDATE ${participantes.table} SET ${participantes.column('estado')} = 'aceptado' ` +
-                    `WHERE ${participantes.column('clase')} = $1 AND ${participantes.column('estado')} = 'pendiente'`,
-                    [clase],
-                );
+                throw new ApiFailure(409, 'La solicitud ya no está pendiente, todavía espera la respuesta de los invitados o no pertenece a tu perfil.');
             }
             await client.query('COMMIT');
             transactionStarted = false;
@@ -197,28 +199,6 @@ export function registerDocenteClassesApi(
             client.release();
         }
         publish('clases');
-        if (decision === 'aceptada') publish('participantes');
-        res.sendStatus(204);
-    });
-
-    router.put('/:clase/participantes/:alumno', async (req, res) => {
-        const clase = leerId(req.params['clase'], 'clase');
-        const alumno = leerId(req.params['alumno'], 'alumno');
-        const body = readObject(req.body, ['estado']);
-        if (body['estado'] !== 'aceptado' && body['estado'] !== 'rechazado') {
-            throw new ApiFailure(400, 'La decisión del participante es inválida.');
-        }
-        const {rowCount} = await pool.query(
-            `UPDATE ${participantes.table} AS participante SET ${participantes.column('estado')} = $1 ` +
-            `FROM ${clases.table} AS clase WHERE participante.${participantes.column('clase')} = $2 ` +
-            `AND participante.${participantes.column('alumno')} = $3 ` +
-            `AND participante.${participantes.column('estado')} = 'pendiente' ` +
-            `AND clase.${clases.column('id')} = participante.${participantes.column('clase')} ` +
-            `AND clase.${clases.column('docente')} = $4 AND clase.${clases.column('estado')} = 'aceptada'`,
-            [body['estado'], clase, alumno, principal(res).id],
-        );
-        if (rowCount !== 1) throw new ApiFailure(409, 'El participante ya no está pendiente o la clase no está disponible.');
-        publish('participantes');
         res.sendStatus(204);
     });
 

@@ -288,12 +288,6 @@ export async function responderSolicitudClaseDocente(
 ): Promise<void> {
     await request(`/api/docentes/clases/solicitudes/${encodeURIComponent(clase)}`, 'PUT', {decision, motivo});
 }
-export async function decidirParticipanteDocente(clase: string, alumno: string, estado: 'aceptado' | 'rechazado'): Promise<void> {
-    await request(
-        `/api/docentes/clases/${encodeURIComponent(clase)}/participantes/${encodeURIComponent(alumno)}`,
-        'PUT', {estado},
-    );
-}
 export type CancelacionPuntualDocente = {
     fecha_inicio: string;
     hora_inicio: string;

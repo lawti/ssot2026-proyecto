@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, decidirParticipanteDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
@@ -164,50 +164,13 @@ export function createDocenteWorkspace(
         return {dialog, contenido, estado};
     }
 
-    function renderizarParticipantes(clase: DocenteClase, solicitud = false): HTMLElement {
+    function renderizarParticipantes(clase: DocenteClase): HTMLElement {
         const lista = element('ul');
         lista.className = 'docente-clases-participantes-lista';
         for (const participante of clase.participantes) {
             const item = element('li');
             const nombre = element('span', nombreParticipante(participante));
             item.append(nombre);
-            if (participante.estado === 'pendiente' && !solicitud) {
-                const acciones = element('div');
-                acciones.className = 'docente-clases-participante-acciones';
-                const aceptar = element('button', '✓');
-                aceptar.type = 'button';
-                aceptar.className = 'primary';
-                aceptar.setAttribute('aria-label', `Aceptar a ${nombreParticipante(participante)}`);
-                const rechazar = element('button', '×');
-                rechazar.type = 'button';
-                rechazar.className = 'danger';
-                rechazar.setAttribute('aria-label', `Rechazar a ${nombreParticipante(participante)}`);
-                const estado = element('span');
-                estado.className = 'docente-clases-participante-estado';
-                estado.setAttribute('role', 'status');
-                const decidir = async (decision: 'aceptado' | 'rechazado'): Promise<void> => {
-                    if (decision === 'rechazado' && !await confirmAction({
-                        title: 'Rechazar alumno',
-                        message: `¿Querés rechazar a ${nombreParticipante(participante)}?`,
-                        confirmText: 'Rechazar',
-                        danger: true,
-                    })) return;
-                    for (const accion of acciones.querySelectorAll('button')) accion.disabled = true;
-                    estado.textContent = 'Guardando…';
-                    try {
-                        await decidirParticipanteDocente(clase.id, participante.alumno, decision);
-                        await cargarClases(true);
-                    } catch (error) {
-                        for (const accion of acciones.querySelectorAll('button')) accion.disabled = false;
-                        estado.textContent = error instanceof Error ? error.message : 'No se pudo actualizar al participante.';
-                    }
-                };
-                aceptar.onclick = () => { void decidir('aceptado'); };
-                rechazar.onclick = () => { void decidir('rechazado'); };
-                acciones.append(aceptar, rechazar, estado);
-                item.append(acciones);
-                item.classList.add('pendiente');
-            }
             lista.append(item);
         }
         if (!clase.participantes.length) lista.append(element('li', 'No hay participantes activos.'));
@@ -394,7 +357,7 @@ export function createDocenteWorkspace(
             fila.append(element('td', clase.materia));
 
             const participantes = element('td');
-            participantes.append(renderizarParticipantes(clase, esSolicitud));
+            participantes.append(renderizarParticipantes(clase));
             fila.append(participantes);
 
             const horarios = element('td');
