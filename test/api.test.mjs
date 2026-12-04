@@ -87,12 +87,39 @@ test('empty entities still return their columns', async t => {
     assert.equal(body.name, 'clases');
     assert.deepEqual(body.rows, []);
     // the generated id is hidden; the inherited dictado key is shown
-    assert.deepEqual(body.columns.map(column => column.name), ['docente', 'materia', 'presencial', 'ubicacion', 'estado']);
+    assert.deepEqual(body.columns.map(column => column.name), [
+        'docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion',
+    ]);
+    assert.equal(body.columns.find(column => column.name === 'motivo_cancelacion').writable, true);
     assert.equal(body.columns[2].type, 'boolean');
 });
 
+test('administrator can edit the class cancellation reason through entity CRUD', async t => {
+    let updateSql;
+    let updateValues;
+    const base = await startApi(t, async (sql, values) => {
+        updateSql = sql;
+        updateValues = values;
+        return {rowCount: 1};
+    });
+    const response = await send(base, 'clases', 'PUT', {
+        key: {id: 'c1'},
+        version: '1',
+        row: {
+            docente: 'd1', materia: 'Álgebra', presencial: true, ubicacion: 'Aula 3',
+            estado: 'cancelada', motivo_cancelacion: 'Feriado local',
+        },
+    });
+    assert.equal(response.status, 204);
+    assert.match(updateSql, /"motivo_cancelacion" = \$/);
+    assert.ok(updateValues.includes('Feriado local'));
+});
+
 test('database errors and rows inconsistent with the SSOT return a JSON error', async t => {
-    const clase = {id: 'c1', docente: 'd1', materia: 'Álgebra', presencial: true, ubicacion: 'Aula 3', estado: 'pendiente'};
+    const clase = {
+        id: 'c1', docente: 'd1', materia: 'Álgebra', presencial: true,
+        ubicacion: 'Aula 3', estado: 'pendiente', motivo_cancelacion: null,
+    };
     const rows = [
         {...clase, presencial: 'true'},
         {...clase, id: null},
@@ -116,7 +143,10 @@ const send = (base, name, method, body) => fetch(`${base}/api/entities/${name}`,
 test('class locations require an in-person address and a virtual URL before acceptance', async t => {
     let queries = 0;
     const base = await startApi(t, async () => { queries++; return {rowCount: 1}; });
-    const clase = {docente: 'd1', materia: 'Álgebra', presencial: false, ubicacion: null, estado: 'pendiente'};
+    const clase = {
+        docente: 'd1', materia: 'Álgebra', presencial: false, ubicacion: null,
+        estado: 'pendiente', motivo_cancelacion: null,
+    };
     assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true})).status, 400);
     assert.equal((await send(base, 'clases', 'POST', clase)).status, 204);
     assert.equal((await send(base, 'clases', 'POST', {...clase, estado: 'aceptada'})).status, 400);
