@@ -71,50 +71,77 @@ test('teacher requests list contains only pending classes owned by that teacher 
     assert.deepEqual(await response.json(), {clases: []});
 });
 
-test('accepting a class request decides the whole class, only once its group answered, without touching participants', async t => {
+// la transacción de aceptar: lee la clase (con el grupo armado) y la actualiza ya validada por el SSOT
+async function aceptarSolicitud(t, guardada, cuerpo) {
     const operations = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             operations.push({sql, values});
-            if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
+            if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
+            if (sql.startsWith('SELECT') && sql.includes('FOR UPDATE')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
             if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
     }));
     const response = await fetch(`${base.base}/solicitudes/c1`, {
-        method: 'PUT', headers: base.headers,
-        body: JSON.stringify({decision: 'aceptar', motivo: null}),
+        method: 'PUT', headers: base.headers, body: JSON.stringify({decision: 'aceptar', motivo: null, ...cuerpo}),
     });
+    return {response, operations};
+}
+const presencial = {docente: 'docente-1', materia: 'Álgebra', presencial: true, ubicacion: 'Calle 123',
+    estado: 'pendiente', motivo_cancelacion: null};
+const virtual = {...presencial, presencial: false, ubicacion: null};
+
+test('accepting a class request decides the whole class, only once its group answered, without touching participants', async t => {
+    const {response, operations} = await aceptarSolicitud(t, presencial);
     assert.equal(response.status, 204);
-    assert.deepEqual(operations.map(({sql}) => sql === 'BEGIN' || sql === 'COMMIT' ? sql : 'UPDATE clases'),
-        ['BEGIN', 'UPDATE clases', 'COMMIT']);
-    assert.match(operations[1].sql, /"estado" = \$1/);
-    assert.match(operations[1].sql, /"motivo_cancelacion" = \$2/);
+    assert.deepEqual(operations.map(({sql}) => ['BEGIN', 'COMMIT'].includes(sql) ? sql : sql.split(' ')[0]),
+        ['BEGIN', 'SELECT', 'UPDATE', 'COMMIT']);
     assert.match(operations[1].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
-    assert.deepEqual(operations[1].values, ['aceptada', null, 'c1', 'docente-1']);
+    assert.match(operations[1].sql, /FOR UPDATE$/);
+    assert.deepEqual(operations[1].values, ['c1', 'docente-1']);
+    // solo la clase: los participantes no se tocan
+    assert.match(operations[2].sql, /^UPDATE "ssot"\."clases" SET "estado" = \$1, "ubicacion" = \$2, "motivo_cancelacion" = NULL/);
+    assert.deepEqual(operations[2].values, ['aceptada', 'Calle 123', 'c1']);
 });
 
 test('a class request cannot be decided while an invited friend has not answered', async t => {
-    const operations = [];
-    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
-        query: async (sql, values) => {
-            operations.push({sql, values});
-            if (sql === 'BEGIN' || sql === 'ROLLBACK') return {rows: [], rowCount: 0};
-            // el UPDATE no encuentra la clase: queda un invitado pendiente
-            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 0};
-            throw new Error(`Unexpected transaction query: ${sql}`);
-        },
-        release() {},
-    }));
-    const response = await fetch(`${base.base}/solicitudes/c1`, {
-        method: 'PUT', headers: base.headers,
-        body: JSON.stringify({decision: 'aceptar', motivo: null}),
-    });
+    // la lectura no encuentra la clase: queda un invitado pendiente
+    const {response, operations} = await aceptarSolicitud(t, undefined);
     assert.equal(response.status, 409);
     assert.equal((await response.json()).error,
         'La solicitud ya no está pendiente, todavía espera la respuesta de los invitados o no pertenece a tu perfil.');
     assert.equal(operations.at(-1).sql, 'ROLLBACK');
+});
+
+test('a virtual class is accepted only with a valid URL, validated by the SSOT', async t => {
+    // sin URL: lo dice el validador ubicacionSegunModalidad, con el problema en el campo
+    const sinUrl = await aceptarSolicitud(t, virtual);
+    assert.equal(sinUrl.response.status, 400);
+    assert.deepEqual((await sinUrl.response.json()).problems.map(({field, messageKey}) => ({field, messageKey})),
+        [{field: 'ubicacion', messageKey: 'ubicacion.virtualRequiereUrl'}]);
+    assert.ok(!sinUrl.operations.some(({sql}) => sql.startsWith('UPDATE')));
+    assert.equal(sinUrl.operations.at(-1).sql, 'ROLLBACK');
+
+    const invalida = await aceptarSolicitud(t, virtual, {ubicacion: 'meet sin enlace'});
+    assert.equal(invalida.response.status, 400);
+    assert.ok(!invalida.operations.some(({sql}) => sql.startsWith('UPDATE')));
+
+    const conUrl = await aceptarSolicitud(t, virtual, {ubicacion: 'https://meet.ejemplo.com/algebra'});
+    assert.equal(conUrl.response.status, 204);
+    assert.deepEqual(conUrl.operations.find(({sql}) => sql.startsWith('UPDATE')).values,
+        ['aceptada', 'https://meet.ejemplo.com/algebra', 'c1']);
+});
+
+test('the URL is only given when accepting', async t => {
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); });
+    const response = await fetch(`${base.base}/solicitudes/c1`, {
+        method: 'PUT', headers: base.headers,
+        body: JSON.stringify({decision: 'rechazar', motivo: null, ubicacion: 'https://meet.ejemplo.com/x'}),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, 'La ubicación se indica solo al aceptar una solicitud.');
 });
 
 test('rejecting a class request stores an optional reason in motivo_cancelacion', async t => {

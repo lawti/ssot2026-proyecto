@@ -16,6 +16,7 @@ const participantes = entitySql('participantes');
 const reglas = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
 const cancelacionEntity = completeEntity(myContext, myEntities.cancelaciones);
+const claseEntity = completeEntity(myContext, myEntities.clases);
 
 type ClaseRow = Pick<DocenteClase, 'id' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion'>;
 type ParticipanteRow = DocenteClaseParticipante & {clase: string};
@@ -165,7 +166,8 @@ export function registerDocenteClassesApi(
 
     router.put('/solicitudes/:clase', async (req, res) => {
         const clase = leerId(req.params['clase'], 'clase');
-        const body = readObject(req.body, ['decision'], ['motivo']);
+        // ubicacion: la URL de una clase virtual, que el docente indica al aceptarla
+        const body = readObject(req.body, ['decision'], ['motivo', 'ubicacion']);
         if (body['decision'] !== 'aceptar' && body['decision'] !== 'rechazar') {
             throw new ApiFailure(400, 'La decisión de la solicitud es inválida.');
         }
@@ -173,22 +175,49 @@ export function registerDocenteClassesApi(
         if (body['decision'] === 'aceptar' && motivo !== null) {
             throw new ApiFailure(400, 'No se puede indicar un motivo al aceptar una solicitud.');
         }
+        if (body['decision'] === 'rechazar' && body['ubicacion'] !== undefined) {
+            throw new ApiFailure(400, 'La ubicación se indica solo al aceptar una solicitud.');
+        }
         const decision = body['decision'] === 'aceptar' ? 'aceptada' : 'rechazada';
         const docente = principal(res).id;
+        const noDisponible = 'La solicitud ya no está pendiente, todavía espera la respuesta de los invitados o no pertenece a tu perfil.';
         const client = await pool.connect();
         let transactionStarted = false;
         try {
             await client.query('BEGIN');
             transactionStarted = true;
-            const result = await client.query(
-                `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
-                `${clases.column('motivo_cancelacion')} = $2 ` +
-                `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
-                `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado}`,
-                [decision, body['decision'] === 'rechazar' ? motivo : null, clase, docente],
-            );
-            if (result.rowCount !== 1) {
-                throw new ApiFailure(409, 'La solicitud ya no está pendiente, todavía espera la respuesta de los invitados o no pertenece a tu perfil.');
+            if (decision === 'aceptada') {
+                /* La clase aceptada la valida el SSOT, como cualquier escritura: una virtual necesita
+                   su URL (ubicacionSegunModalidad). Se parte de la fila guardada, con la URL nueva si vino. */
+                const campos = (['docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion'] as const)
+                    .map(campo => clases.column(campo)).join(', ');
+                const {rows} = await client.query<Record<string, unknown>>(
+                    `SELECT ${campos} FROM ${clases.table} ` +
+                    `WHERE ${clases.column('id')} = $1 AND ${clases.column('docente')} = $2 ` +
+                    `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado} FOR UPDATE`,
+                    [clase, docente],
+                );
+                if (!rows[0]) throw new ApiFailure(409, noDisponible);
+                const aceptada = await prepareEntityWrite(claseEntity, {
+                    ...rows[0],
+                    estado: decision,
+                    motivo_cancelacion: null,
+                    ...(body['ubicacion'] === undefined ? {} : {ubicacion: body['ubicacion']}),
+                }, 'update');
+                await client.query(
+                    `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('ubicacion')} = $2, ` +
+                    `${clases.column('motivo_cancelacion')} = NULL WHERE ${clases.column('id')} = $3`,
+                    [aceptada['estado'], aceptada['ubicacion'], clase],
+                );
+            } else {
+                const result = await client.query(
+                    `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
+                    `${clases.column('motivo_cancelacion')} = $2 ` +
+                    `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
+                    `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado}`,
+                    [decision, motivo, clase, docente],
+                );
+                if (result.rowCount !== 1) throw new ApiFailure(409, noDisponible);
             }
             await client.query('COMMIT');
             transactionStarted = false;

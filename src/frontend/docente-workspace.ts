@@ -339,6 +339,48 @@ export function createDocenteWorkspace(
         contenido.append(formulario);
     }
 
+    // una clase virtual se acepta con su URL: el SSOT no deja aceptarla sin ella (ubicacionSegunModalidad)
+    function abrirDialogoAceptarVirtual(clase: DocenteClase): void {
+        const {dialog, contenido, estado} = crearDialogo(
+            `Aceptar solicitud de ${clase.materia}`, 'docente-clases-aceptar-dialog',
+        );
+        const formulario = element('form');
+        formulario.append(element('p', 'Es una clase virtual: indicá el enlace para que los alumnos puedan entrar.'));
+        const urlLabel = element('label', 'Enlace de la clase');
+        urlLabel.className = 'field';
+        const url = element('input');
+        url.type = 'url';
+        url.required = true;
+        url.placeholder = 'https://…';
+        urlLabel.append(url);
+        const acciones = element('div');
+        acciones.className = 'docente-clases-dialog-acciones';
+        const volver = element('button', 'Volver');
+        volver.type = 'button';
+        volver.onclick = () => dialog.close();
+        const aceptar = element('button', 'Aceptar');
+        aceptar.type = 'submit';
+        aceptar.className = 'primary';
+        acciones.append(volver, aceptar);
+        formulario.append(urlLabel, acciones);
+        formulario.onsubmit = event => {
+            event.preventDefault();
+            volver.disabled = true;
+            aceptar.disabled = true;
+            estado.textContent = 'Aceptando solicitud…';
+            void responderSolicitudClaseDocente(clase.id, 'aceptar', null, url.value.trim()).then(async () => {
+                await cargarClases(true);
+                dialog.close();
+            }).catch(error => {
+                estado.textContent = error instanceof Error ? error.message : 'No se pudo aceptar la solicitud.';
+                volver.disabled = false;
+                aceptar.disabled = false;
+            });
+        };
+        contenido.append(formulario);
+        url.focus();
+    }
+
     function crearTablaClases(filasClases: DocenteClase[], esSolicitud: boolean): HTMLElement {
         const scroll = element('div');
         scroll.className = 'docente-clases-scroll';
@@ -397,6 +439,10 @@ export function createDocenteWorkspace(
                 estado.setAttribute('role', 'status');
                 estado.hidden = true;
                 aceptar.onclick = () => {
+                    if (!clase.presencial && !clase.ubicacion) {
+                        abrirDialogoAceptarVirtual(clase);
+                        return;
+                    }
                     aceptar.disabled = true;
                     rechazar.disabled = true;
                     estado.textContent = 'Aceptando solicitud…';

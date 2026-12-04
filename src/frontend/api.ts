@@ -283,10 +283,12 @@ export async function obtenerSolicitudesClasesDocente(): Promise<DocenteClase[]>
     }
     return response.clases;
 }
+// ubicacion: la URL de una clase virtual, al aceptarla
 export async function responderSolicitudClaseDocente(
-    clase: string, decision: 'aceptar' | 'rechazar', motivo: string | null = null,
+    clase: string, decision: 'aceptar' | 'rechazar', motivo: string | null = null, ubicacion?: string,
 ): Promise<void> {
-    await request(`/api/docentes/clases/solicitudes/${encodeURIComponent(clase)}`, 'PUT', {decision, motivo});
+    await request(`/api/docentes/clases/solicitudes/${encodeURIComponent(clase)}`, 'PUT',
+        {decision, motivo, ...(ubicacion === undefined ? {} : {ubicacion})});
 }
 export type CancelacionPuntualDocente = {
     fecha_inicio: string;
