@@ -1,8 +1,9 @@
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
+import {disponibilidadValida} from './disponibilidad.js';
 
 export class ApiRequestError extends Error {
     readonly problems: readonly Problem[];
@@ -118,10 +119,124 @@ export async function registroCampos(): Promise<RegistroCampos> {
 export async function registroMaterias(q?: string): Promise<RegistroMaterias> {
     return (await request(`/api/registro/materias${q ? `?q=${encodeURIComponent(q)}` : ''}`, 'GET', undefined, undefined, {requiresAuthentication: false})).json() as Promise<RegistroMaterias>;
 }
+function esDocenteDatosPersonalesResponse(value: unknown): value is DocenteDatosPersonalesResponse {
+    if (typeof value !== 'object' || value === null ||
+        !('nombre' in value) || !('apellido' in value) || !('email' in value) ||
+        !('telefono' in value) || !('fecha_nacimiento' in value) || !('descripcion' in value) || !('direccion' in value)) {
+        return false;
+    }
+    return typeof value.nombre === 'string' && typeof value.apellido === 'string' &&
+        (typeof value.email === 'string' || value.email === null) &&
+        (typeof value.telefono === 'string' || value.telefono === null) &&
+        (typeof value.fecha_nacimiento === 'string' || value.fecha_nacimiento === null) &&
+        (typeof value.descripcion === 'string' || value.descripcion === null) &&
+        (typeof value.direccion === 'string' || value.direccion === null);
+}
+export async function obtenerDatosPersonalesDocente(): Promise<DocenteDatosPersonalesResponse> {
+    const response: unknown = await (await request('/api/docentes/perfil')).json();
+    if (!esDocenteDatosPersonalesResponse(response)) {
+        throw new Error('El servidor devolvió datos personales de docente inválidos.');
+    }
+    return response;
+}
+export async function guardarDatosPersonalesDocente(datos: DocenteDatosPersonalesResponse): Promise<void> {
+    await request('/api/docentes/perfil', 'PUT', datos);
+}
+function esDocenteMateriasResponse(value: unknown): value is DocenteMateriasResponse {
+    return typeof value === 'object' && value !== null && 'materias' in value &&
+        Array.isArray(value.materias) && value.materias.every(materia => typeof materia === 'string');
+}
+export async function obtenerMateriasDocente(): Promise<DocenteMateriasResponse> {
+    const response: unknown = await (await request('/api/docentes/materias')).json();
+    if (!esDocenteMateriasResponse(response)) {
+        throw new Error('El servidor devolvió una lista de materias inválida.');
+    }
+    return response;
+}
+export async function obtenerMateriasDisponiblesDocente(q?: string): Promise<RegistroMaterias> {
+    const query = new URLSearchParams();
+    if (q) query.set('q', q);
+    return (await request(`/api/docentes/materias/disponibles${query.size ? `?${query}` : ''}`))
+        .json() as Promise<RegistroMaterias>;
+}
+export async function agregarMateriasDocente(materias: readonly string[]): Promise<void> {
+    await request('/api/docentes/materias', 'POST', {materias});
+}
+export async function eliminarMateriasDocente(materias: readonly string[]): Promise<void> {
+    await request('/api/docentes/materias', 'DELETE', {materias});
+}
+function esDocenteSolicitudesPendientesResponse(value: unknown): value is DocenteSolicitudesPendientesResponse {
+    return typeof value === 'object' && value !== null && 'solicitudes' in value &&
+        Array.isArray(value.solicitudes) && value.solicitudes.every(solicitud =>
+            typeof solicitud === 'object' && solicitud !== null &&
+            'id' in solicitud && typeof solicitud.id === 'string' &&
+            'materia' in solicitud && typeof solicitud.materia === 'string' &&
+            'aprobada' in solicitud && typeof solicitud.aprobada === 'boolean');
+}
+export async function obtenerSolicitudesPendientesDocente(): Promise<DocenteSolicitudesPendientesResponse> {
+    const response: unknown = await (await request('/api/docentes/solicitudes')).json();
+    if (!esDocenteSolicitudesPendientesResponse(response)) {
+        throw new Error('El servidor devolvió una lista de solicitudes inválida.');
+    }
+    return response;
+}
+export async function retirarSolicitudesDocente(ids: readonly string[]): Promise<void> {
+    await request('/api/docentes/solicitudes', 'DELETE', {ids});
+}
+export async function guardarDecisionesSolicitudesDocente(
+    aceptar: readonly string[], rechazar: readonly string[],
+): Promise<void> {
+    await request('/api/docentes/solicitudes/decisiones', 'POST', {aceptar, rechazar});
+}
+function esDocenteSolicitudesDisponiblesResponse(value: unknown): value is DocenteSolicitudesDisponiblesResponse {
+    return typeof value === 'object' && value !== null && 'solicitudes' in value &&
+        Array.isArray(value.solicitudes) && value.solicitudes.every(solicitud =>
+            typeof solicitud === 'object' && solicitud !== null &&
+            'id' in solicitud && typeof solicitud.id === 'string' &&
+            'materia' in solicitud && typeof solicitud.materia === 'string');
+}
+export async function obtenerSolicitudesDisponiblesDocente(q?: string): Promise<DocenteSolicitudesDisponiblesResponse> {
+    const query = new URLSearchParams();
+    if (q) query.set('q', q);
+    const response: unknown = await (await request(
+        `/api/docentes/solicitudes/disponibles${query.size ? `?${query}` : ''}`,
+    )).json();
+    if (!esDocenteSolicitudesDisponiblesResponse(response)) {
+        throw new Error('El servidor devolvió una lista de solicitudes activas inválida.');
+    }
+    return response;
+}
+export async function solicitarMateriasDocente(
+    ids: readonly string[], nuevaMateria?: string,
+): Promise<DocenteSolicitudesPendientesResponse> {
+    const response: unknown = await (await request('/api/docentes/solicitudes', 'POST', {
+        solicitudes: ids,
+        nuevaMateria: nuevaMateria ?? null,
+    })).json();
+    if (!esDocenteSolicitudesPendientesResponse(response)) {
+        throw new Error('El servidor devolvió una confirmación de solicitud inválida.');
+    }
+    return response;
+}
 export async function buscarDocentes(q: string, limit?: number): Promise<DocentesBusquedaResponse> {
     const query = new URLSearchParams({q});
     if (limit !== undefined) query.set('limit', String(limit));
     return (await request(`/api/alumnos/docentes?${query}`)).json() as Promise<DocentesBusquedaResponse>;
+}
+function esDocenteHorariosResponse(value: unknown): value is DocenteHorariosResponse {
+    if (typeof value !== 'object' || value === null ||
+        !('disponibilidad' in value) || !('disponibilidadPendiente' in value) || !('disponibilidadConfirmada' in value)) return false;
+    return (value.disponibilidad === null || (typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad))) &&
+        typeof value.disponibilidadPendiente === 'string' && disponibilidadValida(value.disponibilidadPendiente) &&
+        typeof value.disponibilidadConfirmada === 'string' && disponibilidadValida(value.disponibilidadConfirmada);
+}
+export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse> {
+    const response: unknown = await (await request('/api/docentes/horarios')).json();
+    if (!esDocenteHorariosResponse(response)) throw new Error('El servidor devolvió horarios de docente inválidos.');
+    return response;
+}
+export async function actualizarDisponibilidadDocente(disponibilidad: string): Promise<void> {
+    await request('/api/docentes/horarios', 'PUT', {disponibilidad});
 }
 const amistades = '/api/alumnos/amistades';
 export async function buscarAlumnos(q: string, limit?: number): Promise<AlumnosBusquedaResponse> {

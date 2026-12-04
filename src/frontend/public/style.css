@@ -26,6 +26,8 @@
     --danger-soft: #fde7e9;
     --danger-soft-border: #f3b2b7;
     --warning-soft: #fff4ce;
+    --class-pending: #fcf593;
+    --class-confirmed: #f7a619;
     --error: #d83b01;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
@@ -59,6 +61,8 @@
         --danger-soft: #442726;
         --danger-soft-border: #6e3b3d;
         --warning-soft: #4a3b13;
+        --class-pending: #fcf593;
+        --class-confirmed: #f7630c;
         --error: #f7894a;
 }
 * { box-sizing: border-box; }
@@ -80,10 +84,10 @@ h3 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text); }
 .registro-roles { display: flex; gap: 16px; margin-top: 4px; }
 /* pasos del registro: pestañas arriba; el paso de horarios ensancha el panel para la grilla */
 #authentication:has(.registro-ancho:not([hidden])) { width: min(100%, 560px); }
-.registro-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
-.registro-pasos > button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; color: var(--text-muted); }
-.registro-pasos > button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
-.registro-pasos > button:hover { background: var(--hover); }
+.registro-pasos, .docente-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.registro-pasos > button, .docente-pasos > button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; color: var(--text-muted); }
+.registro-pasos > button[aria-selected=true], .docente-pasos > button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
+.registro-pasos > button:hover, .docente-pasos > button:hover { background: var(--hover); }
 /* selector de materias del registro */
 .selector-materias > .muted:first-child { margin-top: 0; }
 .selector-materias > input[type=search] { width: 100%; }
@@ -101,6 +105,8 @@ button:hover { background: var(--hover); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 :disabled { opacity: .65; cursor: default; }
 #workspace, #content { min-height: 0; min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.docente-view { flex: 1; min-height: 0; overflow: auto; }
+.docente-view > h2 { margin: 12px 0 16px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .sheet-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 .sheet-heading h2 { font-size: 1rem; }
@@ -134,6 +140,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .dialog-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid var(--divider); padding-bottom: 8px; }
 .close-btn { background: transparent; border: none; font-size: 1.1rem; color: var(--text-muted); padding: 2px 8px; cursor: pointer; border-radius: 4px; line-height: 1; }
 .close-btn:hover { background: var(--hover); color: var(--text); }
+#notifications-dialog .dialog-header h2 { margin: 0; }
+#notifications-dialog .dialog-header .close-btn { margin-left: auto; flex: none; }
 .field { margin: 12px 0; }
 .field > input, .field > select { width: 100%; margin-top: 4px; }
 .field-label { display: block; font-weight: 600; }
@@ -221,6 +229,24 @@ td input[type=checkbox] { width: auto; height: auto; }
 thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface-alt); }
 #open-tables, .session-info button { min-height: 44px; }
 #open-tables { min-width: 44px; }
+.notification-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 8px; }
+.notification-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.notification-toggle.has-notifications { background: var(--class-confirmed); border-color: var(--class-confirmed); }
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-list > li { padding: 10px 0; }
+.notification-list > li + li { border-top: 1px solid var(--divider); }
+.notification-request { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notification-name { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
+.notification-actions { display: flex; flex: none; gap: 4px; }
+.notification-action { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 6px; font-size: 1.2rem; }
+.notification-action.accept:hover, .notification-action.accept:focus-visible { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.notification-action.reject:hover, .notification-action.reject:focus-visible { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-soft-border); }
+.notification-action.block { color: var(--danger); border-color: var(--danger-soft-border); }
+.notification-response { text-align: left; }
+.notification-dialog h3 { margin: 12px 0 4px; font-size: 1rem; }
+.notification-dialog { width: min(600px, calc(100% - 32px)); }
+.notification-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.notification-item > span { text-align: left; }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
@@ -264,9 +290,75 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla td:hover { background: var(--hover); }
 .disponibilidad-grilla td.marcada { background: var(--accent); }
 .disponibilidad-grilla.solo-lectura td { cursor: default; }
-.disponibilidad-grilla.solo-lectura td.pendiente { background: var(--warning-soft); }
+.disponibilidad-grilla.solo-lectura td.no-disponible { background: var(--surface-alt); }
+.disponibilidad-grilla td.pendiente, .disponibilidad-grilla.solo-lectura td.pendiente { background: var(--class-pending); }
+.disponibilidad-grilla td.confirmada, .disponibilidad-grilla.solo-lectura td.confirmada { background: var(--class-confirmed); }
 .disponibilidad-grilla td.previsualizacion { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-text); }
 .disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.docente-datos-personales { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(22vw, 320px); min-width: 0; margin-inline: auto; }
+.docente-datos-personales .field > label { display: block; font-weight: 600; text-align: left; }
+.docente-datos-personales .field > input, .docente-datos-personales .field > textarea { width: 100%; min-width: 0; }
+.docente-datos-personales .field > textarea { min-height: 144px; resize: vertical; }
+.docente-descripcion-field, .docente-datos-personales-acciones { grid-column: 1; }
+.docente-datos-personales-acciones { display: flex; justify-content: center; margin-top: 4px; }
+.docente-perfil-estado { margin: 8px 0; }
+.docente-materias-bloque { width: min(40vw, 480px); max-width: 100%; margin: 0 auto; }
+.docente-materias-bloque > h3, .docente-solicitudes-bloque > h3 { margin: 0 0 8px; text-align: left; font-weight: 700; }
+.docente-solicitudes-bloque { margin-top: 24px; }
+.docente-materias-acciones { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+.docente-materias-lista { width: 100%; max-height: min(50vh, 360px); overflow-y: auto; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
+.docente-materias-lista > li { padding: 8px 12px; text-align: center; }
+.docente-materias-lista > li + li { border-top: 1px solid var(--divider); }
+.docente-materias-lista > li > label { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; cursor: pointer; }
+.docente-materias-lista > li > label > input { justify-self: start; }
+.docente-materias-lista > li > label > span { grid-column: 2; text-align: center; }
+.docente-solicitud-aprobada { display: flex; align-items: center; gap: 8px; text-align: left !important; font-weight: 700; }
+.docente-solicitud-nueva { flex: 0 0 auto; }
+.docente-solicitud-materia { flex: 1; text-align: center; }
+.docente-solicitud-decisiones { display: flex; flex: 0 0 auto; gap: 4px; }
+.docente-solicitud-decision { min-width: 36px; padding: 4px 8px; }
+.docente-solicitud-decision[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent-text); }
+.docente-solicitud-decision.rechazar[aria-pressed=true] { background: var(--danger-soft); border-color: var(--danger-soft-border); color: var(--danger-text); }
+.docente-materias-lista input[type=checkbox] { width: auto; margin: 0; }
+.docente-materias-confirmacion { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.docente-materias-descartar { background: var(--surface-alt); }
+.docente-materias-descartar:hover:not(:disabled) { background: var(--hover); }
+.docente-materias-estado { margin: 8px 0; }
+.docente-materias-vacio { text-align: center; }
+.docente-materias-dialog { width: min(920px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; }
+.docente-materias-dialog > h2 { margin-top: 0; }
+.docente-materias-dialog-descripcion { margin: 0 0 12px; color: var(--text-muted); }
+.docente-materias-dialog .materias-lista { max-height: min(52vh, 480px); }
+.docente-materias-dialog-estado { margin: 8px 0; }
+.docente-materias-dialog-pie { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 16px; }
+.docente-materias-dialog-solicitar { display: flex; align-items: center; gap: 8px; }
+.docente-materias-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
+.docente-horarios-bloque { width: fit-content; max-width: 100%; margin: 0 auto; }
+.docente-horarios { display: flex; justify-content: center; align-items: stretch; gap: 20px; }
+.docente-horarios-grilla { flex: 0 1 560px; width: 100%; max-width: 560px; min-width: 0; }
+.docente-horarios-grilla .disponibilidad-scroll { margin: 0 auto; }
+.docente-horarios-leyenda { display: grid; align-self: end; flex: none; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.docente-horarios-acciones { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
+.docente-horarios-editar { background: var(--surface-alt); }
+.docente-horarios-editar:hover { background: var(--hover); }
+.docente-horarios-estado { margin: 8px 0 0; }
+.docente-horarios-leyenda > li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.docente-horarios-color { display: inline-block; flex: none; width: 18px; height: 18px; border: 1px solid var(--border); border-radius: 2px; }
+.docente-horarios-color.no-disponible { background: var(--surface-alt); }
+.docente-horarios-color.disponible { background: var(--accent); }
+.docente-horarios-color.pendiente { background: var(--class-pending); }
+.docente-horarios-color.confirmada { background: var(--class-confirmed); }
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }
+@media (max-width: 640px) {
+    .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
+    .docente-materias-bloque { width: min(100%, 480px); }
+    .docente-materias-dialog { width: calc(100% - 16px); padding: 16px; }
+    .docente-materias-dialog-pie { flex-direction: column; align-items: stretch; }
+    .docente-materias-dialog-solicitar, .docente-materias-dialog-acciones { flex-wrap: wrap; }
+    .docente-horarios { flex-direction: column; align-items: stretch; }
+    .docente-horarios-grilla { flex: 0 1 auto; }
+    .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }
+    .docente-horarios-acciones { flex-wrap: wrap; }
+}

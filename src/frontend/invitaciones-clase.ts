@@ -1,6 +1,7 @@
 import type {InvitacionClase, RespuestaInvitacionClase} from '../backend/browser-contract.js';
 import {listarInvitacionesClase, responderInvitacionClase} from './api.js';
 import {element} from './dom.js';
+import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 function resumen(invitacion: InvitacionClase): string {
     const fecha = new Intl.DateTimeFormat('es-AR', {dateStyle: 'full', timeZone: 'UTC'})
@@ -83,45 +84,38 @@ export function crearInvitacionesClase(container: HTMLElement): void {
     void cargar();
 }
 
-/** Presenta las invitaciones pendientes al entrar y permite responder sin salir del aviso. */
-export async function mostrarAvisosInvitacionClase(): Promise<void> {
-    const dialog = document.querySelector<HTMLDialogElement>('#avisos-invitaciones-clase');
-    const list = document.querySelector<HTMLUListElement>('#avisos-invitaciones-clase-list');
-    const status = document.querySelector<HTMLElement>('#avisos-invitaciones-clase-status');
-    const closeButton = document.querySelector<HTMLButtonElement>('#close-avisos-invitaciones-clase');
-    const globalStatus = document.querySelector<HTMLElement>('#status');
-    if (!dialog || !list || !status || !closeButton || !globalStatus) {
-        throw new Error('No se encontró el diálogo de invitaciones a clases.');
+/** Las invitaciones a clases en la campanita del alumno: aceptarlas o rechazarlas ahí mismo. */
+export function notificacionesInvitacionesClase(campanita: Campanita): FuenteNotificaciones {
+    let pendientes: InvitacionClase[] = [];
+
+    async function responder(invitacion: InvitacionClase, estado: RespuestaInvitacionClase, botones: HTMLButtonElement[]): Promise<void> {
+        botones.forEach(boton => { boton.disabled = true; });
+        campanita.informar('Guardando tu respuesta…');
+        try {
+            await responderInvitacionClase(invitacion.clase, estado);
+            pendientes = pendientes.filter(item => item.clase !== invitacion.clase);
+            campanita.refrescar();
+            campanita.informar(estado === 'aceptado' ? 'Aceptaste la invitación.' : 'Rechazaste la invitación.');
+        } catch (error) {
+            campanita.informar(textoError(error));
+            botones.forEach(boton => { boton.disabled = false; });
+        }
     }
 
-    try {
-        const {invitaciones} = await listarInvitacionesClase();
-        if (!invitaciones.length) return;
-        let pendientes = [...invitaciones];
-        const render = (): void => {
-            list.replaceChildren(...pendientes.map(invitacion => crearFila(invitacion, (estado, botones) => {
-                void (async () => {
-                    botones.forEach(boton => { boton.disabled = true; });
-                    status.textContent = 'Guardando tu respuesta…';
-                    try {
-                        await responderInvitacionClase(invitacion.clase, estado);
-                        pendientes = pendientes.filter(item => item.clase !== invitacion.clase);
-                        status.textContent = estado === 'aceptado' ? 'Aceptaste la invitación.' : 'Rechazaste la invitación.';
-                        if (pendientes.length) render();
-                        else list.replaceChildren(element('li', 'Ya respondiste todas las invitaciones.'));
-                    } catch (error) {
-                        status.textContent = textoError(error);
-                        botones.forEach(boton => { boton.disabled = false; });
-                    }
-                })();
+    return {
+        async cargar() { pendientes = (await listarInvitacionesClase()).invitaciones; },
+        hayNovedades: () => pendientes.length > 0,
+        secciones() {
+            if (!pendientes.length) return [];
+            const section = element('section');
+            section.append(element('h3', 'Invitaciones a clases'));
+            const list = element('ul');
+            list.className = 'notification-list';
+            list.append(...pendientes.map(invitacion => crearFila(invitacion, (estado, botones) => {
+                void responder(invitacion, estado, botones);
             })));
-        };
-        render();
-        status.textContent = '';
-        closeButton.onclick = () => dialog.close();
-        dialog.showModal();
-    } catch (error) {
-        globalStatus.className = 'error';
-        globalStatus.textContent = textoError(error);
-    }
+            section.append(list);
+            return [section];
+        },
+    };
 }

@@ -1,12 +1,12 @@
 /* La pantalla de amigos del alumno: buscar a otros alumnos y pedirles amistad, responder las
-   solicitudes recibidas, ver amigos y bloqueados. Y los avisos de las respuestas a las solicitudes
-   que envió, que se muestran una vez al entrar. Las reglas las aplica el servidor (amistades.ts). */
+   solicitudes recibidas, ver amigos y bloqueados. Las reglas las aplica el servidor (amistades.ts). */
 
-import type {AlumnoAmistad, AlumnoBusqueda, RespuestaAmistad} from '../backend/browser-contract.js';
+import type {AlumnoAmistad, AlumnoBusqueda, AvisoAmistad, RespuestaAmistad} from '../backend/browser-contract.js';
 import {avisosAmistad, borrarAmistad, buscarAlumnos, enviarSolicitudAmistad, listarAmistades, marcarAvisosVistos, responderAmistad} from './api.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
+import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
 
@@ -149,24 +149,99 @@ const avisos = {
     bloqueada: 'te bloqueó.',
 } satisfies Record<RespuestaAmistad, string>;
 
-/** Muestra una vez las respuestas a las solicitudes que envió el alumno. */
-export async function mostrarAvisosAmistad(): Promise<void> {
-    const dialog = document.querySelector<HTMLDialogElement>('#avisos-amistad');
-    const list = document.querySelector<HTMLUListElement>('#avisos-amistad-list');
-    const closeButton = document.querySelector<HTMLButtonElement>('#close-avisos-amistad');
-    if (!dialog || !list || !closeButton) throw new Error('No se encontró el diálogo de avisos de amistad.');
-    let respuesta;
-    try { respuesta = await avisosAmistad(); } catch { return; } // sin avisos no se pierde nada: se piden la próxima vez
-    if (!respuesta.avisos.length) return;
-    list.replaceChildren(...respuesta.avisos.map(aviso => element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`)));
-    const usuarios = respuesta.avisos.map(aviso => aviso.usuario);
-    closeButton.onclick = () => dialog.close();
-    await new Promise<void>(resolve => {
-        dialog.onclose = () => {
-            dialog.onclose = null;
-            void marcarAvisosVistos(usuarios).catch(() => {}); // si falla, se vuelven a mostrar al entrar
-            resolve();
-        };
-        dialog.showModal();
-    });
+const accionesNotificacion = [
+    {estado: 'aceptada', icono: '✓', clase: 'accept', texto: 'Aceptar'},
+    {estado: 'rechazada', icono: '✕', clase: 'reject', texto: 'Rechazar'},
+    {estado: 'bloqueada', icono: '⊘', clase: 'block', texto: 'Bloquear'},
+] as const satisfies readonly {estado: RespuestaAmistad; icono: string; clase: string; texto: string}[];
+
+/** Las notificaciones del alumno: las solicitudes de amistad que recibió, para responderlas ahí
+    mismo, y las respuestas a las que envió, que se marcan como vistas al cerrar el diálogo. */
+export function notificacionesAmistad(campanita: Campanita, status: HTMLElement): FuenteNotificaciones {
+    let solicitudes: AlumnoAmistad[] = [];
+    let respuestas: AvisoAmistad[] = [];
+
+    function renderizarSolicitud(solicitud: AlumnoAmistad): HTMLLIElement {
+        const item = element('li');
+        item.className = 'notification-request';
+        const name = element('span', nombreVisible(solicitud));
+        name.className = 'notification-name';
+        const actions = element('div');
+        actions.className = 'notification-actions';
+        for (const {estado, icono, clase, texto} of accionesNotificacion) {
+            const action = element('button', icono);
+            action.type = 'button';
+            action.className = `notification-action ${clase}`;
+            action.setAttribute('aria-label', `${texto} solicitud de ${nombreVisible(solicitud)}`);
+            action.title = texto;
+            action.onclick = () => { void responderSolicitud(solicitud, estado, item); };
+            actions.append(action);
+        }
+        item.append(name, actions);
+        return item;
+    }
+
+    async function responderSolicitud(solicitud: AlumnoAmistad, estado: RespuestaAmistad, item: HTMLLIElement): Promise<void> {
+        if (estado === 'bloqueada' && !await confirmAction({
+            title: 'Bloquear alumno',
+            confirmText: 'Bloquear',
+            message: `${nombreVisible(solicitud)} no va a poder volver a enviarte solicitudes ni encontrarte en la búsqueda.`,
+        })) return;
+        const buttons = item.querySelectorAll<HTMLButtonElement>('button');
+        buttons.forEach(action => { action.disabled = true; });
+        campanita.informar('');
+        try {
+            await responderAmistad(solicitud.usuario, estado);
+            solicitudes = solicitudes.filter(alumno => alumno.usuario !== solicitud.usuario);
+            campanita.refrescar();
+            if (estado === 'rechazada') campanita.informar(`Rechazaste la solicitud de ${nombreVisible(solicitud)}.`);
+            if (estado === 'bloqueada') campanita.informar(`Bloqueaste a ${nombreVisible(solicitud)}.`);
+        } catch (error) {
+            campanita.informar(mensajeDeError(error, 'No se pudo responder la solicitud.'));
+            buttons.forEach(action => { action.disabled = false; });
+        }
+    }
+
+    return {
+        async cargar() {
+            const [amistades, avisos] = await Promise.all([listarAmistades(), avisosAmistad()]);
+            solicitudes = amistades.solicitudes;
+            respuestas = avisos.avisos;
+        },
+        hayNovedades: () => solicitudes.length > 0 || respuestas.length > 0,
+        secciones() {
+            const secciones: HTMLElement[] = [];
+            if (solicitudes.length) {
+                const section = element('section');
+                section.append(element('h3', 'Solicitudes de amistad'));
+                const list = element('ul');
+                list.className = 'notification-list';
+                list.append(...solicitudes.map(renderizarSolicitud));
+                section.append(list);
+                secciones.push(section);
+            }
+            if (respuestas.length) {
+                const section = element('section');
+                const list = element('ul');
+                list.className = 'notification-list';
+                list.append(...respuestas.map(aviso => {
+                    const item = element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`);
+                    item.className = 'notification-response';
+                    return item;
+                }));
+                section.append(list);
+                secciones.push(section);
+            }
+            return secciones;
+        },
+        alCerrar() {
+            const usuariosVistos = respuestas.map(aviso => aviso.usuario);
+            if (!usuariosVistos.length) return;
+            void marcarAvisosVistos(usuariosVistos).then(() => {
+                const vistos = new Set(usuariosVistos);
+                respuestas = respuestas.filter(aviso => !vistos.has(aviso.usuario));
+                campanita.refrescar();
+            }).catch(error => { status.textContent = mensajeDeError(error, 'No se pudieron marcar las notificaciones como vistas.'); });
+        },
+    };
 }

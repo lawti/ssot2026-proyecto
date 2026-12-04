@@ -1,0 +1,99 @@
+/* La campanita del encabezado: un solo botón y un solo diálogo de notificaciones para todos los
+   roles. Cada rol aporta una fuente (amistades para el alumno, materias aprobadas para el docente)
+   que sabe qué pedir al servidor y cómo mostrarlo; la campanita se ocupa del botón, el diálogo y
+   de no mezclar respuestas de una sesión anterior. */
+
+import {element} from './dom.js';
+
+/** Lo que un rol aporta a la campanita. */
+export type FuenteNotificaciones = {
+    /** Pide al servidor lo pendiente y lo guarda. */
+    cargar(): Promise<void>;
+    /** Si hay algo para avisar: marca el botón. */
+    hayNovedades(): boolean;
+    /** Las secciones del diálogo, con lo último cargado; vacío si no hay nada. */
+    secciones(): HTMLElement[];
+    /** Cuando la persona cierra el diálogo (por ejemplo, para marcar avisos como vistos). */
+    alCerrar?(): void;
+};
+
+/** Varias fuentes de un mismo rol como una sola: sus secciones, una después de la otra. */
+export function combinarFuentes(...fuentes: FuenteNotificaciones[]): FuenteNotificaciones {
+    return {
+        async cargar() { await Promise.all(fuentes.map(fuente => fuente.cargar())); },
+        hayNovedades: () => fuentes.some(fuente => fuente.hayNovedades()),
+        secciones: () => fuentes.flatMap(fuente => fuente.secciones()),
+        alCerrar() { for (const fuente of fuentes) fuente.alCerrar?.(); },
+    };
+}
+
+export type Campanita = {
+    /** La fuente del rol que inició sesión; undefined al cerrar sesión o si el rol no tiene. */
+    usar(fuente: FuenteNotificaciones | undefined): void;
+    /** Vuelve a pedir al servidor y redibuja. */
+    actualizar(): Promise<void>;
+    /** Redibuja el botón y el diálogo con lo que la fuente ya tiene. */
+    refrescar(): void;
+    /** Un mensaje dentro del diálogo, para el resultado de una acción. */
+    informar(texto: string): void;
+    cerrar(): void;
+};
+
+export function crearCampanita(button: HTMLButtonElement): Campanita {
+    const dialog = document.querySelector<HTMLDialogElement>('#notifications-dialog')!;
+    const contenido = document.querySelector<HTMLElement>('#notifications-content')!;
+    const dialogStatus = document.querySelector<HTMLElement>('#notifications-status')!;
+    let fuente: FuenteNotificaciones | undefined;
+
+    function refrescar(): void {
+        const hayNotificaciones = fuente?.hayNovedades() ?? false;
+        button.classList.toggle('has-notifications', hayNotificaciones);
+        button.setAttribute('aria-label', hayNotificaciones ? 'Notificaciones nuevas' : 'Notificaciones');
+        if (!dialog.open) return;
+        const secciones = fuente?.secciones() ?? [];
+        contenido.replaceChildren(...(secciones.length ? secciones : [element('p', 'No tienes notificaciones')]));
+    }
+
+    async function actualizar(): Promise<void> {
+        const actual = fuente;
+        if (!actual) return;
+        await actual.cargar();
+        // si mientras tanto cambió la sesión, esta respuesta ya no corresponde
+        if (actual === fuente) refrescar();
+    }
+
+    function cerrarDesdeUsuario(): void {
+        if (!dialog.open) return;
+        dialog.close();
+        fuente?.alCerrar?.();
+    }
+
+    dialog.querySelector<HTMLButtonElement>('.close-btn')!.onclick = cerrarDesdeUsuario;
+    dialog.oncancel = event => {
+        event.preventDefault();
+        cerrarDesdeUsuario();
+    };
+    button.onclick = () => {
+        if (button.hidden || dialog.open) return;
+        contenido.replaceChildren();
+        dialogStatus.textContent = 'Cargando notificaciones…';
+        dialog.showModal();
+        void actualizar().then(() => { dialogStatus.textContent = ''; }).catch((error: unknown) => {
+            dialogStatus.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
+        });
+    };
+
+    refrescar();
+    return {
+        usar(nueva) {
+            fuente = nueva;
+            if (dialog.open) dialog.close();
+            dialogStatus.textContent = '';
+            refrescar();
+        },
+        actualizar,
+        refrescar,
+        informar(texto) { dialogStatus.textContent = texto; },
+        cerrar() { if (dialog.open) dialog.close(); },
+    };
+}

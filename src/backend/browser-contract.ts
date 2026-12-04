@@ -75,6 +75,25 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
 export type DocenteReservaResponse = {direccion: string | null};
+export type DocenteMateriasResponse = {materias: string[]};
+export type DocenteSolicitudDisponible = {id: string; materia: string};
+export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
+export type DocenteSolicitudPendiente = {id: string; materia: string; aprobada: boolean};
+export type DocenteSolicitudesPendientesResponse = {solicitudes: DocenteSolicitudPendiente[]};
+export type DocenteDatosPersonalesResponse = {
+    nombre: string;
+    apellido: string;
+    email: string | null;
+    telefono: string | null;
+    fecha_nacimiento: string | null;
+    descripcion: string | null;
+    direccion: string | null;
+};
+export type DocenteHorariosResponse = {
+    disponibilidad: string | null;
+    disponibilidadPendiente: string;
+    disponibilidadConfirmada: string;
+};
 export type ReservaClaseRequest = {
     docenteUsuario: string;
     materia: string;

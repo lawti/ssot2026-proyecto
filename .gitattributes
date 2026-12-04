@@ -1,3 +1,5 @@
 # Release hashes cover exact bytes; preserve them across platform checkouts.
 migrations/** -text
 scripts/*.sh text eol=lf
+# npm escribe el lockfile con el fin de línea de cada sistema; fijarlo evita diffs del archivo entero.
+package-lock.json text eol=lf

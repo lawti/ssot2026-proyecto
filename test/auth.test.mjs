@@ -18,12 +18,12 @@ const stored = {id: user.id, usuario: user.usuario, nombre: 'Ada', apellido: 'Lo
 const nuevo = {usuario: 'nuevo', nombre: 'Pía', apellido: 'Ríos', email: null, telefono: null, fecha_nacimiento: null, rol: 'docente'};
 const passwordHash = await hashPassword(password);
 
-async function start(t, query = async sql => sql.startsWith('WITH stats') ? entityResult([{...user, ...stored}]) : {rows: [user], rowCount: 1}, connect) {
+async function start(t, query = async sql => sql.startsWith('WITH stats') ? entityResult([{...user, ...stored}]) : {rows: [user], rowCount: 1}, connect, publish = () => {}) {
     const app = express();
-    const pool = {query, connect};
+    const pool = {query, connect: connect ?? (async () => ({query, release() {}}))};
     const auth = createAuthentication(pool, secret);
     registerAuthApi(app, pool, auth);
-    registerEntityApi(app, pool, auth);
+    registerEntityApi(app, pool, auth, publish);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -207,10 +207,11 @@ test('column security rejects writes to generated ids, password hashes, recovery
 
 test('generic CRUD creates users with server-generated ids, hashed passwords and no recoverable plaintext', async t => {
     const queries = [];
+    const published = [];
     const {request} = await start(t, async (sql, values) => {
         queries.push({sql, values});
         return {rows: [user], rowCount: 1};
-    });
+    }, undefined, name => published.push(name));
     const response = await request('/api/entities/usuarios', 'POST', {...nuevo, usuario: 'NUEVO', contrasena: password});
     assert.equal(response.status, 204);
     const inserted = queries.find(q => q.sql.startsWith('INSERT'));
@@ -221,7 +222,53 @@ test('generic CRUD creates users with server-generated ids, hashed passwords and
     assert.ok(!inserted.values.includes(password));
     assert.equal(row.recuperacion_hashes, '[]');
     assert.equal(typeof row.id, 'string');
-    assert.ok(!queries.some(q => /FOR UPDATE|BEGIN|COMMIT/.test(q.sql)));
+    assert.deepEqual(queries.filter(q => !q.sql.startsWith('SELECT')).map(q => q.sql.split(' (')[0]), [
+        'BEGIN', 'INSERT INTO "ssot"."usuarios"', 'INSERT INTO "ssot"."docentes"', 'COMMIT',
+    ]);
+    const profileInsert = queries.find(q => q.sql.startsWith('INSERT INTO "ssot"."docentes"'));
+    const profileColumns = profileInsert.sql.match(/\(([^)]+)\)/)[1].split(', ').map(name => name.replaceAll('"', ''));
+    const profile = Object.fromEntries(profileColumns.map((name, i) => [name, profileInsert.values[i]]));
+    assert.deepEqual(profile, {id: row.id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null});
+    assert.deepEqual(published, ['docentes', 'usuarios']);
+});
+
+test('creating an alumno also creates its subtype in the same transaction', async t => {
+    const queries = [];
+    const published = [];
+    const {request} = await start(t, async (sql, values) => {
+        queries.push({sql, values});
+        return {rows: [user], rowCount: 1};
+    }, undefined, name => published.push(name));
+    const response = await request('/api/entities/usuarios', 'POST', {...nuevo, rol: 'alumno', contrasena: password});
+    assert.equal(response.status, 204);
+    assert.deepEqual(queries.filter(q => !q.sql.startsWith('SELECT')).map(q => q.sql.split(' (')[0]), [
+        'BEGIN', 'INSERT INTO "ssot"."usuarios"', 'INSERT INTO "ssot"."alumnos"', 'COMMIT',
+    ]);
+    const userInsert = queries.find(q => q.sql.startsWith('INSERT INTO "ssot"."usuarios"'));
+    const userColumns = userInsert.sql.match(/\(([^)]+)\)/)[1].split(', ').map(name => name.replaceAll('"', ''));
+    const createdUser = Object.fromEntries(userColumns.map((name, i) => [name, userInsert.values[i]]));
+    const profileInsert = queries.find(q => q.sql.startsWith('INSERT INTO "ssot"."alumnos"'));
+    const profileColumns = profileInsert.sql.match(/\(([^)]+)\)/)[1].split(', ').map(name => name.replaceAll('"', ''));
+    const profile = Object.fromEntries(profileColumns.map((name, i) => [name, profileInsert.values[i]]));
+    assert.deepEqual(profile, {id: createdUser.id, rol: 'alumno', nivel_academico: null});
+    assert.deepEqual(published, ['alumnos', 'usuarios']);
+});
+
+test('a failed subtype insert rolls back user creation', async t => {
+    const statements = [];
+    const {request} = await start(t, undefined, async () => ({
+        async query(sql, values) {
+            statements.push({sql, values});
+            if (sql.startsWith('INSERT INTO "ssot"."docentes"')) throw Object.assign(new Error('foreign key failure'), {code: '23503'});
+            return {rows: [], rowCount: 1};
+        },
+        release() {},
+    }));
+    const response = await request('/api/entities/usuarios', 'POST', {...nuevo, contrasena: password});
+    assert.equal(response.status, 409);
+    assert.deepEqual(statements.map(({sql}) => sql.split(' (')[0]), [
+        'BEGIN', 'INSERT INTO "ssot"."usuarios"', 'INSERT INTO "ssot"."docentes"', 'ROLLBACK',
+    ]);
 });
 
 test('the role is a single SSOT enum: no extra role flags or activation states, no unknown roles', async t => {
