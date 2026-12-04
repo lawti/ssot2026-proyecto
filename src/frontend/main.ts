@@ -16,7 +16,8 @@ import {createRowEditor, type RowEditor, type Row, type Value} from './row-edito
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
 import {createDocenteWorkspace, notificacionesDocente} from './docente-workspace.js';
 import {crearAmistades, notificacionesAmistad} from './amistades.js';
-import {crearCampanita} from './notificaciones.js';
+import {combinarFuentes, crearCampanita} from './notificaciones.js';
+import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitaciones-clase.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -52,6 +53,7 @@ let currentEntity: EntityName | null = null;
 const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
     docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
     amigos: {label: 'Amigos', crear: crearAmistades},
+    invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
 };
 let esAlumno = false;
 function mostrarVistaAlumno(name: string): void {
@@ -598,7 +600,7 @@ initializeAuthentication(user => {
         if (esAlumno) {
             navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
             mostrarVistaAlumno('docentes');
-            campanita.usar(notificacionesAmistad(campanita, status));
+            campanita.usar(combinarFuentes(notificacionesAmistad(campanita, status), notificacionesInvitacionesClase(campanita)));
             actualizarNotificaciones();
         } else {
             // "Ver" en la campanita abre las solicitudes aprobadas en Configuración

@@ -17,6 +17,16 @@ export type FuenteNotificaciones = {
     alCerrar?(): void;
 };
 
+/** Varias fuentes de un mismo rol como una sola: sus secciones, una después de la otra. */
+export function combinarFuentes(...fuentes: FuenteNotificaciones[]): FuenteNotificaciones {
+    return {
+        async cargar() { await Promise.all(fuentes.map(fuente => fuente.cargar())); },
+        hayNovedades: () => fuentes.some(fuente => fuente.hayNovedades()),
+        secciones: () => fuentes.flatMap(fuente => fuente.secciones()),
+        alCerrar() { for (const fuente of fuentes) fuente.alCerrar?.(); },
+    };
+}
+
 export type Campanita = {
     /** La fuente del rol que inició sesión; undefined al cerrar sesión o si el rol no tiene. */
     usar(fuente: FuenteNotificaciones | undefined): void;
