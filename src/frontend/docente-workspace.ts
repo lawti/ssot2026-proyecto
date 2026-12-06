@@ -196,6 +196,21 @@ export function createDocenteWorkspace(
                 }
                 horarios.append(encabezado, lista);
             }
+            if (horario.ausencias.length) {
+                const encabezado = element('p');
+                encabezado.append(element('strong', 'Ausencias'));
+                const lista = element('ul');
+                lista.className = 'docente-clases-ausencias';
+                const porFecha = new Map<string, string[]>();
+                for (const {fecha, nombre, apellido, motivo} of horario.ausencias) {
+                    const alumno = motivo ? `${nombre} ${apellido} (${motivo})` : `${nombre} ${apellido}`;
+                    porFecha.set(fecha, [...porFecha.get(fecha) ?? [], alumno]);
+                }
+                for (const [fecha, alumnos] of porFecha) {
+                    lista.append(element('li', `${fechaLegible(fecha)}: ${alumnos.join(', ')}`));
+                }
+                horarios.append(encabezado, lista);
+            }
         }
         return horarios;
     }

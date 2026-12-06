@@ -1,4 +1,5 @@
-import type {AlumnosBusquedaResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, RespuestaAmistad, RespuestaAmistadRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
+import type {AlumnoClasesResponse, AusenciaRequest, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
+import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
@@ -265,7 +266,15 @@ function esDocenteClase(value: unknown): value is DocenteClase {
             horario.cancelaciones.every((cancelacion: unknown) =>
                 typeof cancelacion === 'object' && cancelacion !== null &&
                 'fecha' in cancelacion && typeof cancelacion.fecha === 'string' &&
-                'motivo' in cancelacion && typeof cancelacion.motivo === 'string'));
+                'motivo' in cancelacion && typeof cancelacion.motivo === 'string') &&
+            'ausencias' in horario && Array.isArray(horario.ausencias) &&
+            horario.ausencias.every((ausencia: unknown) =>
+                typeof ausencia === 'object' && ausencia !== null &&
+                'fecha' in ausencia && typeof ausencia.fecha === 'string' &&
+                'alumno' in ausencia && typeof ausencia.alumno === 'string' &&
+                'nombre' in ausencia && typeof ausencia.nombre === 'string' &&
+                'apellido' in ausencia && typeof ausencia.apellido === 'string' &&
+                'motivo' in ausencia && (ausencia.motivo === null || typeof ausencia.motivo === 'string')));
 }
 export async function obtenerClasesDocente(): Promise<DocenteClase[]> {
     const response: unknown = await (await request('/api/docentes/clases')).json();
@@ -314,8 +323,18 @@ export async function enviarSolicitudAmistad(usuario: string): Promise<void> {
 export async function listarAmistades(): Promise<AmistadesResponse> {
     return (await request(amistades)).json() as Promise<AmistadesResponse>;
 }
+export async function listarAmistadesDisponibles(reserva: ReservaClaseRequest): Promise<AmistadesDisponiblesResponse> {
+    return (await request(`${amistades}/disponibles`, 'POST', reserva)).json() as Promise<AmistadesDisponiblesResponse>;
+}
 export async function responderAmistad(usuario: string, estado: RespuestaAmistad): Promise<void> {
     await request(`${amistades}/${encodeURIComponent(usuario)}`, 'PUT', {estado} satisfies RespuestaAmistadRequest);
+}
+export async function listarInvitacionesClase(): Promise<InvitacionesClaseResponse> {
+    return (await request('/api/alumnos/invitaciones')).json() as Promise<InvitacionesClaseResponse>;
+}
+export async function responderInvitacionClase(clase: string, estado: RespuestaInvitacionClase): Promise<void> {
+    await request(`/api/alumnos/invitaciones/${encodeURIComponent(clase)}`, 'PUT',
+        {estado} satisfies RespuestaInvitacionClaseRequest);
 }
 // elimina un amigo o desbloquea a un alumno
 export async function borrarAmistad(usuario: string): Promise<void> {
@@ -406,4 +425,26 @@ export async function changePassword(contrasenaActual: string, contrasena: strin
     const response = await request('/api/auth/password', 'POST', {contrasenaActual, contrasena});
     clearSession();
     return response.json() as Promise<RecoveryCodesResponse>;
+}
+
+// las solicitudes de clase del alumno: verlas y bajarse (nadie la retira para todos)
+export async function listarClasesAlumno(): Promise<AlumnoClasesResponse> {
+    return (await request('/api/alumnos/clases')).json() as Promise<AlumnoClasesResponse>;
+}
+export async function bajarseDeClase(clase: string): Promise<void> {
+    await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/baja`, 'POST', {});
+}
+// los avisos de clases de la campanita, para alumnos y docentes
+export async function listarAvisosClase(): Promise<AvisosClaseResponse> {
+    return (await request('/api/clases/avisos')).json() as Promise<AvisosClaseResponse>;
+}
+export async function marcarAvisosClaseVistos(ids: string[]): Promise<void> {
+    await request('/api/clases/avisos/vistos', 'POST', {ids} satisfies AvisosClaseVistosRequest);
+}
+// faltar a las repeticiones de una clase aceptada entre dos fechas, o volver a una
+export async function faltarAClase(clase: string, ausencia: AusenciaRequest): Promise<AusenciaResponse> {
+    return (await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/ausencias`, 'POST', ausencia)).json() as Promise<AusenciaResponse>;
+}
+export async function volverAClase(clase: string, fecha: string): Promise<void> {
+    await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/ausencias/${encodeURIComponent(fecha)}`, 'DELETE');
 }

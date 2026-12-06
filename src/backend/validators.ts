@@ -32,7 +32,7 @@ const FORMA_DE_URL = /^https?:\/\/\S+$/;
 export const ubicacionSegunModalidad = (fila: {
     presencial: boolean | null;
     ubicacion: string | null;
-    estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | null;
+    estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | 'retirada' | null;
 }): readonly Problem[] => {
     if (fila.presencial === null || fila.estado === null) return [];
     if (fila.presencial) {
@@ -77,5 +77,20 @@ export const fechaEsOcurrencia = (fila: {fecha_inicio: string | null, fecha: str
     return dias >= 0 && dias % 7 === 0 ? [] : [problem('fecha', 'cancelacion.noEsOcurrencia', 'regular')];
 };
 
+/* Un aviso de ausencia nombra las fechas a las que falta el alumno, y uno de repetición sin alumnos
+   la fecha cancelada (desde = hasta); los de baja y choque son de la clase entera, sin fechas.
+   Las fechas son YYYY-MM-DD, así que se comparan como texto. */
+export const fechasSegunMotivo = (fila: {
+    motivo: 'baja' | 'choque' | 'ausencia' | 'sin_alumnos' | null; desde: string | null; hasta: string | null;
+}): readonly Problem[] => {
+    if (fila.motivo === null) return [];
+    const conFechas = fila.motivo === 'ausencia' || fila.motivo === 'sin_alumnos';
+    if (conFechas !== (fila.desde !== null) || conFechas !== (fila.hasta !== null)) {
+        return [problem('desde', 'aviso.fechasSegunMotivo', 'regular')];
+    }
+    return fila.desde === null || fila.hasta === null || fila.hasta >= fila.desde
+        ? [] : [problem('hasta', 'aviso.hastaNoAnterior', 'regular')];
+};
+
 export const validadores = {rolAlumno, rolDocente, amistadOrdenada, enviadaPorIntegrante, ubicacionSegunModalidad,
-    horaFinPosterior, cierrePosterior, cierreSegunEstado, fechaEsOcurrencia};
+    horaFinPosterior, cierrePosterior, cierreSegunEstado, fechaEsOcurrencia, fechasSegunMotivo};
