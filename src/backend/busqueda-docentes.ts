@@ -13,6 +13,7 @@ import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, appTypeDefs, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
 import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
+import {bloquearAlumnos, cerrarSiQuedaVacia} from './participaciones.js';
 import {myContext, myEntities} from './system.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
@@ -35,7 +36,7 @@ export type ReglaClaseRow = {
 };
 type ReglaAlumnoRow = Omit<ReglaClaseRow, 'docente'> & {alumno: string};
 type AmigoReservaRow = {id: string; usuario: string; nombre: string; apellido: string};
-type ReglaAceptada = {
+export type ReglaAceptada = {
     fechaInicio: Temporal.PlainDate;
     horaInicio: number;
     horaFin: number;
@@ -57,6 +58,7 @@ const dictados = entitySql('dictados');
 const clases = entitySql('clases');
 const reglasHorarias = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
+const ausencias = entitySql('ausencias');
 const amistades = entitySql('amistades');
 const alumnos = entitySql('alumnos');
 const participantes = entitySql('participantes');
@@ -83,6 +85,14 @@ export const sqlReglasDeClases = (filtro: string): string =>
     `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
     `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
     `WHERE ${filtro}`;
+/* Las fechas en que el alumno de la participación (alias participante) no ocupa la regla (alias
+   regla): las canceladas para todos y las que él falta. Para él son horario libre. */
+export const sqlFechasLibresDelAlumno =
+    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')} ` +
+    `UNION SELECT ausencia.${ausencias.column('fecha')}::text FROM ${ausencias.table} AS ausencia ` +
+    `WHERE ${ausencias.joinFk('regla', 'ausencia', 'regla')} ` +
+    `AND ${ausencias.joinFk('participante', 'ausencia', 'participante')})`;
 const sqlReglasDeParticipantes =
     `SELECT participante.${participantes.column('alumno')} AS alumno, clase.${clases.column('estado')} AS estado, ` +
     `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
@@ -90,8 +100,7 @@ const sqlReglasDeParticipantes =
     `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
     `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
     `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
-    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
-    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
+    `${sqlFechasLibresDelAlumno} AS cancelaciones ` +
     `FROM ${participantes.table} AS participante ` +
     `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
     `JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
@@ -241,23 +250,6 @@ async function buscarAmigosInvitados(
         throw new ApiFailure(400, 'Solo podés invitar a alumnos que sean tus amigos.');
     }
     return rows;
-}
-
-async function bloquearAlumnosDeReserva(
-    db: Pick<Pool, 'query'>,
-    alumno: string,
-    invitados: readonly {id: string}[],
-): Promise<void> {
-    const ids = [...new Set([alumno, ...invitados.map(invitado => invitado.id)])].sort();
-    const {rows} = await db.query<{id: string}>(
-        `SELECT alumno.${alumnos.column('id')} AS id FROM ${alumnos.table} AS alumno ` +
-        `WHERE alumno.${alumnos.column('id')} = ANY($1::text[]) ` +
-        `ORDER BY alumno.${alumnos.column('id')} FOR UPDATE OF alumno`,
-        [ids],
-    );
-    if (rows.length !== ids.length) {
-        throw new ApiFailure(409, 'No se pudo confirmar la disponibilidad de los participantes.');
-    }
 }
 
 const respuestasInvitacion = appTypeDefs.estadoParticipante.values.filter(
@@ -412,6 +404,13 @@ function serieChocaConRegla(
     return serieTieneOcurrenciaComunNoCancelada(fechaCandidata, intervalo, repeticiones, regla);
 }
 
+/* Dos reglas guardadas se pisan si comparten al menos una ocurrencia que ninguna de las dos canceló:
+   las cancelaciones de las dos se juntan en la regla contra la que se compara. */
+export function reglasChocan(una: ReglaAceptada, otra: ReglaAceptada): boolean {
+    return serieChocaConRegla(una.fechaInicio, una.fechaInicio.dayOfWeek - 1, una.horaInicio, una.horaFin,
+        una.intervalo, una.repeticiones, {...otra, cancelaciones: new Set([...otra.cancelaciones, ...una.cancelaciones])});
+}
+
 function filtrarDisponibilidadAceptada(
     disponibilidad: string,
     fechaInicio: Temporal.PlainDate,
@@ -510,7 +509,7 @@ function prepararReglasDocente(rows: readonly ReglaClaseRow[]): Map<string, Regl
     return reglasPorDocente;
 }
 
-function prepararRegla(row: Pick<ReglaClaseRow, 'fechaInicio' | 'horaInicio' | 'horaFin' | 'intervalo' | 'repeticiones' | 'cancelaciones'>): ReglaAceptada {
+export function prepararRegla(row: Pick<ReglaClaseRow, 'fechaInicio' | 'horaInicio' | 'horaFin' | 'intervalo' | 'repeticiones' | 'cancelaciones'>): ReglaAceptada {
     return {
         fechaInicio: Temporal.PlainDate.from(row.fechaInicio),
         horaInicio: minutosDeHora(row.horaInicio),
@@ -521,16 +520,26 @@ function prepararRegla(row: Pick<ReglaClaseRow, 'fechaInicio' | 'horaInicio' | '
     };
 }
 
+/** Si el alumno tiene alguna clase o solicitud activa que se pise con la regla, contando como
+    libres sus ausencias. */
+export async function alumnoOcupadoEn(db: Pick<Pool, 'query'>, alumno: string, regla: ReglaAceptada): Promise<boolean> {
+    const {rows} = await db.query<ReglaAlumnoRow>(sqlReglasDeParticipantes, [[alumno]]);
+    return rows.some(row => reglasChocan(regla, prepararRegla(row)));
+}
+
 async function alumnosConChoque(
     db: Pick<Pool, 'query'>,
     ids: readonly string[],
     reserva: ReturnType<typeof leerReservaClase>,
+    // solo las clases ya aceptadas: las solicitudes superpuestas se permiten, gana la primera que se acepta
+    soloAceptadas = false,
 ): Promise<Set<string>> {
     if (!ids.length) return new Set();
     const {rows} = await db.query<ReglaAlumnoRow>(sqlReglasDeParticipantes, [ids]);
     const dia = reserva.fechaInicio.dayOfWeek - 1;
     const ocupados = new Set<string>();
     for (const row of rows) {
+        if (soloAceptadas && row.estado !== 'aceptada') continue;
         if (serieChocaConRegla(
             reserva.fechaInicio,
             dia,
@@ -619,7 +628,10 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             }, 'create');
             const alumnoActual = principal(res).id;
             const invitados = await buscarAmigosInvitados(client, alumnoActual, reserva.invitados);
-            await bloquearAlumnosDeReserva(client, alumnoActual, invitados);
+            await bloquearAlumnos(client, [alumnoActual, ...invitados.map(invitado => invitado.id)]);
+            if ((await alumnosConChoque(client, [alumnoActual], reserva, true)).size) {
+                throw new ApiFailure(409, 'Ya tenés una clase aceptada en ese horario.');
+            }
             const ocupados = await alumnosConChoque(client, invitados.map(invitado => invitado.id), reserva);
             if (ocupados.size) {
                 throw new ApiFailure(409, 'Uno de los amigos ya tiene una clase o una invitación pendiente en ese horario. Volvé a cargar la lista e intentá de nuevo.');
@@ -673,6 +685,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `JOIN ${usuarios.table} AS usuario ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
             `WHERE participante.${participantes.column('alumno')} = $1 ` +
             `AND participante.${participantes.column('estado')} = 'pendiente' ` +
+            `AND clase.${clases.column('estado')} = 'pendiente' ` +
             `ORDER BY regla.${reglasHorarias.column('fecha_inicio')}, regla.${reglasHorarias.column('hora_inicio')}`,
             [principal(res).id],
         );
@@ -680,13 +693,38 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
     });
     router.put('/invitaciones/:clase', async (req, res) => {
         const estado = leerRespuestaInvitacion(req.body);
-        const result = await pool.query(
-            `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
-            `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3 ` +
-            `AND ${participantes.column('estado')} = 'pendiente'`,
-            [estado, req.params['clase'], principal(res).id],
-        );
-        if (!result.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
+        const alumno = principal(res).id;
+        const clase = req.params['clase'] ?? '';
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            // el alumno y después la clase: el orden de bloqueos de participaciones.ts
+            await bloquearAlumnos(client, [alumno]);
+            const solicitud = await client.query(
+                `SELECT 1 FROM ${clases.table} WHERE ${clases.column('id')} = $1 ` +
+                `AND ${clases.column('estado')} = 'pendiente' FOR UPDATE`,
+                [clase],
+            );
+            if (!solicitud.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
+            const result = await client.query(
+                `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
+                `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3 ` +
+                `AND ${participantes.column('estado')} = 'pendiente'`,
+                [estado, clase, alumno],
+            );
+            if (!result.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
+            // si quien la pidió ya se bajó y este era el último invitado, la solicitud se queda sin nadie
+            if (estado === 'rechazado') await cerrarSiQuedaVacia(client, clase, 'retirada');
+            await client.query('COMMIT');
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
         res.sendStatus(204);
     });
     router.get('/docentes/horarios/configuracion', (_req, res) => {

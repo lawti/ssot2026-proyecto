@@ -5,8 +5,10 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {DocenteClase, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
+import type {DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
+import {hoy, prepararRegla, reglasChocan, sqlFechasLibresDelAlumno, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
+import {bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {myContext, myEntities} from './system.js';
 
 const clases = entitySql('clases');
@@ -15,13 +17,15 @@ const usuarios = entitySql('usuarios');
 const participantes = entitySql('participantes');
 const reglas = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
+const ausencias = entitySql('ausencias');
 const cancelacionEntity = completeEntity(myContext, myEntities.cancelaciones);
 const claseEntity = completeEntity(myContext, myEntities.clases);
 
 type ClaseRow = Pick<DocenteClase, 'id' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion'>;
 type ParticipanteRow = DocenteClaseParticipante & {clase: string};
-type ReglaRow = Omit<DocenteClaseHorario, 'cancelaciones'> & {clase: string};
+type ReglaRow = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {clase: string};
 type CancelacionRow = {clase: string; fechaInicio: string; horaInicio: string; fecha: string; motivo: string};
+type AusenciaRow = DocenteClaseAusencia & {clase: string; fechaInicio: string; horaInicio: string};
 
 function leerId(value: unknown, campo: string): string {
     if (typeof value !== 'string' || !value || value.trim() !== value || value.length > 100) {
@@ -88,7 +92,7 @@ async function listarClases(
     if (!filasClases.length) return [];
 
     const ids = filasClases.map(clase => clase.id);
-    const [filasParticipantes, filasReglas, filasCancelaciones] = await Promise.all([
+    const [filasParticipantes, filasReglas, filasCancelaciones, filasAusencias] = await Promise.all([
         pool.query<ParticipanteRow>(
             `SELECT participante.${participantes.column('clase')} AS clase, ` +
             `participante.${participantes.column('alumno')} AS alumno, usuario.${usuarios.column('nombre')} AS nombre, ` +
@@ -118,6 +122,22 @@ async function listarClases(
             `ORDER BY ${cancelaciones.column('fecha')}`,
             [ids],
         ),
+        // las ausencias de hoy en adelante: las pasadas ya no le sirven al docente
+        pool.query<AusenciaRow>(
+            `SELECT ausencia.${ausencias.column('clase')} AS clase, ` +
+            `ausencia.${ausencias.column('fecha_inicio')}::text AS "fechaInicio", ` +
+            `ausencia.${ausencias.column('hora_inicio')}::text AS "horaInicio", ` +
+            `ausencia.${ausencias.column('fecha')}::text AS fecha, ausencia.${ausencias.column('alumno')} AS alumno, ` +
+            `usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido, ` +
+            `ausencia.${ausencias.column('motivo')} AS motivo ` +
+            `FROM ${ausencias.table} AS ausencia ` +
+            `JOIN ${participantes.table} AS participante ON ${ausencias.joinFk('participante', 'ausencia', 'participante')} ` +
+            `JOIN ${alumnos.table} AS alumno ON ${participantes.joinFk('alumno', 'participante', 'alumno')} ` +
+            `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
+            `WHERE ausencia.${ausencias.column('clase')} = ANY($1::text[]) AND ausencia.${ausencias.column('fecha')} >= $2 ` +
+            `ORDER BY ausencia.${ausencias.column('fecha')}, usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
+            [ids, hoy().toString()],
+        ),
     ]);
     const participantesPorClase = new Map<string, DocenteClaseParticipante[]>();
     for (const {clase, ...participante} of filasParticipantes.rows) {
@@ -132,12 +152,18 @@ async function listarClases(
         lista.push({fecha, motivo});
         cancelacionesPorRegla.set(key, lista);
     }
+    const ausenciasPorRegla = new Map<string, DocenteClaseAusencia[]>();
+    for (const {clase, fechaInicio, horaInicio, ...ausencia} of filasAusencias.rows) {
+        const key = claveRegla(clase, fechaInicio, horaInicio);
+        ausenciasPorRegla.set(key, [...ausenciasPorRegla.get(key) ?? [], ausencia]);
+    }
     const horariosPorClase = new Map<string, DocenteClaseHorario[]>();
     for (const {clase, ...regla} of filasReglas.rows) {
         const lista = horariosPorClase.get(clase) ?? [];
         lista.push({
             ...regla,
             cancelaciones: cancelacionesPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
+            ausencias: ausenciasPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
         });
         horariosPorClase.set(clase, lista);
     }
@@ -146,6 +172,70 @@ async function listarClases(
         participantes: participantesPorClase.get(clase.id) ?? [],
         horarios: horariosPorClase.get(clase.id) ?? [],
     }));
+}
+
+type ParticipacionConRegla = Omit<ReglaClaseRow, 'docente' | 'estado'> & {
+    clase: string;
+    docente: string;
+    alumno: string;
+    estadoClase: 'pendiente' | 'aceptada';
+};
+
+/** La clase `clase` se está aceptando, con estos alumnos (los aceptados, ya bloqueados por quien
+    llama). La primera que se acepta gana: de cada otra solicitud suya que se superpone sale ese
+    alumno solo, y la que se queda sin nadie pasa a rechazada. Si alguno ya tiene otra clase
+    aceptada en ese horario, no se puede aceptar. */
+async function resolverChoques(db: Pick<Pool, 'query'>, clase: string, alumnosDeClase: readonly string[]): Promise<void> {
+    if (!alumnosDeClase.length) return;
+    const {rows: filasPropias} = await db.query<ReglaClaseRow>(
+        sqlReglasDeClases(`clase.${clases.column('id')} = $1`), [clase],
+    );
+    const propias = filasPropias.map(prepararRegla);
+    const {rows: otras} = await db.query<ParticipacionConRegla>(
+        `SELECT clase.${clases.column('id')} AS clase, clase.${clases.column('docente')} AS docente, ` +
+        `clase.${clases.column('estado')} AS "estadoClase", participante.${participantes.column('alumno')} AS alumno, ` +
+        `regla.${reglas.column('fecha_inicio')}::text AS "fechaInicio", ` +
+        `regla.${reglas.column('hora_inicio')} AS "horaInicio", ` +
+        `regla.${reglas.column('hora_fin')} AS "horaFin", ` +
+        `regla.${reglas.column('intervalo')} AS intervalo, ` +
+        `regla.${reglas.column('repeticiones')} AS repeticiones, ` +
+        // las fechas a las que el alumno falta en la otra clase quedan libres para esta
+        `${sqlFechasLibresDelAlumno} AS cancelaciones ` +
+        `FROM ${participantes.table} AS participante ` +
+        `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
+        `JOIN ${reglas.table} AS regla ON ${reglas.joinFk('clase', 'regla', 'clase')} ` +
+        `WHERE participante.${participantes.column('alumno')} = ANY($1::text[]) ` +
+        `AND participante.${participantes.column('estado')} = ANY($2::text[]) ` +
+        `AND clase.${clases.column('estado')} IN ('pendiente', 'aceptada') ` +
+        `AND clase.${clases.column('id')} <> $3`,
+        [alumnosDeClase, estadosActivos, clase],
+    );
+    // de qué solicitud sale cada alumno, sin repetir el par aunque se pisen varias reglas
+    const salidas = new Map<string, {clase: string; docente: string; alumno: string}>();
+    for (const otra of otras) {
+        const regla = prepararRegla(otra);
+        if (!propias.some(propia => reglasChocan(propia, regla))) continue;
+        if (otra.estadoClase === 'aceptada') {
+            throw new ApiFailure(409, 'Un alumno de la solicitud ya tiene otra clase aceptada en ese horario.');
+        }
+        salidas.set(`${otra.clase}\u0000${otra.alumno}`, {clase: otra.clase, docente: otra.docente, alumno: otra.alumno});
+    }
+    if (!salidas.size) return;
+
+    // las solicitudes afectadas, bloqueadas en orden de id; alguna pudo cerrarse mientras tanto
+    const afectadas = [...new Set([...salidas.values()].map(salida => salida.clase))].sort();
+    const {rows: bloqueadas} = await db.query<{id: string}>(
+        `SELECT ${clases.column('id')} AS id FROM ${clases.table} WHERE ${clases.column('id')} = ANY($1::text[]) ` +
+        `AND ${clases.column('estado')} = 'pendiente' ORDER BY ${clases.column('id')} FOR UPDATE`,
+        [afectadas],
+    );
+    const siguenPendientes = new Set(bloqueadas.map(fila => fila.id));
+    const ordenadas = [...salidas.values()].sort((a, b) =>
+        a.clase < b.clase ? -1 : a.clase > b.clase ? 1 : a.alumno < b.alumno ? -1 : a.alumno > b.alumno ? 1 : 0);
+    for (const salida of ordenadas) {
+        if (!siguenPendientes.has(salida.clase)) continue;
+        await sacarDeSolicitud(db, salida.clase, salida.docente, salida.alumno, 'choque', 'rechazada');
+    }
 }
 
 export function registerDocenteClassesApi(
@@ -187,6 +277,13 @@ export function registerDocenteClassesApi(
             await client.query('BEGIN');
             transactionStarted = true;
             if (decision === 'aceptada') {
+                /* Primero los alumnos y después la clase, el orden de participaciones.ts. Los alumnos
+                   de la clase son sus aceptados: con el grupo armado no queda ningún pendiente. Se leen
+                   antes de bloquear la clase y se confirman después: si cambiaron, se vuelve a intentar. */
+                const leerAceptados = async (): Promise<string[]> =>
+                    (await participantesActivos(client, clase)).flatMap(({alumno, estado}) => estado === 'aceptado' ? [alumno] : []);
+                const candidatos = await leerAceptados();
+                await bloquearAlumnos(client, candidatos);
                 /* La clase aceptada la valida el SSOT, como cualquier escritura: una virtual necesita
                    su URL (ubicacionSegunModalidad). Se parte de la fila guardada, con la URL nueva si vino. */
                 const campos = (['docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion'] as const)
@@ -197,9 +294,14 @@ export function registerDocenteClassesApi(
                     `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado} FOR UPDATE`,
                     [clase, docente],
                 );
-                if (!rows[0]) throw new ApiFailure(409, noDisponible);
+                const guardada = rows[0];
+                if (!guardada) throw new ApiFailure(409, noDisponible);
+                const aceptados = await leerAceptados();
+                if (aceptados.some(alumno => !candidatos.includes(alumno))) {
+                    throw new ApiFailure(409, 'La solicitud cambió mientras la aceptabas. Volvé a intentar.');
+                }
                 const aceptada = await prepareEntityWrite(claseEntity, {
-                    ...rows[0],
+                    ...guardada,
                     estado: decision,
                     motivo_cancelacion: null,
                     ...(body['ubicacion'] === undefined ? {} : {ubicacion: body['ubicacion']}),
@@ -209,6 +311,8 @@ export function registerDocenteClassesApi(
                     `${clases.column('motivo_cancelacion')} = NULL WHERE ${clases.column('id')} = $3`,
                     [aceptada['estado'], aceptada['ubicacion'], clase],
                 );
+                // la primera que se acepta gana: sus alumnos salen de sus otras solicitudes en ese horario
+                await resolverChoques(client, clase, aceptados);
             } else {
                 const result = await client.query(
                     `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
@@ -228,6 +332,10 @@ export function registerDocenteClassesApi(
             client.release();
         }
         publish('clases');
+        if (decision === 'aceptada') {
+            publish('participantes');
+            publish('avisos');
+        }
         res.sendStatus(204);
     });
 

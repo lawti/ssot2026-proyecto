@@ -281,14 +281,37 @@ const regla_horaria = defineRecord(myTypes, {
 /* Quien pide la clase entra aceptado: el pedido es la clase misma. Los amigos que invita entran
    pendientes y cada uno acepta o rechaza. El docente no decide por alumno: ve la solicitud recién
    cuando ningún participante está pendiente y la acepta o la rechaza entera, con los que aceptaron.
-   La baja la da el alumno; la fila queda, así que sigue contando para el mínimo de participantes. */
+   Después de pedirla no hay diferencia entre quien la pidió y los invitados: nadie la retira para
+   todos, cada uno se baja solo. Si no queda ningún participante aceptado ni pendiente, la solicitud
+   queda retirada. La baja la da el alumno; la fila queda, así que sigue contando para el mínimo
+   de participantes.
+   Un alumno puede tener solicitudes superpuestas con distintos docentes: la primera que se acepta
+   gana, y de las otras sale él solo (baja si estaba aceptado, rechazado si era invitado). Esas
+   siguen para los demás; la que se queda sin nadie pasa a rechazada. */
 const participante = defineRecord(myTypes, {
     clase: {...extractPk(clases).id, ...comoReferencia, label: 'Clase', requeridoPorReferido: true},
     alumno: {...extractPk(alumnos).id, label: 'Alumno'},
     estado: {type: 'estadoParticipante', label: 'Estado', nullable: false},
 });
 
-const ctx5 = withRecords(ctx4, {regla_horaria, participante})
+/* Un aviso en la campanita: un alumno dejó una clase o va a faltar a algunas fechas, sin que el
+   destinatario lo decidiera. Le llega a los demás participantes, al docente y, si salió por un
+   choque, al alumno mismo. Si nadie va a ir a una fecha, esa repetición se cancela y se le avisa al
+   docente. El estado de la clase se lee de la clase: no se copia acá. Visto vacío: todavía no lo vio. */
+const aviso = defineRecord(myTypes, {
+    id: {type: 'text', nullable: false, writable: false as const, visible: false as const, onCreate: 'uuid' as const},
+    usuario: {...extractPk(usuarios).id, ...comoReferencia, label: 'Para'},
+    clase: {...extractPk(clases).id, ...comoReferencia, label: 'Clase'},
+    alumno: {...extractPk(alumnos).id, label: 'Alumno'},
+    motivo: {type: 'motivoAviso', label: 'Motivo', nullable: false},
+    desde: {type: 'fecha', label: 'Desde', description: 'en ausencias y repeticiones sin alumnos: la primera fecha'},
+    hasta: {type: 'fecha', label: 'Hasta', description: 'en ausencias y repeticiones sin alumnos: la última fecha'},
+    creado: {type: 'instante', label: 'Creado', nullable: false, writable: false as const, onCreate: 'now' as const},
+    visto: {type: 'instante', label: 'Visto', writable: false as const,
+        description: 'cuándo lo vio el destinatario; vacío mientras no lo vio'},
+});
+
+const ctx5 = withRecords(ctx4, {regla_horaria, participante, aviso})
 
 const reglas_horarias = defineEntity(ctx5, {
     name: 'reglas_horarias',
@@ -309,8 +332,24 @@ const participantes = defineEntity(ctx5, {
     },
 });
 
+const avisos = defineEntity(ctx5, {
+    name: 'avisos',
+    record: 'aviso',
+    pk: ['id'],
+    fks: {
+        usuario: {entity: 'usuarios', fields: {usuario: 'id'}},
+        clase: {entity: 'clases', fields: {clase: 'id'}},
+        alumno: {entity: 'alumnos', fields: {alumno: 'id'}},
+    },
+    validators: ['fechasSegunMotivo'],
+});
+
 /* NIVEL 6: una repetición puntual que no se da. La cancela el docente o un alumno de la clase,
-   con motivo; borrar la fila la descancela. Cancelar la clase entera es su estado. */
+   con motivo; borrar la fila la descancela. Cancelar la clase entera es su estado.
+   Una ausencia es una repetición a la que un alumno de una clase aceptada no va: la clase sigue
+   para los demás. Si con ella nadie va a ir, esa repetición se cancela. Para ese alumno libera el
+   horario: puede usarlo para otra clase, y entonces no puede volver a esa fecha. Borrar la fila
+   la deshace. */
 
 const reglaCancelada = extractPk(reglas_horarias);
 const cancelacion = defineRecord(myTypes, {
@@ -324,7 +363,17 @@ const cancelacion = defineRecord(myTypes, {
     creada: {type: 'instante', label: 'Creada', nullable: false, writable: false as const, onCreate: 'now' as const},
 });
 
-const ctx6 = withRecords(ctx5, {cancelacion})
+const ausencia = defineRecord(myTypes, {
+    clase: {...reglaCancelada.clase, requeridoPorReferido: false},
+    fecha_inicio: reglaCancelada.fecha_inicio,
+    hora_inicio: reglaCancelada.hora_inicio,
+    alumno: {...extractPk(alumnos).id, label: 'Alumno'},
+    fecha: {type: 'fecha', label: 'Fecha a la que falta', nullable: false},
+    motivo: {type: 'text', label: 'Motivo', maxLength: 200},
+    creada: {type: 'instante', label: 'Creada', nullable: false, writable: false as const, onCreate: 'now' as const},
+});
+
+const ctx6 = withRecords(ctx5, {cancelacion, ausencia})
 
 const cancelaciones = defineEntity(ctx6, {
     name: 'cancelaciones',
@@ -337,13 +386,25 @@ const cancelaciones = defineEntity(ctx6, {
     validators: ['fechaEsOcurrencia'],
 });
 
+const ausencias = defineEntity(ctx6, {
+    name: 'ausencias',
+    record: 'ausencia',
+    pk: ['clase', 'fecha_inicio', 'hora_inicio', 'alumno', 'fecha'],
+    fks: {
+        regla: {entity: 'reglas_horarias', fields: reglas_horarias.pk},
+        // solo falta quien participa de la clase
+        participante: {entity: 'participantes', fields: participantes.pk},
+    },
+    validators: ['fechaEsOcurrencia'],
+});
+
 // la última etapa es el sistema entero
 export const myContext = ctx6
 export const myRecords = ctx6
 
 export const myEntities = defineEntities({
     usuarios, materias, solicitudes, alumnos, docentes,
-    amistades, dictados, solicitantes, clases, reglas_horarias, participantes, cancelaciones,
+    amistades, dictados, solicitantes, clases, reglas_horarias, participantes, avisos, cancelaciones, ausencias,
 })
 
 // Presentation is app-owned metadata; browsers receive it through the API.
@@ -352,7 +413,9 @@ export const entityLabels = {
     alumnos: 'Alumnos', docentes: 'Docentes', amistades: 'Amistades',
     dictados: 'Materias que ofrece cada docente', solicitantes: 'Solicitantes',
     clases: 'Clases', reglas_horarias: 'Reglas horarias', participantes: 'Participantes',
+    avisos: 'Avisos de clases',
     cancelaciones: 'Repeticiones canceladas',
+    ausencias: 'Ausencias a repeticiones',
 } satisfies Record<keyof typeof myEntities, string>;
 
 const snapshot = captureSystemSnapshot(myContext, {
@@ -375,6 +438,7 @@ export const sqlMapping = {
     estadoAmistad: sqlTypes.text,
     estadoSolicitante: sqlTypes.text,
     estadoParticipante: sqlTypes.text,
+    motivoAviso: sqlTypes.text,
     fecha: sqlTypes.date,
     hora: sqlTypes.time,
     instante: sqlTypes.timestampWithTimeZone,

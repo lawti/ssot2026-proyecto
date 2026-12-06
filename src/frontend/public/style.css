@@ -370,7 +370,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-clases-dialog-acciones { display: flex; justify-content: flex-end; gap: 8px; }
 .docente-clases-dialog-estado { margin: 8px 0 0; }
 .docente-clases-horarios > p { margin: 4px 0; }
-.docente-clases-cancelaciones { margin: 4px 0; padding-left: 22px; }
+.docente-clases-cancelaciones, .docente-clases-ausencias { margin: 4px 0; padding-left: 22px; }
 .docente-clases-dialog .field { display: block; font-weight: 400; }
 .docente-clases-dialog .field input, .docente-clases-dialog .field select, .docente-clases-dialog .field textarea { display: block; width: 100%; margin-top: 4px; }
 .docente-clases-dialog .field textarea { font: inherit; }

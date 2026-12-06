@@ -75,6 +75,7 @@ const editors = {
     estadoAmistad: enumEditor,
     estadoSolicitante: enumEditor,
     estadoParticipante: enumEditor,
+    motivoAviso: enumEditor,
     // input date ya trabaja en YYYY-MM-DD, la misma forma serializada del tipo fecha
     fecha: (_constraints) => {
         const input = element('input');

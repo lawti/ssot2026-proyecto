@@ -18,6 +18,7 @@ import {createDocenteWorkspace, notificacionesDocente} from './docente-workspace
 import {crearAmistades, notificacionesAmistad} from './amistades.js';
 import {combinarFuentes, crearCampanita} from './notificaciones.js';
 import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitaciones-clase.js';
+import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -54,6 +55,7 @@ const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: H
     docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
     amigos: {label: 'Amigos', crear: crearAmistades},
     invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
+    clases: {label: 'Mis clases', crear: crearClasesAlumno},
 };
 let esAlumno = false;
 function mostrarVistaAlumno(name: string): void {
@@ -600,14 +602,15 @@ initializeAuthentication(user => {
         if (esAlumno) {
             navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
             mostrarVistaAlumno('docentes');
-            campanita.usar(combinarFuentes(notificacionesAmistad(campanita, status), notificacionesInvitacionesClase(campanita)));
+            campanita.usar(combinarFuentes(notificacionesAmistad(campanita, status), notificacionesInvitacionesClase(campanita),
+                notificacionesAvisosClase(campanita, status, false)));
             actualizarNotificaciones();
         } else {
             // "Ver" en la campanita abre las solicitudes aprobadas en Configuración
             let abrirSolicitudesAprobadas = async (): Promise<void> => {};
             const docente = notificacionesDocente(campanita, () => abrirSolicitudesAprobadas());
             abrirSolicitudesAprobadas = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
-            campanita.usar(docente.fuente);
+            campanita.usar(combinarFuentes(docente.fuente, notificacionesAvisosClase(campanita, status, true)));
             actualizarNotificaciones();
         }
         return;

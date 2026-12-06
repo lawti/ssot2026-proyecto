@@ -2,11 +2,15 @@ import {boxType, commonTypeBehaviours, commonTypeDefs, notParsed, parsed, type T
 
 const rolValues = ['alumno', 'docente', 'administrador'] as const;
 const nivelAcademicoValues = ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro'] as const;
-const estadoClaseValues = ['pendiente', 'aceptada', 'rechazada', 'cancelada'] as const;
+// retirada: se bajaron todos sus alumnos mientras era una solicitud
+const estadoClaseValues = ['pendiente', 'aceptada', 'rechazada', 'cancelada', 'retirada'] as const;
 const estadoSolicitudValues = ['abierta', 'aceptada', 'rechazada', 'retirada'] as const;
 const estadoSolicitanteValues = ['activo', 'retirado'] as const;
 const estadoAmistadValues = ['pendiente', 'aceptada', 'rechazada', 'bloqueada'] as const;
 const estadoParticipanteValues = ['pendiente', 'aceptado', 'rechazado', 'baja'] as const;
+/* de qué avisa un aviso de clase: un alumno se bajó, salió porque se aceptó otra clase suya en ese
+   horario, va a faltar a algunas fechas, o nadie va a ir a una fecha y esa repetición se canceló */
+const motivoAvisoValues = ['baja', 'choque', 'ausencia', 'sin_alumnos'] as const;
 
 /* Disponibilidad: un carácter '0'/'1' por media hora de la semana, de lunes 00:00 a domingo 23:30.
    El bit i corresponde a dia*48 + hora*2 + (minutos >= 30 ? 1 : 0), con lunes = 0.
@@ -32,6 +36,7 @@ export const appTypeDefs = {
     estadoAmistad: {tsType: boxType<typeof estadoAmistadValues[number]>(), values: estadoAmistadValues},
     estadoSolicitante: {tsType: boxType<typeof estadoSolicitanteValues[number]>(), values: estadoSolicitanteValues},
     estadoParticipante: {tsType: boxType<typeof estadoParticipanteValues[number]>(), values: estadoParticipanteValues},
+    motivoAviso: {tsType: boxType<typeof motivoAvisoValues[number]>(), values: motivoAvisoValues},
     /** Fecha de calendario, serializada como YYYY-MM-DD. */
     fecha: {tsType: boxType<string>()},
     /** Hora del día HH:MM en múltiplos de media hora, alineada con la disponibilidad. */
@@ -103,6 +108,7 @@ export const appTypeBehaviours = {
     estadoAmistad: enumBehaviour(appTypeDefs.estadoAmistad.values, 'estadoAmistad'),
     estadoSolicitante: enumBehaviour(appTypeDefs.estadoSolicitante.values, 'estadoSolicitante'),
     estadoParticipante: enumBehaviour(appTypeDefs.estadoParticipante.values, 'estadoParticipante'),
+    motivoAviso: enumBehaviour(appTypeDefs.motivoAviso.values, 'motivoAviso'),
     fecha: shapedTextBehaviour('fecha', fechaValida),
     hora: shapedTextBehaviour('hora', horaValida),
     instante: shapedTextBehaviour('instante', instanteValido),
@@ -129,6 +135,7 @@ export const inputConstraints = {
     estadoAmistad: {minLength: null, maxLength: null, options: appTypeDefs.estadoAmistad.values},
     estadoSolicitante: {minLength: null, maxLength: null, options: appTypeDefs.estadoSolicitante.values},
     estadoParticipante: {minLength: null, maxLength: null, options: appTypeDefs.estadoParticipante.values},
+    motivoAviso: {minLength: null, maxLength: null, options: appTypeDefs.motivoAviso.values},
     fecha: {minLength: 10, maxLength: 10},
     hora: {minLength: 5, maxLength: 5},
     instante: {minLength: null, maxLength: null},
