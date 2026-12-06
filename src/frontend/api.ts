@@ -1,3 +1,4 @@
+import type {AlumnoClasesResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
@@ -416,4 +417,19 @@ export async function changePassword(contrasenaActual: string, contrasena: strin
     const response = await request('/api/auth/password', 'POST', {contrasenaActual, contrasena});
     clearSession();
     return response.json() as Promise<RecoveryCodesResponse>;
+}
+
+// las solicitudes de clase del alumno: verlas y bajarse (nadie la retira para todos)
+export async function listarClasesAlumno(): Promise<AlumnoClasesResponse> {
+    return (await request('/api/alumnos/clases')).json() as Promise<AlumnoClasesResponse>;
+}
+export async function bajarseDeClase(clase: string): Promise<void> {
+    await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/baja`, 'POST', {});
+}
+// los avisos de clases de la campanita, para alumnos y docentes
+export async function listarAvisosClase(): Promise<AvisosClaseResponse> {
+    return (await request('/api/clases/avisos')).json() as Promise<AvisosClaseResponse>;
+}
+export async function marcarAvisosClaseVistos(ids: string[]): Promise<void> {
+    await request('/api/clases/avisos/vistos', 'POST', {ids} satisfies AvisosClaseVistosRequest);
 }

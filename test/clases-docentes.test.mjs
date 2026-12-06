@@ -71,15 +71,51 @@ test('teacher requests list contains only pending classes owned by that teacher 
     assert.deepEqual(await response.json(), {clases: []});
 });
 
-// la transacción de aceptar: lee la clase (con el grupo armado) y la actualiza ya validada por el SSOT
-async function aceptarSolicitud(t, guardada, cuerpo) {
+/* La transacción de aceptar, contra una base simulada que guarda lo que cambia: los participantes
+   activos de cada clase, las solicitudes que se cierran y los avisos. `participantes` son los
+   activos por clase; `otras` las reglas de las otras clases de esos alumnos (lo que devuelve la
+   consulta de choques); `reglasPropias` las de la clase que se acepta. */
+async function aceptarSolicitud(t, guardada, cuerpo, {
+    participantes = {c1: [{alumno: 'a1', estado: 'aceptado'}]}, reglasPropias = [], otras = [], alLeerParticipantes,
+} = {}) {
     const operations = [];
+    const activos = structuredClone(participantes);
+    const cerradas = [];
+    const avisos = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             operations.push({sql, values});
             if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
-            if (sql.startsWith('SELECT') && sql.includes('FOR UPDATE')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
-            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            if (sql.startsWith('SELECT "alumno" AS alumno')) {
+                alLeerParticipantes?.(activos, values[0]);
+                const rows = activos[values[0]] ?? [];
+                return {rows: structuredClone(rows), rowCount: rows.length};
+            }
+            if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
+            if (sql.startsWith('SELECT "docente", "materia"')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
+            if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "ubicacion"')) return {rows: [], rowCount: 1};
+            if (sql.includes('FROM "ssot"."participantes" AS participante JOIN "ssot"."clases" AS clase')) {
+                return {rows: otras, rowCount: otras.length};
+            }
+            if (sql.includes('AS "fechaInicio"')) return {rows: reglasPropias, rowCount: reglasPropias.length};
+            if (sql.startsWith('SELECT "id" AS id FROM "ssot"."clases"')) {
+                const rows = values[0].filter(id => !cerradas.some(cierre => cierre.clase === id)).map(id => ({id}));
+                return {rows, rowCount: rows.length};
+            }
+            if (sql.startsWith('UPDATE "ssot"."participantes"')) {
+                const [, clase, alumno] = values;
+                activos[clase] = (activos[clase] ?? []).filter(participante => participante.alumno !== alumno);
+                return {rows: [], rowCount: 1};
+            }
+            if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "motivo_cancelacion"')) {
+                cerradas.push({estado: values[0], motivo: values[1], clase: values[2]});
+                return {rows: [], rowCount: 1};
+            }
+            if (sql.startsWith('INSERT INTO "ssot"."avisos"')) {
+                const columnas = /\(([^)]*)\) VALUES/.exec(sql)[1].split(', ').map(nombre => nombre.replaceAll('"', ''));
+                avisos.push(Object.fromEntries(columnas.map((columna, indice) => [columna, values[indice]])));
+                return {rows: [], rowCount: 1};
+            }
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
@@ -87,23 +123,123 @@ async function aceptarSolicitud(t, guardada, cuerpo) {
     const response = await fetch(`${base.base}/solicitudes/c1`, {
         method: 'PUT', headers: base.headers, body: JSON.stringify({decision: 'aceptar', motivo: null, ...cuerpo}),
     });
-    return {response, operations};
+    return {response, operations, activos, cerradas, avisos};
 }
 const presencial = {docente: 'docente-1', materia: 'Álgebra', presencial: true, ubicacion: 'Calle 123',
     estado: 'pendiente', motivo_cancelacion: null};
 const virtual = {...presencial, presencial: false, ubicacion: null};
 
 test('accepting a class request decides the whole class, only once its group answered, without touching participants', async t => {
-    const {response, operations} = await aceptarSolicitud(t, presencial);
+    const {response, operations, avisos} = await aceptarSolicitud(t, presencial);
     assert.equal(response.status, 204);
-    assert.deepEqual(operations.map(({sql}) => ['BEGIN', 'COMMIT'].includes(sql) ? sql : sql.split(' ')[0]),
-        ['BEGIN', 'SELECT', 'UPDATE', 'COMMIT']);
-    assert.match(operations[1].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
-    assert.match(operations[1].sql, /FOR UPDATE$/);
-    assert.deepEqual(operations[1].values, ['c1', 'docente-1']);
+    const indice = predicado => operations.findIndex(({sql}) => predicado(sql));
+    // primero los alumnos y después la clase: el orden de bloqueos de participaciones.ts
+    const bloqueoAlumnos = indice(sql => sql.includes('FOR UPDATE OF alumno'));
+    const bloqueoClase = indice(sql => sql.startsWith('SELECT "docente", "materia"'));
+    const actualizacion = indice(sql => sql.startsWith('UPDATE "ssot"."clases"'));
+    assert.ok(bloqueoAlumnos > 0 && bloqueoAlumnos < bloqueoClase && bloqueoClase < actualizacion);
+    assert.deepEqual(operations[bloqueoAlumnos].values, [['a1']]);
+    assert.match(operations[bloqueoClase].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
+    assert.match(operations[bloqueoClase].sql, /FOR UPDATE$/);
+    assert.deepEqual(operations[bloqueoClase].values, ['c1', 'docente-1']);
     // solo la clase: los participantes no se tocan
-    assert.match(operations[2].sql, /^UPDATE "ssot"\."clases" SET "estado" = \$1, "ubicacion" = \$2, "motivo_cancelacion" = NULL/);
-    assert.deepEqual(operations[2].values, ['aceptada', 'Calle 123', 'c1']);
+    assert.match(operations[actualizacion].sql, /^UPDATE "ssot"\."clases" SET "estado" = \$1, "ubicacion" = \$2, "motivo_cancelacion" = NULL/);
+    assert.deepEqual(operations[actualizacion].values, ['aceptada', 'Calle 123', 'c1']);
+    assert.ok(!operations.some(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')));
+    assert.deepEqual(avisos, []);
+    assert.equal(operations.at(-1).sql, 'COMMIT');
+});
+
+// Juan pide Álgebra (c1) a la docente 1 y Física (b) al docente B, los dos los lunes a las 18
+const lunes = {fechaInicio: '2030-01-07', horaInicio: '18:00:00', horaFin: '19:00:00', intervalo: 1, repeticiones: null, cancelaciones: []};
+const reglaPropia = {docente: 'docente-1', estado: 'pendiente', ...lunes};
+const enFisica = (alumno, cambios = {}) => ({clase: 'b', docente: 'docente-b', alumno, estadoClase: 'pendiente', ...lunes, ...cambios});
+
+test('the first accepted request wins: its student leaves the other overlapping request, which goes on for the rest', async t => {
+    const {response, operations, activos, cerradas, avisos} = await aceptarSolicitud(t, presencial, {}, {
+        participantes: {
+            c1: [{alumno: 'juan', estado: 'aceptado'}],
+            b: [{alumno: 'ana', estado: 'aceptado'}, {alumno: 'juan', estado: 'aceptado'}],
+        },
+        reglasPropias: [reglaPropia],
+        otras: [enFisica('juan')],
+    });
+    assert.equal(response.status, 204, JSON.stringify(await response.clone().json().catch(() => null)));
+    // la otra solicitud se bloquea después de la propia, y sale solo Juan, de baja
+    const bloqueoPropia = operations.findIndex(({sql}) => sql.startsWith('SELECT "docente", "materia"'));
+    const bloqueoOtra = operations.findIndex(({sql}) => sql.startsWith('SELECT "id" AS id FROM "ssot"."clases"'));
+    assert.ok(bloqueoPropia < bloqueoOtra);
+    assert.match(operations[bloqueoOtra].sql, /"estado" = 'pendiente' ORDER BY "id" FOR UPDATE$/);
+    const baja = operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"'));
+    assert.deepEqual(baja.values, ['baja', 'b', 'juan']);
+    assert.deepEqual(activos.b, [{alumno: 'ana', estado: 'aceptado'}]);
+    assert.deepEqual(cerradas, []);
+    // se avisa a Ana, al docente B y a Juan
+    assert.deepEqual(avisos.map(({usuario, clase, alumno, motivo}) => ({usuario, clase, alumno, motivo})).sort((x, y) => x.usuario.localeCompare(y.usuario)), [
+        {usuario: 'ana', clase: 'b', alumno: 'juan', motivo: 'choque'},
+        {usuario: 'docente-b', clase: 'b', alumno: 'juan', motivo: 'choque'},
+        {usuario: 'juan', clase: 'b', alumno: 'juan', motivo: 'choque'},
+    ]);
+    assert.ok(avisos.every(aviso => typeof aviso.id === 'string' && typeof aviso.creado === 'string'));
+    assert.equal(operations.at(-1).sql, 'COMMIT');
+});
+
+test('an overlapping request left without students is rejected, and a pending invitation in it is rejected', async t => {
+    const {response, operations, cerradas, avisos} = await aceptarSolicitud(t, presencial, {}, {
+        participantes: {c1: [{alumno: 'juan', estado: 'aceptado'}], b: [{alumno: 'juan', estado: 'pendiente'}]},
+        reglasPropias: [reglaPropia],
+        otras: [enFisica('juan')],
+    });
+    assert.equal(response.status, 204);
+    // era un invitado sin responder: su invitación queda rechazada
+    assert.deepEqual(operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')).values, ['rechazado', 'b', 'juan']);
+    assert.deepEqual(cerradas, [{estado: 'rechazada', motivo: 'Sus alumnos ya tienen otra clase aceptada en ese horario.', clase: 'b'}]);
+    assert.deepEqual(avisos.map(({usuario}) => usuario).sort(), ['docente-b', 'juan']);
+});
+
+test('requests that do not overlap, or whose common dates are all cancelled, are left alone', async t => {
+    for (const otra of [
+        enFisica('juan', {horaInicio: '19:00:00', horaFin: '20:00:00'}),
+        enFisica('juan', {fechaInicio: '2030-01-08'}),
+        // la única fecha en común la canceló la otra clase
+        enFisica('juan', {repeticiones: 1, cancelaciones: ['2030-01-07']}),
+    ]) {
+        const {response, operations, avisos} = await aceptarSolicitud(t, presencial, {}, {
+            participantes: {c1: [{alumno: 'juan', estado: 'aceptado'}], b: [{alumno: 'juan', estado: 'aceptado'}]},
+            reglasPropias: [reglaPropia],
+            otras: [otra],
+        });
+        assert.equal(response.status, 204);
+        assert.ok(!operations.some(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')), JSON.stringify(otra));
+        assert.deepEqual(avisos, []);
+    }
+});
+
+test('a request cannot be accepted when one of its students already has an accepted class at that time', async t => {
+    const {response, operations, avisos} = await aceptarSolicitud(t, presencial, {}, {
+        participantes: {c1: [{alumno: 'juan', estado: 'aceptado'}]},
+        reglasPropias: [reglaPropia],
+        otras: [enFisica('juan', {estadoClase: 'aceptada'})],
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error, 'Un alumno de la solicitud ya tiene otra clase aceptada en ese horario.');
+    assert.deepEqual(avisos, []);
+    assert.equal(operations.at(-1).sql, 'ROLLBACK');
+});
+
+test('accepting is retried when the students change between reading and locking the class', async t => {
+    let lecturas = 0;
+    const {response, operations} = await aceptarSolicitud(t, presencial, {}, {
+        participantes: {c1: [{alumno: 'a1', estado: 'aceptado'}]},
+        // entre la primera lectura y el bloqueo de la clase, entra otro alumno
+        alLeerParticipantes(activos, clase) {
+            if (clase === 'c1' && ++lecturas === 2) activos.c1.push({alumno: 'a2', estado: 'aceptado'});
+        },
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error, 'La solicitud cambió mientras la aceptabas. Volvé a intentar.');
+    assert.ok(!operations.some(({sql}) => sql.startsWith('UPDATE')));
+    assert.equal(operations.at(-1).sql, 'ROLLBACK');
 });
 
 test('a class request cannot be decided while an invited friend has not answered', async t => {

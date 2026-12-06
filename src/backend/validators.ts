@@ -32,7 +32,7 @@ const FORMA_DE_URL = /^https?:\/\/\S+$/;
 export const ubicacionSegunModalidad = (fila: {
     presencial: boolean | null;
     ubicacion: string | null;
-    estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | null;
+    estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | 'retirada' | null;
 }): readonly Problem[] => {
     if (fila.presencial === null || fila.estado === null) return [];
     if (fila.presencial) {

@@ -151,6 +151,45 @@ export type InvitacionesClaseResponse = {invitaciones: InvitacionClase[]};
 export type RespuestaInvitacionClase = 'aceptado' | 'rechazado';
 export type RespuestaInvitacionClaseRequest = {estado: RespuestaInvitacionClase};
 
+/* Las solicitudes de clase del alumno (/api/alumnos/clases): las pendientes en que está aceptado.
+   Cualquiera de sus participantes se puede bajar; nadie la retira para todos. */
+export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
+export type AlumnoClaseCompanero = {usuario: string; nombre: string; apellido: string; estado: 'aceptado' | 'pendiente'};
+export type AlumnoClaseHorario = Omit<DocenteClaseHorario, 'cancelaciones'>;
+export type AlumnoClase = {
+    id: string;
+    materia: string;
+    docenteUsuario: string;
+    docenteNombre: string;
+    docenteApellido: string;
+    presencial: boolean;
+    ubicacion: string | null;
+    horarios: AlumnoClaseHorario[];
+    // los demás alumnos que siguen en la clase: aceptados e invitados que todavía no respondieron
+    companeros: AlumnoClaseCompanero[];
+};
+export type AlumnoClasesResponse = {clases: AlumnoClase[]};
+
+/* Avisos de clases en la campanita (/api/clases/avisos), para alumnos y docentes: un alumno dejó
+   una clase. motivo baja: se bajó él; choque: se aceptó otra clase suya en ese horario.
+   paraMi: el alumno que salió es quien recibe el aviso. estadoClase: cómo quedó la clase. */
+export type MotivoAvisoClase = (typeof appTypeDefs)['motivoAviso']['values'][number];
+export type AvisoClase = {
+    id: string;
+    motivo: MotivoAvisoClase;
+    clase: string;
+    materia: string;
+    estadoClase: EstadoClase;
+    docenteNombre: string;
+    docenteApellido: string;
+    alumnoUsuario: string;
+    alumnoNombre: string;
+    alumnoApellido: string;
+    paraMi: boolean;
+};
+export type AvisosClaseResponse = {avisos: AvisoClase[]};
+export type AvisosClaseVistosRequest = {ids: string[]};
+
 /* Amistades entre alumnos (/api/alumnos/amistades). Al otro alumno se lo nombra por su usuario,
    como a los docentes; los estados son los del SSOT (estadoAmistad). */
 export type EstadoAmistad = (typeof appTypeDefs)['estadoAmistad']['values'][number];

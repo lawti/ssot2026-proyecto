@@ -281,14 +281,34 @@ const regla_horaria = defineRecord(myTypes, {
 /* Quien pide la clase entra aceptado: el pedido es la clase misma. Los amigos que invita entran
    pendientes y cada uno acepta o rechaza. El docente no decide por alumno: ve la solicitud recién
    cuando ningún participante está pendiente y la acepta o la rechaza entera, con los que aceptaron.
-   La baja la da el alumno; la fila queda, así que sigue contando para el mínimo de participantes. */
+   Después de pedirla no hay diferencia entre quien la pidió y los invitados: nadie la retira para
+   todos, cada uno se baja solo. Si no queda ningún participante aceptado ni pendiente, la solicitud
+   queda retirada. La baja la da el alumno; la fila queda, así que sigue contando para el mínimo
+   de participantes.
+   Un alumno puede tener solicitudes superpuestas con distintos docentes: la primera que se acepta
+   gana, y de las otras sale él solo (baja si estaba aceptado, rechazado si era invitado). Esas
+   siguen para los demás; la que se queda sin nadie pasa a rechazada. */
 const participante = defineRecord(myTypes, {
     clase: {...extractPk(clases).id, ...comoReferencia, label: 'Clase', requeridoPorReferido: true},
     alumno: {...extractPk(alumnos).id, label: 'Alumno'},
     estado: {type: 'estadoParticipante', label: 'Estado', nullable: false},
 });
 
-const ctx5 = withRecords(ctx4, {regla_horaria, participante})
+/* Un aviso en la campanita: un alumno dejó una clase sin que el destinatario lo decidiera. Le llega
+   a los demás participantes, al docente y, si salió por un choque, al alumno mismo. El estado de la
+   clase se lee de la clase: no se copia acá. Visto vacío: todavía no lo vio. */
+const aviso = defineRecord(myTypes, {
+    id: {type: 'text', nullable: false, writable: false as const, visible: false as const, onCreate: 'uuid' as const},
+    usuario: {...extractPk(usuarios).id, ...comoReferencia, label: 'Para'},
+    clase: {...extractPk(clases).id, ...comoReferencia, label: 'Clase'},
+    alumno: {...extractPk(alumnos).id, label: 'Alumno que salió'},
+    motivo: {type: 'motivoAviso', label: 'Motivo', nullable: false},
+    creado: {type: 'instante', label: 'Creado', nullable: false, writable: false as const, onCreate: 'now' as const},
+    visto: {type: 'instante', label: 'Visto', writable: false as const,
+        description: 'cuándo lo vio el destinatario; vacío mientras no lo vio'},
+});
+
+const ctx5 = withRecords(ctx4, {regla_horaria, participante, aviso})
 
 const reglas_horarias = defineEntity(ctx5, {
     name: 'reglas_horarias',
@@ -304,6 +324,17 @@ const participantes = defineEntity(ctx5, {
     record: 'participante',
     pk: ['clase', 'alumno'],
     fks: {
+        clase: {entity: 'clases', fields: {clase: 'id'}},
+        alumno: {entity: 'alumnos', fields: {alumno: 'id'}},
+    },
+});
+
+const avisos = defineEntity(ctx5, {
+    name: 'avisos',
+    record: 'aviso',
+    pk: ['id'],
+    fks: {
+        usuario: {entity: 'usuarios', fields: {usuario: 'id'}},
         clase: {entity: 'clases', fields: {clase: 'id'}},
         alumno: {entity: 'alumnos', fields: {alumno: 'id'}},
     },
@@ -343,7 +374,7 @@ export const myRecords = ctx6
 
 export const myEntities = defineEntities({
     usuarios, materias, solicitudes, alumnos, docentes,
-    amistades, dictados, solicitantes, clases, reglas_horarias, participantes, cancelaciones,
+    amistades, dictados, solicitantes, clases, reglas_horarias, participantes, avisos, cancelaciones,
 })
 
 // Presentation is app-owned metadata; browsers receive it through the API.
@@ -352,6 +383,7 @@ export const entityLabels = {
     alumnos: 'Alumnos', docentes: 'Docentes', amistades: 'Amistades',
     dictados: 'Materias que ofrece cada docente', solicitantes: 'Solicitantes',
     clases: 'Clases', reglas_horarias: 'Reglas horarias', participantes: 'Participantes',
+    avisos: 'Avisos de clases',
     cancelaciones: 'Repeticiones canceladas',
 } satisfies Record<keyof typeof myEntities, string>;
 
@@ -375,6 +407,7 @@ export const sqlMapping = {
     estadoAmistad: sqlTypes.text,
     estadoSolicitante: sqlTypes.text,
     estadoParticipante: sqlTypes.text,
+    motivoAviso: sqlTypes.text,
     fecha: sqlTypes.date,
     hora: sqlTypes.time,
     instante: sqlTypes.timestampWithTimeZone,
