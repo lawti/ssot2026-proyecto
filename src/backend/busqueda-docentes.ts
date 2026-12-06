@@ -58,6 +58,7 @@ const dictados = entitySql('dictados');
 const clases = entitySql('clases');
 const reglasHorarias = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
+const ausencias = entitySql('ausencias');
 const amistades = entitySql('amistades');
 const alumnos = entitySql('alumnos');
 const participantes = entitySql('participantes');
@@ -84,6 +85,14 @@ export const sqlReglasDeClases = (filtro: string): string =>
     `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
     `FROM ${clases.table} AS clase JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
     `WHERE ${filtro}`;
+/* Las fechas en que el alumno de la participación (alias participante) no ocupa la regla (alias
+   regla): las canceladas para todos y las que él falta. Para él son horario libre. */
+export const sqlFechasLibresDelAlumno =
+    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')} ` +
+    `UNION SELECT ausencia.${ausencias.column('fecha')}::text FROM ${ausencias.table} AS ausencia ` +
+    `WHERE ${ausencias.joinFk('regla', 'ausencia', 'regla')} ` +
+    `AND ${ausencias.joinFk('participante', 'ausencia', 'participante')})`;
 const sqlReglasDeParticipantes =
     `SELECT participante.${participantes.column('alumno')} AS alumno, clase.${clases.column('estado')} AS estado, ` +
     `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
@@ -91,8 +100,7 @@ const sqlReglasDeParticipantes =
     `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
     `regla.${reglasHorarias.column('intervalo')} AS intervalo, ` +
     `regla.${reglasHorarias.column('repeticiones')} AS repeticiones, ` +
-    `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
-    `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
+    `${sqlFechasLibresDelAlumno} AS cancelaciones ` +
     `FROM ${participantes.table} AS participante ` +
     `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
     `JOIN ${reglasHorarias.table} AS regla ON ${reglasHorarias.joinFk('clase', 'regla', 'clase')} ` +
@@ -510,6 +518,13 @@ export function prepararRegla(row: Pick<ReglaClaseRow, 'fechaInicio' | 'horaInic
         repeticiones: row.repeticiones === null ? null : BigInt(row.repeticiones),
         cancelaciones: new Set(row.cancelaciones.map(fecha => semanaDe(Temporal.PlainDate.from(fecha)))),
     };
+}
+
+/** Si el alumno tiene alguna clase o solicitud activa que se pise con la regla, contando como
+    libres sus ausencias. */
+export async function alumnoOcupadoEn(db: Pick<Pool, 'query'>, alumno: string, regla: ReglaAceptada): Promise<boolean> {
+    const {rows} = await db.query<ReglaAlumnoRow>(sqlReglasDeParticipantes, [[alumno]]);
+    return rows.some(row => reglasChocan(regla, prepararRegla(row)));
 }
 
 async function alumnosConChoque(

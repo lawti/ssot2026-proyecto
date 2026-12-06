@@ -8,8 +8,9 @@ const estadoSolicitudValues = ['abierta', 'aceptada', 'rechazada', 'retirada'] a
 const estadoSolicitanteValues = ['activo', 'retirado'] as const;
 const estadoAmistadValues = ['pendiente', 'aceptada', 'rechazada', 'bloqueada'] as const;
 const estadoParticipanteValues = ['pendiente', 'aceptado', 'rechazado', 'baja'] as const;
-// por qué un alumno dejó una clase: se bajó él, o salió porque se aceptó otra clase suya en ese horario
-const motivoAvisoValues = ['baja', 'choque'] as const;
+/* de qué avisa un aviso de clase: un alumno se bajó, salió porque se aceptó otra clase suya en ese
+   horario, va a faltar a algunas fechas, o nadie va a ir a una fecha y esa repetición se canceló */
+const motivoAvisoValues = ['baja', 'choque', 'ausencia', 'sin_alumnos'] as const;
 
 /* Disponibilidad: un carácter '0'/'1' por media hora de la semana, de lunes 00:00 a domingo 23:30.
    El bit i corresponde a dia*48 + hora*2 + (minutos >= 30 ? 1 : 0), con lunes = 0.

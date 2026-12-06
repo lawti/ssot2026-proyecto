@@ -5,9 +5,9 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {DocenteClase, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
+import type {DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
-import {prepararRegla, reglasChocan, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
+import {hoy, prepararRegla, reglasChocan, sqlFechasLibresDelAlumno, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {myContext, myEntities} from './system.js';
 
@@ -17,13 +17,15 @@ const usuarios = entitySql('usuarios');
 const participantes = entitySql('participantes');
 const reglas = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
+const ausencias = entitySql('ausencias');
 const cancelacionEntity = completeEntity(myContext, myEntities.cancelaciones);
 const claseEntity = completeEntity(myContext, myEntities.clases);
 
 type ClaseRow = Pick<DocenteClase, 'id' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion'>;
 type ParticipanteRow = DocenteClaseParticipante & {clase: string};
-type ReglaRow = Omit<DocenteClaseHorario, 'cancelaciones'> & {clase: string};
+type ReglaRow = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {clase: string};
 type CancelacionRow = {clase: string; fechaInicio: string; horaInicio: string; fecha: string; motivo: string};
+type AusenciaRow = DocenteClaseAusencia & {clase: string; fechaInicio: string; horaInicio: string};
 
 function leerId(value: unknown, campo: string): string {
     if (typeof value !== 'string' || !value || value.trim() !== value || value.length > 100) {
@@ -90,7 +92,7 @@ async function listarClases(
     if (!filasClases.length) return [];
 
     const ids = filasClases.map(clase => clase.id);
-    const [filasParticipantes, filasReglas, filasCancelaciones] = await Promise.all([
+    const [filasParticipantes, filasReglas, filasCancelaciones, filasAusencias] = await Promise.all([
         pool.query<ParticipanteRow>(
             `SELECT participante.${participantes.column('clase')} AS clase, ` +
             `participante.${participantes.column('alumno')} AS alumno, usuario.${usuarios.column('nombre')} AS nombre, ` +
@@ -120,6 +122,22 @@ async function listarClases(
             `ORDER BY ${cancelaciones.column('fecha')}`,
             [ids],
         ),
+        // las ausencias de hoy en adelante: las pasadas ya no le sirven al docente
+        pool.query<AusenciaRow>(
+            `SELECT ausencia.${ausencias.column('clase')} AS clase, ` +
+            `ausencia.${ausencias.column('fecha_inicio')}::text AS "fechaInicio", ` +
+            `ausencia.${ausencias.column('hora_inicio')}::text AS "horaInicio", ` +
+            `ausencia.${ausencias.column('fecha')}::text AS fecha, ausencia.${ausencias.column('alumno')} AS alumno, ` +
+            `usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido, ` +
+            `ausencia.${ausencias.column('motivo')} AS motivo ` +
+            `FROM ${ausencias.table} AS ausencia ` +
+            `JOIN ${participantes.table} AS participante ON ${ausencias.joinFk('participante', 'ausencia', 'participante')} ` +
+            `JOIN ${alumnos.table} AS alumno ON ${participantes.joinFk('alumno', 'participante', 'alumno')} ` +
+            `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
+            `WHERE ausencia.${ausencias.column('clase')} = ANY($1::text[]) AND ausencia.${ausencias.column('fecha')} >= $2 ` +
+            `ORDER BY ausencia.${ausencias.column('fecha')}, usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
+            [ids, hoy().toString()],
+        ),
     ]);
     const participantesPorClase = new Map<string, DocenteClaseParticipante[]>();
     for (const {clase, ...participante} of filasParticipantes.rows) {
@@ -134,12 +152,18 @@ async function listarClases(
         lista.push({fecha, motivo});
         cancelacionesPorRegla.set(key, lista);
     }
+    const ausenciasPorRegla = new Map<string, DocenteClaseAusencia[]>();
+    for (const {clase, fechaInicio, horaInicio, ...ausencia} of filasAusencias.rows) {
+        const key = claveRegla(clase, fechaInicio, horaInicio);
+        ausenciasPorRegla.set(key, [...ausenciasPorRegla.get(key) ?? [], ausencia]);
+    }
     const horariosPorClase = new Map<string, DocenteClaseHorario[]>();
     for (const {clase, ...regla} of filasReglas.rows) {
         const lista = horariosPorClase.get(clase) ?? [];
         lista.push({
             ...regla,
             cancelaciones: cancelacionesPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
+            ausencias: ausenciasPorRegla.get(claveRegla(clase, regla.fechaInicio, regla.horaInicio)) ?? [],
         });
         horariosPorClase.set(clase, lista);
     }
@@ -175,9 +199,8 @@ async function resolverChoques(db: Pick<Pool, 'query'>, clase: string, alumnosDe
         `regla.${reglas.column('hora_fin')} AS "horaFin", ` +
         `regla.${reglas.column('intervalo')} AS intervalo, ` +
         `regla.${reglas.column('repeticiones')} AS repeticiones, ` +
-        `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text ` +
-        `FROM ${cancelaciones.table} AS cancelacion ` +
-        `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')}) AS cancelaciones ` +
+        // las fechas a las que el alumno falta en la otra clase quedan libres para esta
+        `${sqlFechasLibresDelAlumno} AS cancelaciones ` +
         `FROM ${participantes.table} AS participante ` +
         `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
         `JOIN ${reglas.table} AS regla ON ${reglas.joinFk('clase', 'regla', 'clase')} ` +

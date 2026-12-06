@@ -71,10 +71,17 @@ export async function cerrarSiQuedaVacia(db: Db, clase: string, cierre: CierreSi
     return true;
 }
 
-async function avisar(db: Db, destinatarios: readonly string[], clase: string, alumno: string, motivo: MotivoAvisoClase): Promise<void> {
+/** Un aviso para cada destinatario (sin repetir). Las fechas van solo en los de ausencia y de
+    repetición sin alumnos (fechasSegunMotivo). */
+export async function avisar(
+    db: Db, destinatarios: readonly string[], clase: string, alumno: string, motivo: MotivoAvisoClase,
+    fechas: {desde: string; hasta: string} | null = null,
+): Promise<void> {
     for (const usuario of new Set(destinatarios)) {
-        // la fila la valida el SSOT: tipos y motivo
-        const aviso = await prepareEntityWrite(avisoEntity, {usuario, clase, alumno, motivo}, 'create');
+        // la fila la valida el SSOT: tipos, motivo y fechasSegunMotivo
+        const aviso = await prepareEntityWrite(avisoEntity, {
+            usuario, clase, alumno, motivo, desde: fechas?.desde ?? null, hasta: fechas?.hasta ?? null,
+        }, 'create');
         await insertPreparedRow(db, avisoEntity, aviso);
     }
 }

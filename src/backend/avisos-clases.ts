@@ -34,13 +34,14 @@ export function registerAvisosClasesApi(app: Express, pool: Pick<Pool, 'query'>,
     router.use(express.json({limit: '8kb'}));
 
     router.get('/', async (_req, res) => {
-        const columna = (campo: 'id' | 'usuario' | 'alumno' | 'motivo' | 'creado' | 'visto') => `aviso.${avisos.column(campo)}`;
+        const columna = (campo: 'id' | 'usuario' | 'alumno' | 'motivo' | 'desde' | 'hasta' | 'creado' | 'visto') => `aviso.${avisos.column(campo)}`;
         const {rows} = await pool.query<AvisoClase>(
             `SELECT ${columna('id')} AS id, ${columna('motivo')} AS motivo, clase.${clases.column('id')} AS clase, ` +
             `clase.${clases.column('materia')} AS materia, clase.${clases.column('estado')} AS "estadoClase", ` +
             `profe.${usuarios.column('nombre')} AS "docenteNombre", profe.${usuarios.column('apellido')} AS "docenteApellido", ` +
             `quien.${usuarios.column('usuario')} AS "alumnoUsuario", quien.${usuarios.column('nombre')} AS "alumnoNombre", ` +
-            `quien.${usuarios.column('apellido')} AS "alumnoApellido", ${columna('alumno')} = ${columna('usuario')} AS "paraMi" ` +
+            `quien.${usuarios.column('apellido')} AS "alumnoApellido", ${columna('alumno')} = ${columna('usuario')} AS "paraMi", ` +
+            `${columna('desde')}::text AS desde, ${columna('hasta')}::text AS hasta ` +
             `FROM ${avisos.table} AS aviso ` +
             `JOIN ${clases.table} AS clase ON ${avisos.joinFk('clase', 'aviso', 'clase')} ` +
             `JOIN ${dictados.table} AS dictado ON ${clases.joinFk('dictado', 'clase', 'dictado')} ` +

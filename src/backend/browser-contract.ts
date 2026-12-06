@@ -101,6 +101,8 @@ export type DocenteClaseParticipante = {
     estado: 'aceptado' | 'pendiente';
 };
 export type DocenteClaseCancelacion = {fecha: string; motivo: string};
+// un alumno que va a faltar a una fecha (de hoy en adelante); la clase sigue para los demás
+export type DocenteClaseAusencia = {fecha: string; alumno: string; nombre: string; apellido: string; motivo: string | null};
 export type DocenteClaseHorario = {
     fechaInicio: string;
     horaInicio: string;
@@ -108,6 +110,7 @@ export type DocenteClaseHorario = {
     intervalo: number;
     repeticiones: number | null;
     cancelaciones: DocenteClaseCancelacion[];
+    ausencias: DocenteClaseAusencia[];
 };
 export type DocenteClase = {
     id: string;
@@ -151,13 +154,16 @@ export type InvitacionesClaseResponse = {invitaciones: InvitacionClase[]};
 export type RespuestaInvitacionClase = 'aceptado' | 'rechazado';
 export type RespuestaInvitacionClaseRequest = {estado: RespuestaInvitacionClase};
 
-/* Las solicitudes de clase del alumno (/api/alumnos/clases): las pendientes en que está aceptado.
-   Cualquiera de sus participantes se puede bajar; nadie la retira para todos. */
+/* Las clases del alumno (/api/alumnos/clases): las solicitudes pendientes y las clases aceptadas en
+   que está aceptado. De una solicitud cualquiera de sus participantes se puede bajar; nadie la retira
+   para todos. A las repeticiones de una clase aceptada puede faltar (/:clase/ausencias). */
 export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
 export type AlumnoClaseCompanero = {usuario: string; nombre: string; apellido: string; estado: 'aceptado' | 'pendiente'};
-export type AlumnoClaseHorario = Omit<DocenteClaseHorario, 'cancelaciones'>;
+// cancelaciones: las fechas que no se dan; ausencias: las fechas a las que falta el alumno
+export type AlumnoClaseHorario = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {cancelaciones: string[]; ausencias: string[]};
 export type AlumnoClase = {
     id: string;
+    estado: 'pendiente' | 'aceptada';
     materia: string;
     docenteUsuario: string;
     docenteNombre: string;
@@ -169,10 +175,15 @@ export type AlumnoClase = {
     companeros: AlumnoClaseCompanero[];
 };
 export type AlumnoClasesResponse = {clases: AlumnoClase[]};
+// faltar a las repeticiones entre desde y hasta (incluidas)
+export type AusenciaRequest = {desde: string; hasta: string; motivo?: string | null};
+// las fechas nuevas a las que falta, y las que se cancelaron porque nadie más iba
+export type AusenciaResponse = {fechas: string[]; canceladas: string[]};
 
-/* Avisos de clases en la campanita (/api/clases/avisos), para alumnos y docentes: un alumno dejó
-   una clase. motivo baja: se bajó él; choque: se aceptó otra clase suya en ese horario.
-   paraMi: el alumno que salió es quien recibe el aviso. estadoClase: cómo quedó la clase. */
+/* Avisos de clases en la campanita (/api/clases/avisos), para alumnos y docentes. motivo baja: el
+   alumno se bajó; choque: salió porque se aceptó otra clase suya en ese horario; ausencia: va a
+   faltar entre desde y hasta; sin_alumnos: nadie va a ir el día desde (= hasta) y esa repetición se
+   canceló. paraMi: el alumno del aviso es quien lo recibe. estadoClase: cómo quedó la clase. */
 export type MotivoAvisoClase = (typeof appTypeDefs)['motivoAviso']['values'][number];
 export type AvisoClase = {
     id: string;
@@ -186,6 +197,8 @@ export type AvisoClase = {
     alumnoNombre: string;
     alumnoApellido: string;
     paraMi: boolean;
+    desde: string | null;
+    hasta: string | null;
 };
 export type AvisosClaseResponse = {avisos: AvisoClase[]};
 export type AvisosClaseVistosRequest = {ids: string[]};

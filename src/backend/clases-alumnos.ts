@@ -1,15 +1,19 @@
-/* Las solicitudes de clase del alumno: las ve con sus compañeros y se puede bajar. Nadie retira la
-   clase para todos, ni quien la pidió: cada uno se baja solo, y si no queda nadie la solicitud
-   queda retirada (system.ts, participante). Un invitado que no respondió no se baja: rechaza la
-   invitación. */
+/* Las clases del alumno: sus solicitudes pendientes y sus clases aceptadas, con sus compañeros.
+   De una solicitud se puede bajar: nadie la retira para todos, ni quien la pidió; cada uno se baja
+   solo, y si no queda nadie la solicitud queda retirada (system.ts, participante). Un invitado que
+   no respondió no se baja: rechaza la invitación. A las repeticiones de una clase aceptada puede
+   faltar (ausencias.ts). */
 
 import express, {type Express} from 'express';
+import {Temporal} from '@js-temporal/polyfill';
 import type {Pool} from 'pg';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {bloquearAlumnos, estadosActivos, sacarDeSolicitud} from './participaciones.js';
-import type {AlumnoClase, AlumnoClaseCompanero, AlumnoClaseHorario, AlumnoClasesResponse} from './browser-contract.js';
+import {borrarAusencia, crearAusencias, leerAusencia} from './ausencias.js';
+import {appTypeBehaviours} from './value-types.js';
+import type {AlumnoClase, AlumnoClaseCompanero, AlumnoClaseHorario, AlumnoClasesResponse, AusenciaResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
 
 type ClaseRow = Omit<AlumnoClase, 'horarios' | 'companeros'>;
@@ -21,6 +25,8 @@ const dictados = entitySql('dictados');
 const clases = entitySql('clases');
 const participantes = entitySql('participantes');
 const reglas = entitySql('reglas_horarias');
+const cancelaciones = entitySql('cancelaciones');
+const ausencias = entitySql('ausencias');
 
 function leerClase(value: unknown): string {
     if (typeof value !== 'string' || !value || value.trim() !== value || value.length > 100) {
@@ -29,9 +35,10 @@ function leerClase(value: unknown): string {
     return value;
 }
 
-async function listarSolicitudes(db: Pick<Pool, 'query'>, alumno: string): Promise<AlumnoClase[]> {
+async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<AlumnoClase[]> {
     const {rows: filas} = await db.query<ClaseRow>(
-        `SELECT clase.${clases.column('id')} AS id, clase.${clases.column('materia')} AS materia, ` +
+        `SELECT clase.${clases.column('id')} AS id, clase.${clases.column('estado')} AS estado, ` +
+        `clase.${clases.column('materia')} AS materia, ` +
         `usuario.${usuarios.column('usuario')} AS "docenteUsuario", ` +
         `usuario.${usuarios.column('nombre')} AS "docenteNombre", ` +
         `usuario.${usuarios.column('apellido')} AS "docenteApellido", ` +
@@ -43,7 +50,7 @@ async function listarSolicitudes(db: Pick<Pool, 'query'>, alumno: string): Promi
         `JOIN ${usuarios.table} AS usuario ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
         `WHERE participante.${participantes.column('alumno')} = $1 ` +
         `AND participante.${participantes.column('estado')} = 'aceptado' ` +
-        `AND clase.${clases.column('estado')} = 'pendiente' ` +
+        `AND clase.${clases.column('estado')} IN ('pendiente', 'aceptada') ` +
         `ORDER BY clase.${clases.column('materia')}, clase.${clases.column('id')}`,
         [alumno],
     );
@@ -51,12 +58,17 @@ async function listarSolicitudes(db: Pick<Pool, 'query'>, alumno: string): Promi
     const ids = filas.map(fila => fila.id);
     const [filasHorarios, filasCompaneros] = await Promise.all([
         db.query<AlumnoClaseHorario & {clase: string}>(
-            `SELECT ${reglas.column('clase')} AS clase, ${reglas.column('fecha_inicio')}::text AS "fechaInicio", ` +
-            `${reglas.column('hora_inicio')}::text AS "horaInicio", ${reglas.column('hora_fin')}::text AS "horaFin", ` +
-            `${reglas.column('intervalo')} AS intervalo, ${reglas.column('repeticiones')} AS repeticiones ` +
-            `FROM ${reglas.table} WHERE ${reglas.column('clase')} = ANY($1::text[]) ` +
-            `ORDER BY ${reglas.column('fecha_inicio')}, ${reglas.column('hora_inicio')}`,
-            [ids],
+            `SELECT regla.${reglas.column('clase')} AS clase, regla.${reglas.column('fecha_inicio')}::text AS "fechaInicio", ` +
+            `regla.${reglas.column('hora_inicio')}::text AS "horaInicio", regla.${reglas.column('hora_fin')}::text AS "horaFin", ` +
+            `regla.${reglas.column('intervalo')} AS intervalo, regla.${reglas.column('repeticiones')} AS repeticiones, ` +
+            `ARRAY(SELECT cancelacion.${cancelaciones.column('fecha')}::text FROM ${cancelaciones.table} AS cancelacion ` +
+            `WHERE ${cancelaciones.joinFk('regla', 'cancelacion', 'regla')} ORDER BY 1) AS cancelaciones, ` +
+            `ARRAY(SELECT ausencia.${ausencias.column('fecha')}::text FROM ${ausencias.table} AS ausencia ` +
+            `WHERE ${ausencias.joinFk('regla', 'ausencia', 'regla')} AND ausencia.${ausencias.column('alumno')} = $2 ` +
+            `ORDER BY 1) AS ausencias ` +
+            `FROM ${reglas.table} AS regla WHERE regla.${reglas.column('clase')} = ANY($1::text[]) ` +
+            `ORDER BY regla.${reglas.column('fecha_inicio')}, regla.${reglas.column('hora_inicio')}`,
+            [ids, alumno],
         ),
         db.query<AlumnoClaseCompanero & {clase: string}>(
             `SELECT participante.${participantes.column('clase')} AS clase, ` +
@@ -95,7 +107,7 @@ export function registerAlumnoClassesApi(
     router.use(express.json({limit: '8kb'}));
 
     router.get('/', async (_req, res) => {
-        res.json({clases: await listarSolicitudes(pool, principal(res).id)} satisfies AlumnoClasesResponse);
+        res.json({clases: await listarClases(pool, principal(res).id)} satisfies AlumnoClasesResponse);
     });
 
     // bajarse de una solicitud: solo el alumno mismo, y solo mientras está pendiente
@@ -136,6 +148,45 @@ export function registerAlumnoClassesApi(
         publish('participantes');
         publish('clases');
         publish('avisos');
+        res.sendStatus(204);
+    });
+
+    async function enTransaccion<T>(trabajo: (db: Pick<Pool, 'query'>) => Promise<T>): Promise<T> {
+        const client = await pool.connect();
+        let transactionStarted = false;
+        try {
+            await client.query('BEGIN');
+            transactionStarted = true;
+            const resultado = await trabajo(client);
+            await client.query('COMMIT');
+            transactionStarted = false;
+            return resultado;
+        } catch (error) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    // faltar a las repeticiones de una clase aceptada entre dos fechas
+    router.post('/:clase/ausencias', async (req, res) => {
+        const clase = leerClase(req.params['clase']);
+        const pedido = leerAusencia(req.body);
+        const creadas = await enTransaccion(db => crearAusencias(db, clase, principal(res).id, pedido));
+        publish('ausencias');
+        publish('avisos');
+        if (creadas.canceladas.length) publish('cancelaciones');
+        res.status(201).json(creadas satisfies AusenciaResponse);
+    });
+
+    // volver a una fecha a la que iba a faltar
+    router.delete('/:clase/ausencias/:fecha', async (req, res) => {
+        const clase = leerClase(req.params['clase']);
+        const fecha = req.params['fecha'];
+        if (!appTypeBehaviours.fecha.check(fecha)) throw new ApiFailure(400, 'La fecha es inválida.');
+        await enTransaccion(db => borrarAusencia(db, clase, principal(res).id, Temporal.PlainDate.from(fecha)));
+        publish('ausencias');
         res.sendStatus(204);
     });
 

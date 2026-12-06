@@ -1,4 +1,4 @@
-import type {AlumnoClasesResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
+import type {AlumnoClasesResponse, AusenciaRequest, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
@@ -266,7 +266,15 @@ function esDocenteClase(value: unknown): value is DocenteClase {
             horario.cancelaciones.every((cancelacion: unknown) =>
                 typeof cancelacion === 'object' && cancelacion !== null &&
                 'fecha' in cancelacion && typeof cancelacion.fecha === 'string' &&
-                'motivo' in cancelacion && typeof cancelacion.motivo === 'string'));
+                'motivo' in cancelacion && typeof cancelacion.motivo === 'string') &&
+            'ausencias' in horario && Array.isArray(horario.ausencias) &&
+            horario.ausencias.every((ausencia: unknown) =>
+                typeof ausencia === 'object' && ausencia !== null &&
+                'fecha' in ausencia && typeof ausencia.fecha === 'string' &&
+                'alumno' in ausencia && typeof ausencia.alumno === 'string' &&
+                'nombre' in ausencia && typeof ausencia.nombre === 'string' &&
+                'apellido' in ausencia && typeof ausencia.apellido === 'string' &&
+                'motivo' in ausencia && (ausencia.motivo === null || typeof ausencia.motivo === 'string')));
 }
 export async function obtenerClasesDocente(): Promise<DocenteClase[]> {
     const response: unknown = await (await request('/api/docentes/clases')).json();
@@ -432,4 +440,11 @@ export async function listarAvisosClase(): Promise<AvisosClaseResponse> {
 }
 export async function marcarAvisosClaseVistos(ids: string[]): Promise<void> {
     await request('/api/clases/avisos/vistos', 'POST', {ids} satisfies AvisosClaseVistosRequest);
+}
+// faltar a las repeticiones de una clase aceptada entre dos fechas, o volver a una
+export async function faltarAClase(clase: string, ausencia: AusenciaRequest): Promise<AusenciaResponse> {
+    return (await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/ausencias`, 'POST', ausencia)).json() as Promise<AusenciaResponse>;
+}
+export async function volverAClase(clase: string, fecha: string): Promise<void> {
+    await request(`/api/alumnos/clases/${encodeURIComponent(clase)}/ausencias/${encodeURIComponent(fecha)}`, 'DELETE');
 }

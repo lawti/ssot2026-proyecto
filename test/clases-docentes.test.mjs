@@ -25,8 +25,17 @@ async function startApi(t, queryHandler, connect = async () => { throw new Error
     return {base, headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'}};
 }
 
-test('teacher class listing joins active participants, recurring schedules, and cancellations', async t => {
+test('teacher class listing joins active participants, recurring schedules, cancellations, and absences', async t => {
     const base = await startApi(t, async (sql, values) => {
+        if (sql.includes('FROM "ssot"."ausencias"')) {
+            // solo las de hoy en adelante, con el nombre del alumno
+            assert.match(sql, /ausencia\."fecha" >= \$2/);
+            assert.deepEqual(values[0], ['c1']);
+            return {rows: [
+                {clase: 'c1', fechaInicio: '2026-03-02', horaInicio: '18:00:00', fecha: '2026-03-30', alumno: 'a1', nombre: 'Ana', apellido: 'Pérez', motivo: 'Viaje'},
+                {clase: 'c1', fechaInicio: '2026-03-02', horaInicio: '18:00:00', fecha: '2026-03-30', alumno: 'a2', nombre: 'Juan', apellido: 'Sosa', motivo: null},
+            ]};
+        }
         if (sql.includes('FROM "ssot"."clases"')) {
             assert.match(sql, /"docente" = \$1 AND "estado" = \$2/);
             assert.deepEqual(values, ['docente-1', 'aceptada']);
@@ -53,6 +62,10 @@ test('teacher class listing joins active participants, recurring schedules, and 
             horarios: [{
                 fechaInicio: '2026-03-02', horaInicio: '18:00:00', horaFin: '19:30:00',
                 intervalo: 2, repeticiones: 3, cancelaciones: [{fecha: '2026-03-16', motivo: 'Feriado'}],
+                ausencias: [
+                    {fecha: '2026-03-30', alumno: 'a1', nombre: 'Ana', apellido: 'Pérez', motivo: 'Viaje'},
+                    {fecha: '2026-03-30', alumno: 'a2', nombre: 'Juan', apellido: 'Sosa', motivo: null},
+                ],
             }],
         }],
     });

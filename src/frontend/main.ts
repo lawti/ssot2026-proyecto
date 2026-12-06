@@ -55,7 +55,7 @@ const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: H
     docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
     amigos: {label: 'Amigos', crear: crearAmistades},
     invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
-    solicitudes: {label: 'Mis solicitudes de clase', crear: crearClasesAlumno},
+    clases: {label: 'Mis clases', crear: crearClasesAlumno},
 };
 let esAlumno = false;
 function mostrarVistaAlumno(name: string): void {
