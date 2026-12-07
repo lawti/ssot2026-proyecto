@@ -114,6 +114,7 @@ export type DocenteClaseHorario = {
 };
 export type DocenteClase = {
     id: string;
+    estado?: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | 'cerrada' | 'retirada';
     materia: string;
     presencial: boolean;
     ubicacion: string | null;
@@ -163,13 +164,14 @@ export type AlumnoClaseCompanero = {usuario: string; nombre: string; apellido: s
 export type AlumnoClaseHorario = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {cancelaciones: string[]; ausencias: string[]};
 export type AlumnoClase = {
     id: string;
-    estado: 'pendiente' | 'aceptada';
+    estado: 'pendiente' | 'aceptada' | 'cancelada' | 'cerrada';
     materia: string;
     docenteUsuario: string;
     docenteNombre: string;
     docenteApellido: string;
     presencial: boolean;
     ubicacion: string | null;
+    motivoCancelacion: string | null;
     horarios: AlumnoClaseHorario[];
     // los demás alumnos que siguen en la clase: aceptados e invitados que todavía no respondieron
     companeros: AlumnoClaseCompanero[];
