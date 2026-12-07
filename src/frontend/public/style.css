@@ -274,6 +274,7 @@ td input[type=checkbox] { width: auto; height: auto; }
 .icon-action svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .action-label { display: none; }
 .save-action .action-label { display: inline; }
+.view-requesters .action-label { display: inline; }
 .row-actions { white-space: nowrap; }
 
 #status:empty { display: none; }
@@ -328,6 +329,13 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .notification-dialog { width: min(600px, calc(100% - 32px)); }
 .notification-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .notification-item > span { text-align: left; }
+.solicitantes-dialog { width: min(480px, calc(100% - 32px)); }
+.solicitantes-dialog .dialog-header h2 { margin: 0; }
+.solicitantes-materia { font-style: italic; font-weight: 400; }
+.solicitantes-list { max-height: min(55vh, 480px); overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.solicitantes-list > li { padding: 10px 0; }
+.solicitantes-list > li + li { border-top: 1px solid var(--divider); }
+.solicitantes-dialog [role=status]:empty { display: none; }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }

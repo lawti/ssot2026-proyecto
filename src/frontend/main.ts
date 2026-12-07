@@ -22,6 +22,7 @@ import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
 import {crearMisDatos} from './mis-datos.js';
 import {iniciarMensajesTemporales} from './mensajes-temporales.js';
 import {notificacionesAdministrador} from './notificaciones-admin.js';
+import {mostrarSolicitantesSolicitud} from './solicitantes-solicitud.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -547,6 +548,16 @@ async function show(name: EntityName): Promise<void> {
                 const current = entityPage(await load(name, query), query).rows[0];
                 reviewRow(entity, original.row, editor.read(), current);
             })));
+            if (entity.name === 'solicitudes') {
+                const id = row['id'];
+                const materia = row['materia'];
+                if (typeof id !== 'string' || typeof materia !== 'string') {
+                    throw new Error('El servidor devolvió una solicitud de materia inválida.');
+                }
+                const viewRequesters = actionButton('Ver solicitantes', 'review',
+                    () => { void mostrarSolicitantesSolicitud(id, materia); }, 'view-requesters');
+                actions.append(viewRequesters);
+            }
         });
         for (const row of table.rows) {
             const pinned = [...row.cells].find(cell => cell.dataset['column'] === pinnedColumn);

@@ -1,5 +1,5 @@
-/* Las solicitudes de materias nuevas del docente (src/backend/solicitudes-materias.ts), solo para
-   docentes. La base es un mock: cada test responde las consultas que espera. */
+/* Solicitudes de materias (src/backend/solicitudes-materias.ts); la base es un mock: cada test
+   responde las consultas que espera. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
@@ -9,6 +9,7 @@ import {registerSolicitudesMateriasApi} from '../dist/backend/solicitudes-materi
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'alumno-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
 const docente = {id: 'docente-id', usuario: 'pia', rol: 'docente', version_sesion: 'version-2'};
+const administrador = {id: 'admin-id', usuario: 'admin', rol: 'administrador', version_sesion: 'version-3'};
 
 async function start(t, query, connect, identity = user, publish = () => {}) {
     const app = express();
@@ -60,6 +61,36 @@ test('alumnos cannot use subject requests', async t => {
     assert.equal(decisiones.status, 403);
     assert.deepEqual(await decisiones.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 5);
+});
+
+test('only admins can list active teachers attached to a subject request', async t => {
+    const calls = [];
+    const queryFor = identity => async (sql, values) => {
+        calls.push({sql, values});
+        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
+            return {rows: [identity], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."solicitantes" AS solicitante')) {
+            return {rows: [{nombre: 'Ada', apellido: 'Lovelace', usuario: 'ada'}], rowCount: 1};
+        }
+        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
+    };
+
+    const docenteApi = await start(t, queryFor(docente), undefined, docente);
+    const denegada = await docenteApi.request('/api/admin/solicitudes/solicitud-1/solicitantes');
+    assert.equal(denegada.status, 403);
+
+    const adminApi = await start(t, queryFor(administrador), undefined, administrador);
+    const response = await adminApi.request('/api/admin/solicitudes/solicitud-1/solicitantes');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+        solicitantes: [{nombre: 'Ada', apellido: 'Lovelace', usuario: 'ada'}],
+    });
+    const query = calls.at(-1);
+    assert.deepEqual(query.values, ['solicitud-1']);
+    assert.match(query.sql, /solicitante\."estado" = 'activo'/);
+    assert.match(query.sql, /JOIN "ssot"\."docentes" AS docente/);
+    assert.match(query.sql, /JOIN "ssot"\."usuarios" AS usuario/);
 });
 
 test('docentes can read their open requests and approved requests not yet added to their subjects', async t => {

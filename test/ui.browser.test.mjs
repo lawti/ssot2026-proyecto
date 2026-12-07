@@ -10,6 +10,7 @@ import {registerEntityApi} from '../dist/backend/api.js';
 import {registerEntityEvents} from '../dist/backend/entity-events.js';
 import {registerRegistroApi} from '../dist/backend/registro.js';
 import {registerAmistadesApi} from '../dist/backend/amistades.js';
+import {registerSolicitudesMateriasApi} from '../dist/backend/solicitudes-materias.js';
 
 test('table navigation and spreadsheet work with the real API', {timeout: 90000}, async () => {
     await withTestDatabase(async ({pool}) => {
@@ -33,6 +34,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         registerAuthApi(app, pool, auth);
         registerRegistroApi(app, pool, auth);
         registerAmistadesApi(app, pool, auth);
+        registerSolicitudesMateriasApi(app, pool, auth, publish);
         registerEntityApi(app, pool, auth, publish);
         app.use('/assets', express.static('dist/frontend'));
         app.use(express.static('src/frontend/public'));
@@ -48,7 +50,12 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                     perfil: {disponibilidad: null, descripcion: null, direccion: null},
                 }),
             });
-            assert.equal(teacherRegistration.status, 201, await teacherRegistration.text());
+            const teacherSession = await teacherRegistration.json();
+            assert.equal(teacherRegistration.status, 201, JSON.stringify(teacherSession));
+            await pool.query(
+                "INSERT INTO ssot.solicitantes (solicitud, docente, estado) VALUES ('ui-approval', $1, 'activo')",
+                [teacherSession.user.id],
+            );
             const studentRegistration = await fetch(`http://127.0.0.1:${server.address().port}/api/registro`, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
@@ -146,6 +153,17 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
                 await evaluate("document.querySelector('#notifications-dialog .admin-notification-more').click()");
                 await until(() => evaluate("return !document.querySelector('#notifications-dialog').open && document.querySelector('.sheet-heading h2')?.textContent === 'Solicitudes de materia'"));
+                assert.equal(await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));
+                    return row?.querySelector('.row-actions')?.lastElementChild.classList.contains('view-requesters') === true`), true);
+                await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));
+                    row.querySelector('.view-requesters').click()`);
+                await until(() => evaluate("return document.querySelector('.solicitantes-dialog')?.textContent.includes('Docente Browser (browser-docente)')"));
+                    assert.equal(await evaluate("return document.querySelector('.solicitantes-dialog h2').textContent"), 'Docentes que solicitan:Astronomía de prueba');
+                    assert.equal(await evaluate("return getComputedStyle(document.querySelector('.solicitantes-materia')).fontWeight"), '400');
+                    assert.equal(await evaluate("return getComputedStyle(document.querySelector('.solicitantes-materia')).fontStyle"), 'italic');
+                assert.equal(await evaluate("return document.querySelector('.solicitantes-list li')?.textContent"), 'Docente Browser (browser-docente)');
+                await evaluate("document.querySelector('.solicitantes-dialog .close-btn').click()");
+                await until(() => evaluate("return !document.querySelector('.solicitantes-dialog')"));
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
                     const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
                     const nullable=createValueField(column,null), required=createValueField({...column,nullable:false});
