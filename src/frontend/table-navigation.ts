@@ -1,14 +1,17 @@
 import {element} from './dom.js';
 import {observeSheetLayout} from './sheet-layout.js';
 
-export function createTableNavigation(select: (name: string) => void) {
+export function createTableNavigation(select: (name: string) => void, notificationsButton: HTMLButtonElement) {
     const toggle = document.querySelector<HTMLButtonElement>('#open-tables')!;
     const panel = document.querySelector<HTMLDialogElement>('#tables-panel')!;
     const search = document.querySelector<HTMLInputElement>('#table-search')!;
     const list = document.querySelector<HTMLElement>('#table-list')!;
     const workspace = document.querySelector<HTMLElement>('#workspace')!;
     const title = document.querySelector<HTMLElement>('#tables-title')!;
+    const header = panel.querySelector<HTMLElement>('.dialog-header')!;
     const close = document.querySelector<HTMLButtonElement>('#close-tables')!;
+    const notificationsParent = notificationsButton.parentElement!;
+    const notificationsNextSibling = notificationsButton.nextSibling;
     let fixedNavigation = false;
     const {schedule: layout, setHidden} = observeSheetLayout(panel, toggle, () => fixedNavigation);
     toggle.onclick = () => {
@@ -48,6 +51,8 @@ export function createTableNavigation(select: (name: string) => void) {
         catalog(entries: readonly {name: string; label: string}[]) {
             fixedNavigation = true;
             toggle.hidden = true;
+            notificationsButton.hidden = entries.length === 0;
+            header.insertBefore(notificationsButton, close);
             panel.hidden = entries.length === 0;
             close.hidden = true;
             toggle.setAttribute('aria-label', 'Abrir planillas');
@@ -66,6 +71,7 @@ export function createTableNavigation(select: (name: string) => void) {
         // las pantallas de un rol (alumno, docente), con el título de su menú
         sections(titulo: string, entries: readonly {name: string; label: string}[], select: (name: string) => void) {
             fixedNavigation = false;
+            notificationsParent.insertBefore(notificationsButton, notificationsNextSibling);
             toggle.hidden = entries.length === 0;
             panel.hidden = entries.length === 0;
             close.hidden = false;

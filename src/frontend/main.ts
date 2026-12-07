@@ -21,6 +21,7 @@ import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitac
 import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
 import {crearMisDatos} from './mis-datos.js';
 import {iniciarMensajesTemporales} from './mensajes-temporales.js';
+import {notificacionesAdministrador} from './notificaciones-admin.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -77,7 +78,7 @@ const navigation = createTableNavigation(name => {
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
-});
+}, notificationsButton);
 
 async function run(work: () => Promise<void>): Promise<void> {
     workspace.disabled = true;
@@ -635,8 +636,14 @@ initializeAuthentication(user => {
         if (!isAuthenticated()) return;
         labels = Object.fromEntries(catalog.map(entity => [entity.name, entity.label]));
         navigation.catalog(catalog);
+        campanita.usar(notificacionesAdministrador(campanita));
         if (catalog[0]) await selectTab(catalog[0].name);
         else content.textContent = 'No hay planillas disponibles.';
-        stopWatching = watchEntities(name => { cache.invalidate(name); invalidateView(name); });
+        stopWatching = watchEntities(name => {
+            cache.invalidate(name);
+            invalidateView(name);
+            if ((name === null || name === 'solicitudes') && !notificationsButton.hidden) actualizarNotificaciones();
+        });
+        actualizarNotificaciones();
     });
 });

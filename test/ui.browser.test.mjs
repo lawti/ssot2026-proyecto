@@ -19,6 +19,13 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true)");
         await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) VALUES ('E001', 'Estudiante')");
         await pool.query("INSERT INTO ssot.enrolamientos (legajo, cod_mat, cod_dep, año, cuatrimestre, nota, regularidad) VALUES ('E001', 'ALG', 'DC', 2026, '1C', 8, 'Regular')");
+        const creada = new Date().toISOString();
+        await pool.query(
+            "INSERT INTO ssot.solicitudes (id, materia, estado, creada, fecha_cierre) VALUES " +
+            "('ui-approval', 'Astronomía de prueba', 'abierta', $1, null), " +
+            "('ui-rejection', 'Robótica de prueba', 'abierta', $1, null)",
+            [creada],
+        );
         const app = express(), auth = createAuthentication(pool, 'browser-test-secret-with-at-least-32-bytes');
         const loginRequests = [];
         app.use('/api/auth/login', (req, _res, next) => { loginRequests.push(req.method); next(); });
@@ -111,9 +118,32 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return !document.querySelector('#recovery-form').hidden && document.querySelector('#recover-user').value === 'browser' && !document.querySelector('dialog[open]')"), true);
                 await evaluate("document.querySelector('#show-login').click(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
-                assert.equal(await evaluate("return document.querySelector('#notifications').hidden"), true);
+                assert.equal(await evaluate("return !document.querySelector('#notifications').hidden && document.querySelector('#notifications').parentElement === document.querySelector('#tables-panel .dialog-header')"), true);
                 assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal')"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('#login-form h3').length"), 0);
+                await until(() => evaluate("return document.querySelector('#notifications').classList.contains('has-notifications')"));
+                await evaluate("document.querySelector('#notifications').click()");
+                await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('Astronomía de prueba')"));
+                assert.deepEqual(await evaluate(`return [...document.querySelectorAll('.admin-notification-action')].map(button => ({
+                    text:button.textContent, className:button.className,
+                }))`), [
+                    {text: 'Aceptar', className: 'admin-notification-action accept'},
+                    {text: 'rechazar', className: 'admin-notification-action reject'},
+                    {text: 'Aceptar', className: 'admin-notification-action accept'},
+                    {text: 'rechazar', className: 'admin-notification-action reject'},
+                ]);
+                await evaluate("document.querySelector('.admin-notification-action.accept').click()");
+                await until(async () => (await pool.query("SELECT materia FROM ssot.materias WHERE materia = 'Astronomía de prueba'")).rowCount === 1);
+                await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('Robótica de prueba') && !document.querySelector('#notifications-dialog').textContent.includes('Astronomía de prueba')"));
+                assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
+                await evaluate("document.querySelector('.admin-notification-action.reject').click()");
+                await until(async () => {
+                    const {rows} = await pool.query("SELECT estado, fecha_cierre FROM ssot.solicitudes WHERE id = 'ui-rejection'");
+                    return rows[0]?.estado === 'rechazada' && rows[0]?.fecha_cierre !== null;
+                });
+                await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('No tienes notificaciones')"));
+                assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
+                await evaluate("document.querySelector('#notifications-dialog .close-btn').click()");
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
                     const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
                     const nullable=createValueField(column,null), required=createValueField({...column,nullable:false});

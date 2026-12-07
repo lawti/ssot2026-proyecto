@@ -309,6 +309,12 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .notification-name { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
 .notification-actions { display: flex; flex: none; gap: 4px; }
 .notification-action { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 6px; font-size: 1.2rem; }
+.admin-notification-actions { display: flex; flex: none; gap: 6px; }
+.admin-notification-action { min-height: 40px; padding: 6px 12px; }
+.admin-notification-action.accept { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
+.admin-notification-action.accept:hover { background: var(--accent); color: var(--on-accent); }
+.admin-notification-action.reject { color: var(--danger-text); background: var(--danger-soft); border-color: var(--danger-soft-border); }
+.admin-notification-action.reject:hover { background: var(--danger); color: var(--on-accent); }
 .notification-action.accept:hover, .notification-action.accept:focus-visible { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
 .notification-action.reject:hover, .notification-action.reject:focus-visible { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-soft-border); }
 .notification-action.block { color: var(--danger); border-color: var(--danger-soft-border); }
