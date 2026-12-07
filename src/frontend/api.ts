@@ -246,6 +246,8 @@ function esDocenteClase(value: unknown): value is DocenteClase {
         !('presencial' in value) || typeof value.presencial !== 'boolean' ||
         !('ubicacion' in value) || (typeof value.ubicacion !== 'string' && value.ubicacion !== null) ||
         !('motivoCancelacion' in value) || (typeof value.motivoCancelacion !== 'string' && value.motivoCancelacion !== null) ||
+        !('motivoCancelacion' in value) || (typeof value.motivoCancelacion !== 'string' && value.motivoCancelacion !== null) ||
+        ('estado' in value && !['pendiente', 'aceptada', 'rechazada', 'cancelada', 'cerrada', 'retirada'].includes(String(value.estado))) ||
         !('participantes' in value) || !Array.isArray(value.participantes) ||
         !('horarios' in value) || !Array.isArray(value.horarios)) return false;
     return value.participantes.every(participante =>
@@ -281,6 +283,14 @@ export async function obtenerClasesDocente(): Promise<DocenteClase[]> {
     if (typeof response !== 'object' || response === null || !('clases' in response) ||
         !Array.isArray(response.clases) || !response.clases.every(esDocenteClase)) {
         throw new Error('El servidor devolvió una lista de clases inválida.');
+    }
+    return response.clases;
+}
+export async function obtenerClasesFinalizadasDocente(): Promise<DocenteClase[]> {
+    const response: unknown = await (await request('/api/docentes/clases/finalizadas')).json();
+    if (typeof response !== 'object' || response === null || !('clases' in response) ||
+        !Array.isArray(response.clases) || !response.clases.every(esDocenteClase)) {
+        throw new Error('El servidor devolvió una lista de clases finalizadas inválida.');
     }
     return response.clases;
 }
