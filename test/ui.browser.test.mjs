@@ -112,6 +112,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('#show-login').click(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
                 assert.equal(await evaluate("return document.querySelector('#notifications').hidden"), true);
+                assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal')"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('#login-form h3').length"), 0);
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
                     const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
@@ -121,13 +122,12 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                         checkboxes:nullable.field.querySelectorAll('input[type=checkbox]').length,
                         optionalValid:nullable.input.checkValidity(),requiredValid:required.input.checkValidity(),falseValue:bool.read()};
                 })`), {value:null,none:'Ninguna',checkboxes:0,optionalValid:true,requiredValid:false,falseValue:false});
-                await evaluate("document.querySelector('#open-tables').click()");
-                assert.equal(await evaluate("return document.querySelector('#tables-panel').matches(':modal')"), true);
+                assert.equal(await evaluate("return document.querySelector('#workspace').classList.contains('docked')"), true);
                 await evaluate("const input=document.querySelector('#table-search'); input.value='planes'; input.dispatchEvent(new Event('input'))");
                 assert.deepEqual(await evaluate("return [...document.querySelectorAll('#table-list button')].filter(b=>!b.hidden).map(b=>b.textContent)"), ['Planes de Estudio']);
                 await until(() => evaluate("if (document.querySelector('#workspace').disabled) return false; document.querySelector('[data-entity=planes]').click(); return true;"));
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
-                assert.equal(await evaluate("return document.querySelector('#tables-panel').open"), false);
+                assert.equal(await evaluate("return document.querySelector('#tables-panel').open"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('tbody tr').length"), 10);
                 await evaluate(`document.querySelector('[aria-label^="Filtrar por columnas"]').click();
                     const input=document.querySelector('.column-filters [name=plan]');
@@ -209,20 +209,19 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                     const {data} = await send('Page.captureScreenshot');
                     await writeFile(process.env.UI_SCREENSHOT, Buffer.from(data, 'base64'));
                 }
-                await evaluate("document.querySelector('#open-tables').click()");
-                await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
-                await until(() => evaluate("return !document.querySelector('#tables-panel').open"));
                 await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
                 await until(() => evaluate("return document.querySelector('#workspace').classList.contains('docked')"));
-                assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && !document.querySelector('#tables-panel').matches(':modal')"), true);
+                assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal')"), true);
                 assert.equal(await evaluate("const scroll=document.querySelector('.table-scroll'); return scroll.scrollWidth <= scroll.clientWidth"), true);
                 assert.equal(await evaluate("return getComputedStyle(document.querySelector('tbody .row-actions .action-label')).display !== 'none'"), true);
                 await until(() => evaluate("return [...document.querySelectorAll('.scroll-cue')].every(button=>getComputedStyle(button).display === 'none')"));
-                // Long API labels must make docking depend on content, not just screen size.
-                await evaluate("document.querySelector('#table-list [data-entity=planes]').textContent='A very long table label '.repeat(20)");
-                await until(() => evaluate("return !document.querySelector('#workspace').classList.contains('docked')"));
                 await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
-                await until(() => evaluate("return !document.querySelector('#open-tables').hidden"));
+                await until(() => evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open"));
+                for (const [entity, label] of [['usuarios', 'Usuarios'], ['cancelaciones', 'Repeticiones canceladas']]) {
+                    await evaluate(`document.querySelector('[data-entity=${entity}]').click()`);
+                    await until(() => evaluate(`return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === '${label}'`));
+                    assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal') && document.querySelector('#workspace').classList.contains('docked')"), true);
+                }
                 // Wide populated sheets must scroll inside their viewport, never the page.
                 for (const [entity, label] of [['materias', 'Materias'], ['enrolamientos', 'Inscripciones']]) {
                     await evaluate(`document.querySelector('[data-entity=${entity}]').click()`);

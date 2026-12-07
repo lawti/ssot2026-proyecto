@@ -1,8 +1,7 @@
 import {updateScrollCues} from './sheet-scroll.js';
 
-// Fit actual content instead of choosing a screen-width breakpoint. El menú se fija al costado si la
-// planilla entra al lado, salvo que el usuario lo haya escondido (#65): el botón siempre lo alterna.
-export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonElement): {
+// Fit actual content instead of choosing a screen-width breakpoint.
+export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonElement, fixedNavigation: () => boolean): {
     schedule(): void; fitNow(): void; setHidden(hidden: boolean): void;
 } {
     let escondido = false;
@@ -21,11 +20,14 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
             observedTable = table;
         }
         if (workspace.hidden || panel.matches(':modal')) return;
-        toggle.hidden = panel.hidden;
+        const fixed = fixedNavigation();
+        toggle.hidden = fixed || panel.hidden;
         if (!table) {
-            workspace.classList.remove('docked');
-            if (panel.open) panel.close();
-            toggle.setAttribute('aria-expanded', 'false');
+            const docked = fixed && !panel.hidden;
+            workspace.classList.toggle('docked', docked);
+            if (docked && !panel.open) panel.show();
+            if (!docked && panel.open) panel.close();
+            toggle.setAttribute('aria-expanded', String(docked));
             return;
         }
         const panelStyle = panel.getAttribute('style');
@@ -37,7 +39,7 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
         table.style.width = 'max-content';
         content.classList.remove('roomy-actions');
         const gap = parseFloat(getComputedStyle(workspace).columnGap) || 0;
-        const docked = !escondido && panelWidth + table.getBoundingClientRect().width + gap <= workspace.clientWidth;
+        const docked = !panel.hidden && (fixed || (!escondido && panelWidth + table.getBoundingClientRect().width + gap <= workspace.clientWidth));
         workspace.classList.toggle('docked', docked);
         if (docked && !panel.open) panel.show();
         if (!docked && panel.open) panel.close();
@@ -64,5 +66,5 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
     panel.addEventListener('close', schedule);
     document.fonts.ready.then(schedule);
     const fitNow = () => { if (frame) cancelAnimationFrame(frame); fit(); };
-    return {schedule, fitNow, setHidden(hidden) { escondido = hidden; fitNow(); }};
+    return {schedule, fitNow, setHidden(hidden) { if (!fixedNavigation()) escondido = hidden; fitNow(); }};
 }
