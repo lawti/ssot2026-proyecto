@@ -3,25 +3,20 @@
    aceptada se puede faltar, una fecha o un rango, y volver a una fecha. Las reglas las aplica el
    servidor (clases-alumnos.ts, participaciones.ts y ausencias.ts). */
 
-import type {AlumnoClase, AlumnoClaseHorario, AvisoClase, EstadoClase} from '../backend/browser-contract.js';
+import type {AlumnoClase, AvisoClase, EstadoClase} from '../backend/browser-contract.js';
 import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, marcarAvisosClaseVistos, obtenerDuracionClaseConfig, volverAClase} from './api.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
+import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
 const nombre = (persona: {nombre: string; apellido: string}): string => `${persona.nombre} ${persona.apellido}`;
-const DIA_MS = 86_400_000;
 
 const formatoFecha = new Intl.DateTimeFormat('es-AR', {dateStyle: 'full', timeZone: 'UTC'});
 const formatoFechaCorta = new Intl.DateTimeFormat('es-AR', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
 const fechaLarga = (fecha: string): string => formatoFecha.format(new Date(`${fecha}T00:00:00.000Z`));
 const fechaCorta = (fecha: string): string => formatoFechaCorta.format(new Date(`${fecha}T00:00:00.000Z`));
-// hoy como YYYY-MM-DD, en la fecha local de quien usa la página
-function hoy(): string {
-    const ahora = new Date();
-    return new Date(Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate())).toISOString().slice(0, 10);
-}
 
 function resumenHorarios(clase: AlumnoClase): string {
     return clase.horarios.map(horario => {
@@ -38,18 +33,6 @@ function resumenCompaneros(clase: AlumnoClase): string {
         `${nombre(companero)}${companero.estado === 'pendiente' ? ' (invitado, sin responder)' : ''}`).join(', ')}.`;
 }
 
-// las próximas fechas de un horario, desde hoy
-function proximasFechas(horario: AlumnoClaseHorario, desde: string, cantidad: number): string[] {
-    const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
-    const paso = horario.intervalo * 7 * DIA_MS;
-    let indice = Math.max(0, Math.ceil((Date.parse(`${desde}T00:00:00Z`) - inicio) / paso));
-    const fechas: string[] = [];
-    while (fechas.length < cantidad && (horario.repeticiones === null || indice < horario.repeticiones)) {
-        fechas.push(new Date(inicio + indice * paso).toISOString().slice(0, 10));
-        indice++;
-    }
-    return fechas;
-}
 
 export function crearClasesAlumno(container: HTMLElement): void {
     const status = element('p');
@@ -93,15 +76,16 @@ export function crearClasesAlumno(container: HTMLElement): void {
         fila.append(...datosDeClase(clase));
 
         const desde = hoy();
-        const siguiente = clase.horarios
-            .flatMap(horario => proximasFechas(horario, desde, 1)
-                .filter(fecha => !horario.cancelaciones.includes(fecha)))
-            .sort()[0];
-        if (siguiente) fila.append(element('p', `Próxima clase: ${fechaLarga(siguiente)}, ${clase.horarios.find(horario => proximasFechas(horario, desde, 1)[0] === siguiente)?.horaInicio.slice(0, 5) ?? ''}`));
+        // la próxima a la que va: sin las canceladas ni a las que falta, en cualquiera de sus horarios
+        const [siguiente] = clase.horarios.flatMap(horario => {
+            const fecha = proximaFecha(horario, desde, new Set([...horario.cancelaciones, ...horario.ausencias]));
+            return fecha ? [{fecha, hora: horario.horaInicio.slice(0, 5)}] : [];
+        }).sort((a, b) => `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`));
+        if (siguiente) fila.append(element('p', `Próxima clase: ${fechaLarga(siguiente.fecha)}, ${siguiente.hora}`));
 
         // las próximas fechas: si va, si falta (con la opción de volver) o si se canceló
         const fechas = element('ul');
-        const limite = new Date(Date.parse(`${desde}T00:00:00Z`) + semanasVisibles * 7 * DIA_MS).toISOString().slice(0, 10);
+        const limite = sumarDias(desde, semanasVisibles * 7);
         for (const horario of clase.horarios) {
             for (const fecha of proximasFechas(horario, desde, 100).filter(fecha => fecha <= limite)) {
                 const item = element('li');
@@ -138,7 +122,7 @@ export function crearClasesAlumno(container: HTMLElement): void {
         dialog.className = 'fecha-calendario-dialog';
         dialog.append(element('h2', `Faltar a ${clase.materia}`));
         const desde = hoy();
-        const limite = new Date(Date.parse(`${desde}T00:00:00Z`) + semanasVisibles * 7 * DIA_MS).toISOString().slice(0, 10);
+        const limite = sumarDias(desde, semanasVisibles * 7);
         const fechas = [...new Set(clase.horarios.flatMap(horario =>
             proximasFechas(horario, desde, 100)
                 .filter(fecha => fecha <= limite && !horario.cancelaciones.includes(fecha) && !horario.ausencias.includes(fecha)),
@@ -177,12 +161,12 @@ export function crearClasesAlumno(container: HTMLElement): void {
             aceptadas.replaceChildren(...(deEstado('aceptada').length ? deEstado('aceptada').map(crearAceptada)
                 : [element('li', 'No tenés clases aceptadas.')]));
             solicitudes.replaceChildren(...(deEstado('pendiente').length ? deEstado('pendiente').map(crearSolicitud)
-                : [element('li', 'No tenés solicitudes de clase pendientes.')]));            const finalizadas = clases.filter(clase => clase.estado === 'cerrada' || clase.estado === 'cancelada');
+                : [element('li', 'No tenés solicitudes de clase pendientes.')]));
+            const finalizadas = clases.filter(clase => clase.estado === 'cerrada' || clase.estado === 'cancelada');
             const finalizadasOrdenadas = [...finalizadas].sort((a, b) => {
                 const ultima = (clase: AlumnoClase): string => clase.horarios.reduce((maxima, horario) => {
                     if (horario.repeticiones === null) return maxima;
-                    const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
-                    const fin = new Date(inicio + (horario.repeticiones - 1) * horario.intervalo * 7 * DIA_MS).toISOString().slice(0, 10);
+                    const fin = sumarDias(horario.fechaInicio, (horario.repeticiones - 1) * horario.intervalo * 7);
                     return fin > maxima ? fin : maxima;
                 }, '');
                 return ultima(b).localeCompare(ultima(a));
@@ -233,8 +217,8 @@ export function crearClasesAlumno(container: HTMLElement): void {
             title: 'Faltar a la clase',
             confirmText: 'Confirmar falta',
             danger: true,
-            message: `Esta acción es irreversible: vas a faltar a ${clase.materia} ${rango}. ` +
-                'La falta quedará registrada y no podrás deshacerla desde esta pantalla. Si nadie más va a ir, esa fecha se cancela.',
+            message: `Vas a faltar a ${clase.materia} ${rango}. Si cambiás de idea, podés volver con "Voy a ir". ` +
+                'Pero si nadie más va a ir, esa fecha se cancela para todos y eso ya no se puede deshacer.',
         })) return;
         boton.disabled = true;
         status.textContent = 'Guardando…';

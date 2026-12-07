@@ -365,6 +365,12 @@ test('students can list pending invitations and answer only their own pending pa
             if (sql.startsWith('UPDATE "ssot"."participantes"')) return {rows: [], rowCount: updateRowCount};
             if (sql.startsWith('SELECT "alumno" AS alumno')) return {rows: activos, rowCount: activos.length};
             if (sql.startsWith('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            // ¿quedó armado el grupo? Si queda alguien aceptado, sí: se avisa al docente
+            if (sql.includes('AS pendiente')) {
+                const armada = activos.length ? [{docente: 'docente-1', alumno: activos[0].alumno}] : [];
+                return {rows: armada, rowCount: armada.length};
+            }
+            if (sql.startsWith('INSERT INTO "ssot"."avisos"')) return {rows: [], rowCount: 1};
             throw new Error(`Consulta inesperada en la transacción: ${sql}`);
         },
         release() {},
@@ -405,6 +411,10 @@ test('students can list pending invitations and answer only their own pending pa
         assert.deepEqual(actualizacion.values, [estado, 'class-1', 'alumno-id']);
         // queda quien la pidió: la solicitud no se cierra
         assert.ok(!calls.some(({sql}) => sql.startsWith('UPDATE "ssot"."clases"')));
+        // el grupo respondió: el docente recibe el aviso de la solicitud
+        const aviso = calls.find(({sql}) => sql.startsWith('INSERT INTO "ssot"."avisos"'));
+        assert.ok(aviso);
+        assert.ok(aviso.values.includes('docente-1') && aviso.values.includes('solicitud'));
         assert.equal(calls.at(-1).sql, 'COMMIT');
     }
 

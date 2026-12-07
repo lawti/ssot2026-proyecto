@@ -1,4 +1,5 @@
 import {element} from './dom.js';
+import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
 import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerDuracionClaseConfig, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
@@ -258,21 +259,11 @@ export function createDocenteWorkspace(
                 for (const cancelacion of horario.cancelaciones) {
                     lista.append(element('li', `${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
                 }
-                const hoyTexto = new Date().toISOString().slice(0, 10);
-                const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
-                const paso = horario.intervalo * 7 * 86_400_000;
-                const indiceInicial = Math.max(0, Math.ceil((Date.parse(`${hoyTexto}T00:00:00Z`) - inicio) / paso));
-                let siguiente: string | null = null;
-                for (let indice = indiceInicial; horario.repeticiones === null || indice < horario.repeticiones; indice++) {
-                    const fecha = new Date(inicio + indice * paso).toISOString().slice(0, 10);
-                    if (!horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) {
-                        siguiente = fecha;
-                        break;
-                    }
-                }
-                if (siguiente) lista.append(element('li', `Próxima fecha: ${fechaLegible(siguiente)}`));
                 horarios.append(encabezado, lista);
             }
+            // la próxima fecha que se da, con o sin cancelaciones, en la fecha local (no la de UTC)
+            const siguiente = proximaFecha(horario, hoy(), new Set(horario.cancelaciones.map(cancelacion => cancelacion.fecha)));
+            if (siguiente && clase.estado === 'aceptada') horarios.append(element('p', `Próxima fecha: ${fechaLegible(siguiente)}`));
             if (horario.ausencias.length) {
                 const encabezado = element('p');
                 encabezado.append(element('strong', 'Ausencias'));
@@ -311,20 +302,16 @@ export function createDocenteWorkspace(
         const fechaSelect = element('select');
         fechaSelect.required = true;
         fechaLabel.append(fechaSelect);
-        const diaMs = 86_400_000;
         const actualizarFechas = (fechaHoy: string, semanasVisibles: number): void => {
             fechaSelect.replaceChildren();
             const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
             const horario = clase.horarios.find(item => item.fechaInicio === fechaInicio && item.horaInicio.slice(0, 5) === horaInicio?.slice(0, 5));
             if (!horario) return;
-            const limite = new Date(Date.parse(`${fechaHoy}T00:00:00Z`) + semanasVisibles * 7 * diaMs).toISOString().slice(0, 10);
-            const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
-            const paso = horario.intervalo * 7 * diaMs;
-            let indice = Math.max(0, Math.ceil((Date.parse(`${fechaHoy}T00:00:00Z`) - inicio) / paso));
-            for (; horario.repeticiones === null || indice < horario.repeticiones; indice++) {
-                const fecha = new Date(inicio + indice * paso).toISOString().slice(0, 10);
-                if (fecha > limite) break;
-                if (horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) continue;
+            // las fechas que se dan en las próximas semanas: a lo sumo una por semana
+            const limite = sumarDias(fechaHoy, semanasVisibles * 7);
+            const canceladas = new Set(horario.cancelaciones.map(cancelacion => cancelacion.fecha));
+            for (const fecha of proximasFechas(horario, fechaHoy, semanasVisibles + 1)) {
+                if (fecha > limite || canceladas.has(fecha)) continue;
                 const opcion = element('option', fechaLegible(fecha));
                 opcion.value = fecha;
                 fechaSelect.append(opcion);
