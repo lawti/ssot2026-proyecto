@@ -25,6 +25,7 @@ type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
 };
 type DocenteReservaRow = Pick<StoredRow<'docentes'>, 'id' | 'direccion' | 'disponibilidad'>;
 export type ReglaClaseRow = {
+    clase: string;
     docente: string;
     estado: 'aceptada' | 'pendiente';
     fechaInicio: string;
@@ -34,7 +35,7 @@ export type ReglaClaseRow = {
     repeticiones: number | null;
     cancelaciones: string[];
 };
-type ReglaAlumnoRow = Omit<ReglaClaseRow, 'docente'> & {alumno: string};
+type ReglaAlumnoRow = Omit<ReglaClaseRow, 'clase' | 'docente'> & {alumno: string};
 type AmigoReservaRow = {id: string; usuario: string; nombre: string; apellido: string};
 export type ReglaAceptada = {
     fechaInicio: Temporal.PlainDate;
@@ -75,7 +76,8 @@ const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk
 /* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
    canceladas de cada regla. La usan la reserva y la búsqueda por horario. */
 export const sqlReglasDeClases = (filtro: string): string =>
-    `SELECT clase.${clases.column('docente')} AS docente, clase.${clases.column('estado')} AS estado, ` +
+    `SELECT clase.${clases.column('id')} AS clase, clase.${clases.column('docente')} AS docente, ` +
+    `clase.${clases.column('estado')} AS estado, ` +
     `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
     `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
     `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +

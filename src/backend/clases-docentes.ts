@@ -10,7 +10,7 @@ import type {DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteCla
 import type {EntityName} from './api-contract.js';
 import {hoy, prepararRegla, reglasChocan, sqlFechasLibresDelAlumno, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
-import {ocurrenciaValida as calcularOcurrenciaValida, ultimaOcurrencia} from './ocurrencias.js';
+import {ocurrenciaValida as calcularOcurrenciaValida, quedanFechasDesde} from './ocurrencias.js';
 import {myContext, myEntities} from './system.js';
 
 const clases = entitySql('clases');
@@ -241,6 +241,44 @@ async function resolverChoques(db: Pick<Pool, 'query'>, clase: string, alumnosDe
     }
 }
 
+/** Después de cancelar una fecha (la del docente o una sin alumnos): si a la clase, que quien llama
+    ya bloqueó, no le queda ninguna fecha sin cancelar desde hoy en ninguno de sus horarios, se
+    cancela entera con ese motivo. Devuelve si la canceló. */
+export async function cancelarSiNoQuedanFechas(
+    db: Pick<Pool, 'query'>, clase: string, motivo: string,
+): Promise<boolean> {
+    const {rows} = await db.query<ReglaClaseRow>(sqlReglasDeClases(`clase.${clases.column('id')} = $1`), [clase]);
+    if (quedanFechasDesde(rows, hoy())) return false;
+    const {rowCount} = await db.query(
+        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ${clases.column('motivo_cancelacion')} = $1 ` +
+        `WHERE ${clases.column('id')} = $2 AND ${clases.column('estado')} = 'aceptada'`,
+        [motivo, clase],
+    );
+    return rowCount === 1;
+}
+
+/** Las clases aceptadas que cumplen `filtro` (sobre el alias clase) y ya no tienen fechas por
+    delante pasan a cerrada, en un solo UPDATE. Se llama al listar, para el alumno y para el docente,
+    así lo que ve uno no depende de que el otro haya entrado. Devuelve si cerró alguna. */
+export async function cerrarClasesTerminadas(
+    db: Pick<Pool, 'query'>, filtro: string, params: readonly unknown[],
+): Promise<boolean> {
+    const {rows} = await db.query<ReglaClaseRow>(
+        sqlReglasDeClases(`clase.${clases.column('estado')} = 'aceptada' AND ${filtro}`), [...params]);
+    const reglasPorClase = new Map<string, ReglaClaseRow[]>();
+    for (const row of rows) reglasPorClase.set(row.clase, [...reglasPorClase.get(row.clase) ?? [], row]);
+    const fechaHoy = hoy();
+    const terminadas = [...reglasPorClase].filter(([, reglasClase]) => !quedanFechasDesde(reglasClase, fechaHoy))
+        .map(([clase]) => clase);
+    if (!terminadas.length) return false;
+    const {rowCount} = await db.query(
+        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cerrada' ` +
+        `WHERE ${clases.column('id')} = ANY($1::text[]) AND ${clases.column('estado')} = 'aceptada'`,
+        [terminadas],
+    );
+    return (rowCount ?? 0) > 0;
+}
+
 export function registerDocenteClassesApi(
     app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication,
     publish: (name: EntityName) => void = () => {},
@@ -249,7 +287,12 @@ export function registerDocenteClassesApi(
     router.use(auth.requireUser, auth.requireRol('docente'));
     router.use(express.json({limit: '8kb'}));
 
+    const cerrarTerminadasDelDocente = async (docente: string): Promise<void> => {
+        if (await cerrarClasesTerminadas(pool, `clase.${clases.column('docente')} = $1`, [docente])) publish('clases');
+    };
+
     router.get('/', async (_req, res) => {
+        await cerrarTerminadasDelDocente(principal(res).id);
         res.json({clases: await listarClases(pool, principal(res).id, 'aceptada')} satisfies DocenteClasesResponse);
     });
 
@@ -259,6 +302,7 @@ export function registerDocenteClassesApi(
 
     router.get('/finalizadas', async (_req, res) => {
         const docente = principal(res).id;
+        await cerrarTerminadasDelDocente(docente);
         const [cerradas, canceladas] = await Promise.all([
             listarClases(pool, docente, 'cerrada'),
             listarClases(pool, docente, 'cancelada'),
@@ -362,6 +406,7 @@ export function registerDocenteClassesApi(
         const fecha = leerFecha(body['fecha'], 'fecha');
         const motivo = leerMotivo(body['motivo'])!;
         const docente = principal(res).id;
+        let claseCancelada = false;
         const client = await pool.connect();
         let transactionStarted = false;
         try {
@@ -395,13 +440,7 @@ export function registerDocenteClassesApi(
                 cancelada_por: docente,
             }, 'create');
             await insertPreparedRow(client, cancelacionEntity, cancelacion);
-            if (ultimaOcurrencia(ocurrencia) === fecha) {
-                await client.query(
-                    `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ${clases.column('motivo_cancelacion')} = $1 ` +
-                    `WHERE ${clases.column('id')} = $2 AND ${clases.column('docente')} = $3`,
-                    [motivo, clase, docente],
-                );
-            }
+            claseCancelada = await cancelarSiNoQuedanFechas(client, clase, motivo);
             const aceptados = (await participantesActivos(client, clase)).filter(participante => participante.estado === 'aceptado');
             for (const participante of aceptados) {
                 await avisar(client, [participante.alumno], clase, participante.alumno, 'cancelacion_puntual',
@@ -417,6 +456,7 @@ export function registerDocenteClassesApi(
         }
         publish('cancelaciones');
         publish('avisos');
+        if (claseCancelada) publish('clases');
         res.sendStatus(204);
     });
 

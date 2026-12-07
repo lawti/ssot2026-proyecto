@@ -40,3 +40,18 @@ export function ultimaOcurrencia(regla: ReglaOcurrencias): string | null {
     const inicio = Temporal.PlainDate.from(regla.fechaInicio);
     return inicio.add({days: (regla.repeticiones - 1) * regla.intervalo * 7}).toString();
 }
+
+/** Si a la clase le queda alguna fecha sin cancelar desde `desde` (inclusive), en cualquiera de sus
+    reglas. Una regla sin fin siempre tiene. Sin fechas por delante, la clase terminó. */
+export function quedanFechasDesde(
+    reglas: readonly (ReglaOcurrencias & {cancelaciones: readonly string[]})[],
+    desde: Temporal.PlainDate,
+): boolean {
+    return reglas.some(regla => {
+        if (regla.repeticiones === null) return true;
+        const ultima = ultimaOcurrencia(regla);
+        if (ultima === null) return false;
+        const canceladas = new Set(regla.cancelaciones);
+        return ocurrenciasEntre(regla, desde, Temporal.PlainDate.from(ultima)).some(fecha => !canceladas.has(fecha));
+    });
+}

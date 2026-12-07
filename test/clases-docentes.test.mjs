@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import {createAuthentication} from '../dist/backend/auth.js';
+import {Temporal} from '@js-temporal/polyfill';
 import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
+import {zonaHoraria} from '../dist/backend/value-types.js';
 
 const user = {id: 'docente-1', usuario: 'docente', rol: 'docente', version_sesion: 'test-version'};
 const secret = 'test-only-secret-with-at-least-32-bytes';
@@ -27,6 +29,11 @@ async function startApi(t, queryHandler, connect = async () => { throw new Error
 
 test('teacher class listing joins active participants, recurring schedules, cancellations, and absences', async t => {
     const base = await startApi(t, async (sql, values) => {
+        if (sql.includes('FROM "ssot"."clases" AS clase JOIN "ssot"."reglas_horarias" AS regla')) {
+            // antes de listar se cierran las terminadas: ninguna en esta prueba
+            assert.deepEqual(values, ['docente-1']);
+            return {rows: []};
+        }
         if (sql.includes('FROM "ssot"."ausencias"')) {
             // solo las de hoy en adelante, con el nombre del alumno
             assert.match(sql, /ausencia\."fecha" >= \$2/);
@@ -366,6 +373,102 @@ test('punctual cancellation rejects a date outside the selected interval and rol
     assert.equal(operations.length, 3);
     assert.match(operations[1], /FOR UPDATE OF clase, regla/);
     assert.equal(operations[2], 'ROLLBACK');
+});
+
+/* Cancelar una fecha puntual: la clase entera se cancela solo si no le queda ninguna fecha sin
+   cancelar desde hoy, en ninguno de sus horarios. `canceladas` son las fechas canceladas de la regla
+   después del INSERT, como las devuelve la consulta de reglas de la clase. */
+async function cancelarFecha(t, {fecha, canceladas, otraRegla = null}) {
+    const operations = [];
+    const manana = Temporal.Now.plainDateISO(zonaHoraria).add({days: 1});
+    const regla = {fechaInicio: manana.toString(), horaInicio: '18:00:00', intervalo: 1, repeticiones: 4};
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
+        query: async (sql, values) => {
+            operations.push({sql, values});
+            if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
+            if (sql.includes('FOR UPDATE OF clase, regla')) return {rows: [regla], rowCount: 1};
+            if (sql.startsWith('INSERT INTO "ssot"."cancelaciones"')) return {rows: [], rowCount: 1};
+            if (sql.includes('FROM "ssot"."clases" AS clase JOIN "ssot"."reglas_horarias" AS regla')) {
+                const rows = [{clase: 'c1', docente: 'docente-1', estado: 'aceptada', ...regla, horaFin: '19:00:00',
+                    cancelaciones: canceladas(manana)}];
+                if (otraRegla) rows.push({clase: 'c1', docente: 'docente-1', estado: 'aceptada', ...otraRegla(manana)});
+                return {rows, rowCount: rows.length};
+            }
+            if (sql.startsWith('SELECT "alumno" AS alumno')) return {rows: [], rowCount: 0};
+            if (sql.startsWith('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            throw new Error(`Unexpected transaction query: ${sql}`);
+        },
+        release() {},
+    }));
+    const response = await fetch(`${base.base}/c1/cancelaciones`, {
+        method: 'POST', headers: base.headers,
+        body: JSON.stringify({fecha_inicio: regla.fechaInicio, hora_inicio: '18:00:00',
+            fecha: fecha(manana).toString(), motivo: 'Viaje'}),
+    });
+    assert.equal(response.status, 204);
+    assert.equal(operations.at(-1).sql, 'COMMIT');
+    return operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."clases"'));
+}
+
+test('cancelling the last date of a schedule keeps the class while earlier dates remain', async t => {
+    const cierre = await cancelarFecha(t, {
+        fecha: manana => manana.add({weeks: 3}),
+        canceladas: manana => [manana.add({weeks: 3}).toString()],
+    });
+    assert.equal(cierre, undefined);
+});
+
+test('cancelling the last date keeps the class while another schedule goes on', async t => {
+    const cierre = await cancelarFecha(t, {
+        fecha: manana => manana.add({weeks: 3}),
+        canceladas: manana => [0, 1, 2, 3].map(semanas => manana.add({weeks: semanas}).toString()),
+        otraRegla: manana => ({fechaInicio: manana.add({days: 2}).toString(), horaInicio: '10:00:00', horaFin: '11:00:00',
+            intervalo: 1, repeticiones: null, cancelaciones: []}),
+    });
+    assert.equal(cierre, undefined);
+});
+
+test('the class is cancelled once no date is left without cancelling', async t => {
+    const cierre = await cancelarFecha(t, {
+        fecha: manana => manana.add({weeks: 3}),
+        canceladas: manana => [0, 1, 2, 3].map(semanas => manana.add({weeks: semanas}).toString()),
+    });
+    assert.ok(cierre);
+    assert.match(cierre.sql, /SET "estado" = 'cancelada'/);
+    assert.match(cierre.sql, /"estado" = 'aceptada'$/);
+    assert.deepEqual(cierre.values, ['Viaje', 'c1']);
+});
+
+test('listing closes only the accepted classes with no dates ahead in any of their schedules', async t => {
+    const hoy = Temporal.Now.plainDateISO(zonaHoraria);
+    const pasada = {fechaInicio: hoy.subtract({weeks: 6}).toString(), horaInicio: '18:00:00', horaFin: '19:00:00',
+        intervalo: 1, repeticiones: 2, cancelaciones: []};
+    const updates = [];
+    const base = await startApi(t, async (sql, values) => {
+        if (sql.includes('FROM "ssot"."clases" AS clase JOIN "ssot"."reglas_horarias" AS regla')) {
+            assert.match(sql, /clase\."estado" = 'aceptada' AND clase\."docente" = \$1/);
+            return {rows: [
+                // c1: un horario terminó, el otro sigue sin fin
+                {clase: 'c1', ...pasada},
+                {clase: 'c1', ...pasada, horaInicio: '10:00:00', horaFin: '11:00:00', repeticiones: null},
+                // c2: todos sus horarios terminaron
+                {clase: 'c2', ...pasada},
+                // c3: su última fecha es hoy, todavía no terminó
+                {clase: 'c3', ...pasada, fechaInicio: hoy.subtract({weeks: 1}).toString()},
+            ]};
+        }
+        if (sql.startsWith('UPDATE "ssot"."clases"')) {
+            updates.push({sql, values});
+            return {rows: [], rowCount: 1};
+        }
+        if (sql.includes('FROM "ssot"."clases"')) return {rows: []};
+        throw new Error(`Unexpected query: ${sql}`);
+    });
+    const response = await fetch(base.base, {headers: base.headers});
+    assert.equal(response.status, 200);
+    assert.equal(updates.length, 1);
+    assert.match(updates[0].sql, /SET "estado" = 'cerrada' WHERE "id" = ANY\(\$1::text\[\]\) AND "estado" = 'aceptada'/);
+    assert.deepEqual(updates[0].values, [['c2']]);
 });
 
 test('participants are not accepted or rejected one by one', async t => {

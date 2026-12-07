@@ -13,7 +13,8 @@ import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {alumnoOcupadoEn, hoy, minutosDeHora, prepararRegla, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {avisar, bloquearAlumnos} from './participaciones.js';
-import {ocurrenciasEntre as calcularOcurrenciasEntre, ultimaOcurrencia} from './ocurrencias.js';
+import {ocurrenciasEntre as calcularOcurrenciasEntre} from './ocurrencias.js';
+import {cancelarSiNoQuedanFechas} from './clases-docentes.js';
 import {appTypeBehaviours} from './value-types.js';
 import {myContext, myEntities} from './system.js';
 
@@ -145,15 +146,10 @@ export async function crearAusencias(
         }, 'create');
         await insertPreparedRow(db, cancelacionEntity, cancelacion);
         await avisar(db, [docente], clase, alumno, 'sin_alumnos', {desde: fecha, hasta: fecha});
-        if (ultimaOcurrencia(regla) === fecha) {
-            await db.query(
-                `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ` +
-                `${clases.column('motivo_cancelacion')} = $1 WHERE ${clases.column('id')} = $2`,
-                [motivoSinAlumnos, clase],
-            );
-        }
         canceladas.push(fecha);
     }
+    // si con eso no le queda ninguna fecha por delante, la clase entera se cancela
+    if (canceladas.length) await cancelarSiNoQuedanFechas(db, clase, motivoSinAlumnos);
 
     const fechas = nuevas.map(nueva => nueva.fecha).sort();
     await avisar(db, [docente, ...aceptados.filter(otro => otro !== alumno)], clase, alumno, 'ausencia',

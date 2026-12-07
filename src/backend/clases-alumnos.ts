@@ -12,8 +12,8 @@ import {ApiFailure, apiErrorHandler} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {bloquearAlumnos, estadosActivos, sacarDeSolicitud} from './participaciones.js';
 import {borrarAusencia, crearAusencias, leerAusencia} from './ausencias.js';
-import {ultimaOcurrencia} from './ocurrencias.js';
-import {appTypeBehaviours, zonaHoraria} from './value-types.js';
+import {cerrarClasesTerminadas} from './clases-docentes.js';
+import {appTypeBehaviours} from './value-types.js';
 import type {AlumnoClase, AlumnoClaseCompanero, AlumnoClaseHorario, AlumnoClasesResponse, AusenciaResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
 
@@ -93,26 +93,10 @@ async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<Al
     };
     const horarios = agrupar(filasHorarios.rows);
     const companeros = agrupar(filasCompaneros.rows);
-    const hoyArgentina = Temporal.Now.plainDateISO(zonaHoraria).toString();
-    return Promise.all(filas.map(async fila => {
-        const horariosClase = horarios.get(fila.id) ?? [];
-        const termino = fila.estado === 'aceptada' && horariosClase.some(horario => {
-            const ultima = ultimaOcurrencia(horario);
-            return ultima !== null && ultima < hoyArgentina;
-        });
-        if (termino) {
-            await db.query(
-                `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cerrada' ` +
-                `WHERE ${clases.column('id')} = $1 AND ${clases.column('estado')} = 'aceptada'`,
-                [fila.id],
-            );
-        }
-        return {
-            ...fila,
-            estado: termino ? 'cerrada' as const : fila.estado,
-            horarios: horariosClase,
-            companeros: companeros.get(fila.id) ?? [],
-        };
+    return filas.map(fila => ({
+        ...fila,
+        horarios: horarios.get(fila.id) ?? [],
+        companeros: companeros.get(fila.id) ?? [],
     }));
 }
 
@@ -125,7 +109,13 @@ export function registerAlumnoClassesApi(
     router.use(express.json({limit: '8kb'}));
 
     router.get('/', async (_req, res) => {
-        res.json({clases: await listarClases(pool, principal(res).id)} satisfies AlumnoClasesResponse);
+        const alumno = principal(res).id;
+        const deLaClase = `EXISTS (SELECT 1 FROM ${participantes.table} AS participante ` +
+            `WHERE ${participantes.joinFk('clase', 'participante', 'clase')} ` +
+            `AND participante.${participantes.column('alumno')} = $1 ` +
+            `AND participante.${participantes.column('estado')} = 'aceptado')`;
+        if (await cerrarClasesTerminadas(pool, deLaClase, [alumno])) publish('clases');
+        res.json({clases: await listarClases(pool, alumno)} satisfies AlumnoClasesResponse);
     });
 
     // bajarse de una solicitud: solo el alumno mismo, y solo mientras está pendiente
@@ -194,7 +184,10 @@ export function registerAlumnoClassesApi(
         const creadas = await enTransaccion(db => crearAusencias(db, clase, principal(res).id, pedido));
         publish('ausencias');
         publish('avisos');
-        if (creadas.canceladas.length) publish('cancelaciones');
+        if (creadas.canceladas.length) {
+            publish('cancelaciones');
+            publish('clases'); // si no le quedaron fechas, la clase se canceló entera
+        }
         res.status(201).json(creadas satisfies AusenciaResponse);
     });
 
