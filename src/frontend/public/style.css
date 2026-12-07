@@ -28,6 +28,7 @@
     --warning-soft: #fff4ce;
     --class-pending: #fcf593;
     --class-confirmed: #f7a619;
+    --class-confirmed-light: #ffd88c;
     --error: #d83b01;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
@@ -63,6 +64,7 @@
         --warning-soft: #4a3b13;
         --class-pending: #fcf593;
         --class-confirmed: #f7630c;
+        --class-confirmed-light: #ff9a4f;
         --error: #f7894a;
 }
 * { box-sizing: border-box; }
@@ -315,6 +317,9 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .admin-notification-action.accept:hover { background: var(--accent); color: var(--on-accent); }
 .admin-notification-action.reject { color: var(--danger-text); background: var(--danger-soft); border-color: var(--danger-soft-border); }
 .admin-notification-action.reject:hover { background: var(--danger); color: var(--on-accent); }
+.admin-notification-footer { display: flex; justify-content: flex-end; margin-top: 16px; }
+.admin-notification-more { background: var(--class-confirmed-light); color: var(--text); border-color: var(--class-confirmed-light); }
+.admin-notification-more:hover { background: var(--class-confirmed); color: var(--on-accent); border-color: var(--class-confirmed); }
 .notification-action.accept:hover, .notification-action.accept:focus-visible { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
 .notification-action.reject:hover, .notification-action.reject:focus-visible { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-soft-border); }
 .notification-action.block { color: var(--danger); border-color: var(--danger-soft-border); }

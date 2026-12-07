@@ -636,7 +636,7 @@ initializeAuthentication(user => {
         if (!isAuthenticated()) return;
         labels = Object.fromEntries(catalog.map(entity => [entity.name, entity.label]));
         navigation.catalog(catalog);
-        campanita.usar(notificacionesAdministrador(campanita));
+        campanita.usar(notificacionesAdministrador(campanita, () => run(() => selectTab('solicitudes'))));
         if (catalog[0]) await selectTab(catalog[0].name);
         else content.textContent = 'No hay planillas disponibles.';
         stopWatching = watchEntities(name => {

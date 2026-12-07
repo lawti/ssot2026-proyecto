@@ -132,6 +132,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                     {text: 'Aceptar', className: 'admin-notification-action accept'},
                     {text: 'rechazar', className: 'admin-notification-action reject'},
                 ]);
+                assert.equal(await evaluate("return document.querySelector('#notifications-dialog .admin-notification-more')?.textContent"), 'Más información');
                 await evaluate("document.querySelector('.admin-notification-action.accept').click()");
                 await until(async () => (await pool.query("SELECT materia FROM ssot.materias WHERE materia = 'Astronomía de prueba'")).rowCount === 1);
                 await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('Robótica de prueba') && !document.querySelector('#notifications-dialog').textContent.includes('Astronomía de prueba')"));
@@ -143,7 +144,8 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 });
                 await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('No tienes notificaciones')"));
                 assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
-                await evaluate("document.querySelector('#notifications-dialog .close-btn').click()");
+                await evaluate("document.querySelector('#notifications-dialog .admin-notification-more').click()");
+                await until(() => evaluate("return !document.querySelector('#notifications-dialog').open && document.querySelector('.sheet-heading h2')?.textContent === 'Solicitudes de materia'"));
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
                     const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
                     const nullable=createValueField(column,null), required=createValueField({...column,nullable:false});
