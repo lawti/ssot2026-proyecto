@@ -1,7 +1,7 @@
 import {element} from './dom.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerDuracionClaseConfig, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
@@ -85,7 +85,50 @@ export function createDocenteWorkspace(
     listadoSolicitudesClases.className = 'docente-clases';
     listadoSolicitudesClases.setAttribute('aria-live', 'polite');
     solicitudesDeClases.append(listadoSolicitudesClases);
-    clases.append(listadoClases, solicitudesDeClases);
+    const clasesFinalizadas = element('section');
+    clasesFinalizadas.className = 'docente-clases-solicitudes';
+    clasesFinalizadas.append(element('h2', 'Clases finalizadas'));
+    const listadoClasesFinalizadas = element('div');
+    listadoClasesFinalizadas.className = 'docente-clases';
+    listadoClasesFinalizadas.setAttribute('aria-live', 'polite');
+    clasesFinalizadas.append(listadoClasesFinalizadas);
+    const clasesTablist = element('div');
+    clasesTablist.className = 'docente-pasos';
+    clasesTablist.setAttribute('role', 'tablist');
+    clasesTablist.setAttribute('aria-label', 'Clases del docente');
+    const panelAceptadas = element('div');
+    panelAceptadas.id = 'docente-clases-aceptadas';
+    panelAceptadas.setAttribute('role', 'tabpanel');
+    panelAceptadas.append(listadoClases);
+    const panelSolicitudes = element('div');
+    panelSolicitudes.id = 'docente-clases-solicitudes';
+    panelSolicitudes.setAttribute('role', 'tabpanel');
+    panelSolicitudes.append(solicitudesDeClases);
+    panelSolicitudes.hidden = true;
+    const panelFinalizadas = element('div');
+    panelFinalizadas.id = 'docente-clases-finalizadas';
+    panelFinalizadas.setAttribute('role', 'tabpanel');
+    panelFinalizadas.append(clasesFinalizadas);
+    panelFinalizadas.hidden = true;
+    [{label: 'Clases aceptadas', panel: panelAceptadas}, {label: 'Solicitudes', panel: panelSolicitudes}, {label: 'Finalizadas', panel: panelFinalizadas}]
+        .forEach(({label, panel}, index) => {
+            const tab = element('button', label);
+            tab.type = 'button';
+            tab.id = `docente-clases-tab-${index}`;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-controls', panel.id);
+            tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+            tab.onclick = () => {
+                clasesTablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
+                tab.setAttribute('aria-selected', 'true');
+                panelAceptadas.hidden = panel !== panelAceptadas;
+                panelSolicitudes.hidden = panel !== panelSolicitudes;
+                panelFinalizadas.hidden = panel !== panelFinalizadas;
+                if (panel === panelSolicitudes) marcarSolicitudesVistas();
+            };
+            clasesTablist.append(tab);
+        });
+    clases.append(clasesTablist, panelAceptadas, panelSolicitudes, panelFinalizadas);
 
     const configuracion = element('section');
     configuracion.className = 'docente-view';
@@ -119,6 +162,27 @@ export function createDocenteWorkspace(
     const panelMaterias = configTabElements.find(({id}) => id === 'materias')!.panel;
     let clasesActuales: DocenteClase[] = [];
     let solicitudesClasesActuales: DocenteClase[] = [];
+    let clasesFinalizadasActuales: DocenteClase[] = [];
+    let filtroFinalizadas = 'todos';
+    const solicitudesVistasKey = 'ssot2026-solicitudes-clases-vistas';
+    const leerSolicitudesVistas = (): Set<string> => {
+        try {
+            const value = JSON.parse(localStorage.getItem(solicitudesVistasKey) ?? '[]');
+            return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []);
+        } catch { return new Set(); }
+    };
+    let solicitudesVistas = leerSolicitudesVistas();
+    const marcarSolicitudesVistas = (): void => {
+        let cambio = false;
+        for (const clase of solicitudesClasesActuales) {
+            if (!solicitudesVistas.has(clase.id)) {
+                solicitudesVistas.add(clase.id);
+                cambio = true;
+            }
+        }
+        if (cambio) localStorage.setItem(solicitudesVistasKey, JSON.stringify([...solicitudesVistas]));
+        renderizarSolicitudesClases();
+    };
     let clasesCargadas = false;
     let clasesCargando = false;
 
@@ -194,6 +258,19 @@ export function createDocenteWorkspace(
                 for (const cancelacion of horario.cancelaciones) {
                     lista.append(element('li', `${fechaLegible(cancelacion.fecha)}: ${cancelacion.motivo}`));
                 }
+                const hoyTexto = new Date().toISOString().slice(0, 10);
+                const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
+                const paso = horario.intervalo * 7 * 86_400_000;
+                const indiceInicial = Math.max(0, Math.ceil((Date.parse(`${hoyTexto}T00:00:00Z`) - inicio) / paso));
+                let siguiente: string | null = null;
+                for (let indice = indiceInicial; horario.repeticiones === null || indice < horario.repeticiones; indice++) {
+                    const fecha = new Date(inicio + indice * paso).toISOString().slice(0, 10);
+                    if (!horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) {
+                        siguiente = fecha;
+                        break;
+                    }
+                }
+                if (siguiente) lista.append(element('li', `Próxima fecha: ${fechaLegible(siguiente)}`));
                 horarios.append(encabezado, lista);
             }
             if (horario.ausencias.length) {
@@ -231,11 +308,35 @@ export function createDocenteWorkspace(
         horarioLabel.append(horarioSelect);
         const fechaLabel = element('label', 'Fecha a cancelar');
         fechaLabel.className = 'field';
-        const fechaInput = element('input');
-        fechaInput.type = 'date';
-        fechaInput.required = true;
-        fechaInput.value = clase.horarios[0]?.fechaInicio ?? '';
-        fechaLabel.append(fechaInput);
+        const fechaSelect = element('select');
+        fechaSelect.required = true;
+        fechaLabel.append(fechaSelect);
+        const diaMs = 86_400_000;
+        const actualizarFechas = (fechaHoy: string, semanasVisibles: number): void => {
+            fechaSelect.replaceChildren();
+            const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
+            const horario = clase.horarios.find(item => item.fechaInicio === fechaInicio && item.horaInicio.slice(0, 5) === horaInicio?.slice(0, 5));
+            if (!horario) return;
+            const limite = new Date(Date.parse(`${fechaHoy}T00:00:00Z`) + semanasVisibles * 7 * diaMs).toISOString().slice(0, 10);
+            const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
+            const paso = horario.intervalo * 7 * diaMs;
+            let indice = Math.max(0, Math.ceil((Date.parse(`${fechaHoy}T00:00:00Z`) - inicio) / paso));
+            for (; horario.repeticiones === null || indice < horario.repeticiones; indice++) {
+                const fecha = new Date(inicio + indice * paso).toISOString().slice(0, 10);
+                if (fecha > limite) break;
+                if (horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) continue;
+                const opcion = element('option', fechaLegible(fecha));
+                opcion.value = fecha;
+                fechaSelect.append(opcion);
+            }
+        };
+        void obtenerDuracionClaseConfig().then(config => {
+            const actualizar = () => actualizarFechas(config.fechaHoy, config.semanasVisibles);
+            horarioSelect.onchange = actualizar;
+            actualizar();
+        }).catch(() => {
+            estado.textContent = 'No se pudo cargar el calendario disponible.';
+        });
         const motivoLabel = element('label', 'Motivo');
         motivoLabel.className = 'field';
         const motivoInput = element('input');
@@ -264,7 +365,7 @@ export function createDocenteWorkspace(
             void cancelarOcurrenciaDocente(clase.id, {
                 fecha_inicio: fechaInicio,
                 hora_inicio: horaInicio,
-                fecha: fechaInput.value,
+                fecha: fechaSelect.value,
                 motivo: motivoInput.value,
             }).then(async () => {
                 await cargarClases(true);
@@ -396,7 +497,7 @@ export function createDocenteWorkspace(
         url.focus();
     }
 
-    function crearTablaClases(filasClases: DocenteClase[], esSolicitud: boolean): HTMLElement {
+    function crearTablaClases(filasClases: DocenteClase[], esSolicitud: boolean, esFinalizada = false): HTMLElement {
         const scroll = element('div');
         scroll.className = 'docente-clases-scroll';
         const tabla = element('table');
@@ -411,6 +512,7 @@ export function createDocenteWorkspace(
         const cuerpo = element('tbody');
         for (const clase of filasClases) {
             const fila = element('tr');
+            if (esSolicitud && !solicitudesVistas.has(clase.id)) fila.className = 'docente-solicitud-clase-nueva';
             fila.append(element('td', clase.materia));
 
             const participantes = element('td');
@@ -471,7 +573,7 @@ export function createDocenteWorkspace(
                 rechazar.onclick = () => abrirDialogoRechazarSolicitud(clase);
                 decisiones.append(aceptar, rechazar, estado);
                 fila.append(decisiones);
-            } else {
+            } else if (!esFinalizada) {
                 const herramientas = element('td');
                 herramientas.className = 'docente-clases-herramientas';
                 const puntual = element('button', 'Cancelación puntual');
@@ -484,6 +586,21 @@ export function createDocenteWorkspace(
                 cancelar.onclick = () => abrirDialogoCancelarClase(clase);
                 herramientas.append(puntual, cancelar);
                 fila.append(herramientas);
+            } else {
+                const porAusencia = clase.estado === 'cancelada' &&
+                    clase.motivoCancelacion?.toLowerCase().includes('ningún alumno');
+                const estado = porAusencia
+                    ? 'Ausencia alumnos'
+                    : clase.estado === 'cancelada' ? 'Cancelada' : clase.estado === 'cerrada' ? 'Terminada' : 'Historial';
+                const celda = element('td', estado);
+                celda.className = porAusencia
+                    ? 'docente-clase-ausencia'
+                    : clase.estado === 'cancelada' ? 'docente-clase-cancelada'
+                    : clase.estado === 'cerrada' ? 'docente-clase-terminada' : 'docente-clase-historial';
+                if (porAusencia) fila.className = 'docente-clase-fila-ausencia';
+                else if (clase.estado === 'cancelada') fila.className = 'docente-clase-fila-cancelada';
+                else if (clase.estado === 'cerrada') fila.className = 'docente-clase-fila-terminada';
+                fila.append(celda);
             }
             cuerpo.append(fila);
         }
@@ -504,21 +621,57 @@ export function createDocenteWorkspace(
             : [element('p', 'No hay solicitudes de clases pendientes.')]);
     }
 
+    function renderizarClasesFinalizadas(): void {
+        const claveHorario = (clase: DocenteClase): string => {
+            const horarios = [...clase.horarios].sort((a, b) =>
+                `${a.fechaInicio}|${a.horaInicio}`.localeCompare(`${b.fechaInicio}|${b.horaInicio}`));
+            const primero = horarios[0];
+            return primero ? `${primero.fechaInicio}|${primero.horaInicio}` : '9999-12-31|23:59';
+        };
+        const filtradas = [...clasesFinalizadasActuales]
+            .filter(clase => filtroFinalizadas === 'todos' ||
+                (filtroFinalizadas === 'cancelada' && clase.estado === 'cancelada') ||
+                (filtroFinalizadas === 'cerrada' && clase.estado === 'cerrada'))
+            .sort((a, b) => claveHorario(a).localeCompare(claveHorario(b)));
+        const filtroLabel = element('label', 'Mostrar ');
+        const filtro = element('select');
+        for (const [valor, texto] of [['todos', 'Todas'], ['cancelada', 'Canceladas'], ['cerrada', 'Terminadas']] as const) {
+            const opcion = element('option', texto);
+            opcion.value = valor;
+            filtro.append(opcion);
+        }
+        filtro.value = filtroFinalizadas;
+        filtro.onchange = () => {
+            filtroFinalizadas = filtro.value;
+            renderizarClasesFinalizadas();
+        };
+        filtroLabel.append(filtro);
+        listadoClasesFinalizadas.replaceChildren(
+            filtroLabel,
+            ...(filtradas.length
+                ? [crearTablaClases(filtradas, false, true)]
+                : [element('p', 'No hay clases que coincidan con ese filtro.')]),
+        );
+    }
+
     async function cargarClases(forzar = false): Promise<void> {
         if (clasesCargando || (clasesCargadas && !forzar)) return;
         clasesCargando = true;
         listadoClases.replaceChildren(element('p', 'Cargando clases…'));
         listadoSolicitudesClases.replaceChildren(element('p', 'Cargando solicitudes de clases…'));
         try {
-            const [aceptadas, solicitudes] = await Promise.all([
+            const [aceptadas, solicitudes, finalizadas] = await Promise.all([
                 obtenerClasesDocente(),
                 obtenerSolicitudesClasesDocente(),
+                obtenerClasesFinalizadasDocente(),
             ]);
             clasesActuales = aceptadas;
             solicitudesClasesActuales = solicitudes;
+            clasesFinalizadasActuales = finalizadas;
             clasesCargadas = true;
             renderizarClases();
             renderizarSolicitudesClases();
+            renderizarClasesFinalizadas();
         } catch (error) {
             const mensaje = error instanceof Error ? error.message : 'No se pudieron cargar las clases.';
             listadoClases.replaceChildren(element('p', mensaje));
