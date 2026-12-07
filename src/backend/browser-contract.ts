@@ -112,8 +112,11 @@ export type DocenteClaseHorario = {
     cancelaciones: DocenteClaseCancelacion[];
     ausencias: DocenteClaseAusencia[];
 };
+// los estados de una clase, como los define el SSOT (value-types.ts)
+export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
 export type DocenteClase = {
     id: string;
+    estado: EstadoClase;
     materia: string;
     presencial: boolean;
     ubicacion: string | null;
@@ -157,19 +160,20 @@ export type RespuestaInvitacionClaseRequest = {estado: RespuestaInvitacionClase}
 /* Las clases del alumno (/api/alumnos/clases): las solicitudes pendientes y las clases aceptadas en
    que está aceptado. De una solicitud cualquiera de sus participantes se puede bajar; nadie la retira
    para todos. A las repeticiones de una clase aceptada puede faltar (/:clase/ausencias). */
-export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
 export type AlumnoClaseCompanero = {usuario: string; nombre: string; apellido: string; estado: 'aceptado' | 'pendiente'};
 // cancelaciones: las fechas que no se dan; ausencias: las fechas a las que falta el alumno
 export type AlumnoClaseHorario = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {cancelaciones: string[]; ausencias: string[]};
 export type AlumnoClase = {
     id: string;
-    estado: 'pendiente' | 'aceptada';
+    // los que lista /api/alumnos/clases
+    estado: Extract<EstadoClase, 'pendiente' | 'aceptada' | 'cancelada' | 'cerrada'>;
     materia: string;
     docenteUsuario: string;
     docenteNombre: string;
     docenteApellido: string;
     presencial: boolean;
     ubicacion: string | null;
+    motivoCancelacion: string | null;
     horarios: AlumnoClaseHorario[];
     // los demás alumnos que siguen en la clase: aceptados e invitados que todavía no respondieron
     companeros: AlumnoClaseCompanero[];

@@ -134,12 +134,63 @@ export function crearAmistades(container: HTMLElement): void {
 
     const busqueda = element('section');
     busqueda.append(element('h2', 'Buscar alumnos'), ...buscador.elementos);
-    container.replaceChildren(element('h1', 'Amigos'), status, busqueda, ...nombresSecciones.map(nombre => {
-        const section = element('section');
-        section.className = 'amistades-lista';
-        section.append(element('h2', secciones[nombre].titulo), listas[nombre]);
-        return section;
-    }));
+
+    const tablist = element('div');
+    tablist.className = 'docente-pasos';
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Amigos');
+
+    const panelBusqueda = element('div');
+    panelBusqueda.id = 'amigos-panel-buscar';
+    panelBusqueda.setAttribute('role', 'tabpanel');
+    panelBusqueda.append(busqueda);
+
+    const panelSolicitudes = element('div');
+    panelSolicitudes.id = 'amigos-panel-solicitudes';
+    panelSolicitudes.setAttribute('role', 'tabpanel');
+    panelSolicitudes.append(element('h2', secciones.solicitudes.titulo), listas.solicitudes);
+    panelSolicitudes.hidden = true;
+
+    const panelAmigos = element('div');
+    panelAmigos.id = 'amigos-panel-amigos';
+    panelAmigos.setAttribute('role', 'tabpanel');
+    panelAmigos.append(element('h2', secciones.amigos.titulo), listas.amigos);
+    panelAmigos.hidden = true;
+
+    const panelBloqueados = element('div');
+    panelBloqueados.id = 'amigos-panel-bloqueados';
+    panelBloqueados.setAttribute('role', 'tabpanel');
+    panelBloqueados.append(element('h2', secciones.bloqueados.titulo), listas.bloqueados);
+    panelBloqueados.hidden = true;
+
+    const tabs = [
+        {label: 'Buscar', panel: panelBusqueda},
+        {label: 'Solicitudes', panel: panelSolicitudes},
+        {label: 'Mis amigos', panel: panelAmigos},
+        {label: 'Bloqueados', panel: panelBloqueados},
+    ];
+    tabs.forEach(({label, panel}, index) => {
+        const tab = element('button', label);
+        tab.type = 'button';
+        tab.id = `amigos-tab-${index}`;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+        tab.onclick = () => {
+            tablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
+            tab.setAttribute('aria-selected', 'true');
+            panelBusqueda.hidden = panel !== panelBusqueda;
+            panelSolicitudes.hidden = panel !== panelSolicitudes;
+            panelAmigos.hidden = panel !== panelAmigos;
+            panelBloqueados.hidden = panel !== panelBloqueados;
+        };
+        tablist.append(tab);
+    });
+
+    container.replaceChildren(
+        element('h1', 'Amigos'), status, tablist,
+        panelBusqueda, panelSolicitudes, panelAmigos, panelBloqueados,
+    );
     void cargar();
 }
 

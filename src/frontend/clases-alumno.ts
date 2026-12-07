@@ -3,27 +3,20 @@
    aceptada se puede faltar, una fecha o un rango, y volver a una fecha. Las reglas las aplica el
    servidor (clases-alumnos.ts, participaciones.ts y ausencias.ts). */
 
-import type {AlumnoClase, AlumnoClaseHorario, AvisoClase, EstadoClase} from '../backend/browser-contract.js';
-import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, marcarAvisosClaseVistos, volverAClase} from './api.js';
+import type {AlumnoClase, AvisoClase, EstadoClase} from '../backend/browser-contract.js';
+import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, marcarAvisosClaseVistos, obtenerDuracionClaseConfig, volverAClase} from './api.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
+import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
 const nombre = (persona: {nombre: string; apellido: string}): string => `${persona.nombre} ${persona.apellido}`;
-// cuántas fechas próximas se muestran de una clase aceptada
-const fechasVisibles = 8;
-const DIA_MS = 86_400_000;
 
 const formatoFecha = new Intl.DateTimeFormat('es-AR', {dateStyle: 'full', timeZone: 'UTC'});
 const formatoFechaCorta = new Intl.DateTimeFormat('es-AR', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
 const fechaLarga = (fecha: string): string => formatoFecha.format(new Date(`${fecha}T00:00:00.000Z`));
 const fechaCorta = (fecha: string): string => formatoFechaCorta.format(new Date(`${fecha}T00:00:00.000Z`));
-// hoy como YYYY-MM-DD, en la fecha local de quien usa la página
-function hoy(): string {
-    const ahora = new Date();
-    return new Date(Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate())).toISOString().slice(0, 10);
-}
 
 function resumenHorarios(clase: AlumnoClase): string {
     return clase.horarios.map(horario => {
@@ -40,18 +33,6 @@ function resumenCompaneros(clase: AlumnoClase): string {
         `${nombre(companero)}${companero.estado === 'pendiente' ? ' (invitado, sin responder)' : ''}`).join(', ')}.`;
 }
 
-// las próximas fechas de un horario, desde hoy
-function proximasFechas(horario: AlumnoClaseHorario, desde: string, cantidad: number): string[] {
-    const inicio = Date.parse(`${horario.fechaInicio}T00:00:00Z`);
-    const paso = horario.intervalo * 7 * DIA_MS;
-    let indice = Math.max(0, Math.ceil((Date.parse(`${desde}T00:00:00Z`) - inicio) / paso));
-    const fechas: string[] = [];
-    while (fechas.length < cantidad && (horario.repeticiones === null || indice < horario.repeticiones)) {
-        fechas.push(new Date(inicio + indice * paso).toISOString().slice(0, 10));
-        indice++;
-    }
-    return fechas;
-}
 
 export function crearClasesAlumno(container: HTMLElement): void {
     const status = element('p');
@@ -61,6 +42,10 @@ export function crearClasesAlumno(container: HTMLElement): void {
     aceptadas.className = 'dependency-list';
     const solicitudes = element('ul');
     solicitudes.className = 'dependency-list';
+    const cerradas = element('ul');
+    cerradas.className = 'dependency-list';
+    let semanasVisibles = 2;
+    let filtroHistorial = 'todos';
 
     function datosDeClase(clase: AlumnoClase): HTMLElement[] {
         return [
@@ -90,11 +75,19 @@ export function crearClasesAlumno(container: HTMLElement): void {
         const fila = element('li');
         fila.append(...datosDeClase(clase));
 
+        const desde = hoy();
+        // la próxima a la que va: sin las canceladas ni a las que falta, en cualquiera de sus horarios
+        const [siguiente] = clase.horarios.flatMap(horario => {
+            const fecha = proximaFecha(horario, desde, new Set([...horario.cancelaciones, ...horario.ausencias]));
+            return fecha ? [{fecha, hora: horario.horaInicio.slice(0, 5)}] : [];
+        }).sort((a, b) => `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`));
+        if (siguiente) fila.append(element('p', `Próxima clase: ${fechaLarga(siguiente.fecha)}, ${siguiente.hora}`));
+
         // las próximas fechas: si va, si falta (con la opción de volver) o si se canceló
         const fechas = element('ul');
-        const desde = hoy();
+        const limite = sumarDias(desde, semanasVisibles * 7);
         for (const horario of clase.horarios) {
-            for (const fecha of proximasFechas(horario, desde, fechasVisibles)) {
+            for (const fecha of proximasFechas(horario, desde, 100).filter(fecha => fecha <= limite)) {
                 const item = element('li');
                 const texto = `${fechaCorta(fecha)}, ${horario.horaInicio.slice(0, 5)}`;
                 if (horario.cancelaciones.includes(fecha)) {
@@ -113,55 +106,84 @@ export function crearClasesAlumno(container: HTMLElement): void {
         }
         if (fechas.childElementCount) fila.append(element('p', 'Próximas fechas:'), fechas);
 
-        // faltar a una fecha (desde = hasta) o a un rango
-        const formulario = element('form');
-        formulario.className = 'actions';
-        const campoDesde = element('input');
-        campoDesde.type = 'date';
-        campoDesde.required = true;
-        campoDesde.min = desde;
-        campoDesde.value = desde;
-        const campoHasta = element('input');
-        campoHasta.type = 'date';
-        campoHasta.required = true;
-        campoHasta.min = desde;
-        campoHasta.value = desde;
-        // un solo día salvo que se elija otro hasta
-        campoDesde.onchange = () => {
-            if (!campoHasta.value || campoHasta.value < campoDesde.value) campoHasta.value = campoDesde.value;
-            campoHasta.min = campoDesde.value;
-        };
-        const campoMotivo = element('input');
-        campoMotivo.type = 'text';
-        campoMotivo.maxLength = 200;
-        campoMotivo.placeholder = 'Motivo (opcional)';
+        const acciones = element('div');
+        acciones.className = 'actions';
         const faltar = element('button', 'Faltar');
-        faltar.type = 'submit';
+        faltar.type = 'button';
         faltar.className = 'danger';
-        const etiqueta = (texto: string, campo: HTMLInputElement): HTMLLabelElement => {
-            const label = element('label', `${texto} `);
-            label.append(campo);
-            return label;
-        };
-        formulario.append(etiqueta('Faltar desde', campoDesde), etiqueta('hasta', campoHasta), campoMotivo, faltar);
-        formulario.onsubmit = event => {
-            event.preventDefault();
-            void faltarA(clase, campoDesde.value, campoHasta.value, campoMotivo.value, faltar);
-        };
-        fila.append(formulario);
+        faltar.onclick = () => abrirDialogoFaltas(clase);
+        acciones.append(faltar);
+        fila.append(acciones);
         return fila;
+    }
+
+    function abrirDialogoFaltas(clase: AlumnoClase): void {
+        const dialog = element('dialog');
+        dialog.className = 'fecha-calendario-dialog';
+        dialog.append(element('h2', `Faltar a ${clase.materia}`));
+        const desde = hoy();
+        const limite = sumarDias(desde, semanasVisibles * 7);
+        const fechas = [...new Set(clase.horarios.flatMap(horario =>
+            proximasFechas(horario, desde, 100)
+                .filter(fecha => fecha <= limite && !horario.cancelaciones.includes(fecha) && !horario.ausencias.includes(fecha)),
+        ))].sort();
+        const lista = element('div');
+        lista.className = 'actions';
+        if (!fechas.length) {
+            lista.append(element('p', 'No hay clases válidas próximas dentro del calendario disponible.'));
+        } else {
+            for (const fecha of fechas) {
+                const boton = element('button', fechaLarga(fecha));
+                boton.type = 'button';
+                boton.className = 'danger';
+                boton.onclick = () => {
+                    dialog.close();
+                    void faltarA(clase, fecha, fecha, '', boton);
+                };
+                lista.append(boton);
+            }
+        }
+        const cerrar = element('button', 'Cerrar');
+        cerrar.type = 'button';
+        cerrar.onclick = () => dialog.close();
+        dialog.append(lista, cerrar);
+        document.body.append(dialog);
+        dialog.showModal();
+        dialog.addEventListener('close', () => dialog.remove(), {once: true});
     }
 
     async function cargar(): Promise<boolean> {
         status.textContent = 'Cargando tus clases…';
         try {
-            const {clases} = await listarClasesAlumno();
+            const [{clases}, config] = await Promise.all([listarClasesAlumno(), obtenerDuracionClaseConfig()]);
+            semanasVisibles = config.semanasVisibles;
             const deEstado = (estado: AlumnoClase['estado']) => clases.filter(clase => clase.estado === estado);
             aceptadas.replaceChildren(...(deEstado('aceptada').length ? deEstado('aceptada').map(crearAceptada)
                 : [element('li', 'No tenés clases aceptadas.')]));
             solicitudes.replaceChildren(...(deEstado('pendiente').length ? deEstado('pendiente').map(crearSolicitud)
                 : [element('li', 'No tenés solicitudes de clase pendientes.')]));
-            status.textContent = '';
+            const finalizadas = clases.filter(clase => clase.estado === 'cerrada' || clase.estado === 'cancelada');
+            const finalizadasOrdenadas = [...finalizadas].sort((a, b) => {
+                const ultima = (clase: AlumnoClase): string => clase.horarios.reduce((maxima, horario) => {
+                    if (horario.repeticiones === null) return maxima;
+                    const fin = sumarDias(horario.fechaInicio, (horario.repeticiones - 1) * horario.intervalo * 7);
+                    return fin > maxima ? fin : maxima;
+                }, '');
+                return ultima(b).localeCompare(ultima(a));
+            });
+            const filtradas = finalizadasOrdenadas.filter(clase => filtroHistorial === 'todos' || clase.estado === filtroHistorial);
+            cerradas.replaceChildren(...(filtradas.length
+                ? filtradas.map(clase => {
+                    const fila = element('li');
+                    const porAusencia = clase.estado === 'cancelada' &&
+                        clase.motivoCancelacion?.toLowerCase().includes('ningún alumno');
+                    fila.className = porAusencia
+                        ? 'clase-historial-ausencia'
+                        : clase.estado === 'cancelada' ? 'clase-historial-cancelada' : 'clase-historial-cerrada';
+                    fila.append(element('p', porAusencia ? 'AUSENCIA ALUMNOS' : clase.estado === 'cancelada' ? 'CANCELADA' : 'TERMINADA'), ...datosDeClase(clase));
+                    return fila;
+                })
+                : [element('li', 'No hay clases que coincidan con ese filtro.') ]));            status.textContent = '';
             return true;
         } catch (error) {
             status.textContent = mensajeDeError(error, 'No se pudieron cargar tus clases.');
@@ -193,9 +215,10 @@ export function crearClasesAlumno(container: HTMLElement): void {
         const rango = desde === hasta ? `el ${fechaLarga(desde)}` : `del ${fechaLarga(desde)} al ${fechaLarga(hasta)}`;
         if (!await confirmAction({
             title: 'Faltar a la clase',
-            confirmText: 'Faltar',
-            message: `Vas a faltar a ${clase.materia} ${rango}. La clase sigue para los demás; a ellos y al docente les llega ` +
-                'un aviso. Si nadie más va a ir a una fecha, esa fecha se cancela.',
+            confirmText: 'Confirmar falta',
+            danger: true,
+            message: `Vas a faltar a ${clase.materia} ${rango}. Si cambiás de idea, podés volver con "Voy a ir". ` +
+                'Pero si nadie más va a ir, esa fecha se cancela para todos y eso ya no se puede deshacer.',
         })) return;
         boton.disabled = true;
         status.textContent = 'Guardando…';
@@ -224,11 +247,58 @@ export function crearClasesAlumno(container: HTMLElement): void {
         }
     }
 
-    container.replaceChildren(
-        element('h1', 'Mis clases'), status,
-        element('h2', 'Clases aceptadas'), aceptadas,
-        element('h2', 'Solicitudes pendientes'), solicitudes,
-    );
+    const tablist = element('div');
+    tablist.className = 'docente-pasos';
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Mis clases');
+    const panelClases = element('div');
+    const panelSolicitudes = element('div');
+    const panelHistorial = element('div');
+    panelSolicitudes.hidden = true;
+    panelHistorial.hidden = true;
+    const tabs = [
+        {label: 'Clases', panel: panelClases, id: 'alumno-clases-panel'},
+        {label: 'Solicitudes pendientes', panel: panelSolicitudes, id: 'alumno-solicitudes-panel'},
+        {label: 'Historial', panel: panelHistorial, id: 'alumno-historial-panel'},
+    ];
+    tabs.forEach(({label, panel, id}, index) => {
+        const tab = element('button', label);
+        tab.type = 'button';
+        tab.id = `alumno-clases-tab-${index}`;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', id);
+        tab.onclick = () => {
+            tablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
+            tab.setAttribute('aria-selected', 'true');
+            panelClases.hidden = panel !== panelClases;
+            panelSolicitudes.hidden = panel !== panelSolicitudes;
+            panelHistorial.hidden = panel !== panelHistorial;
+        };
+        tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+        tablist.append(tab);
+    });
+    panelClases.id = 'alumno-clases-panel';
+    panelClases.setAttribute('role', 'tabpanel');
+    panelClases.append(element('h2', 'Clases aceptadas'), aceptadas);
+    panelSolicitudes.id = 'alumno-solicitudes-panel';
+    panelSolicitudes.setAttribute('role', 'tabpanel');
+    panelSolicitudes.append(element('h2', 'Solicitudes pendientes'), solicitudes);
+    panelHistorial.id = 'alumno-historial-panel';
+    panelHistorial.setAttribute('role', 'tabpanel');
+    const filtroLabel = element('label', 'Mostrar ');
+    const filtro = element('select');
+    for (const [valor, texto] of [['todos', 'Todas'], ['cerrada', 'Terminadas'], ['cancelada', 'Canceladas']] as const) {
+        const opcion = element('option', texto);
+        opcion.value = valor;
+        filtro.append(opcion);
+    }
+    filtro.onchange = () => {
+        filtroHistorial = filtro.value;
+        void cargar();
+    };
+    filtroLabel.append(filtro);
+    panelHistorial.append(element('h2', 'Historial de clases'), filtroLabel, cerradas);
+    container.replaceChildren(element('h1', 'Mis clases'), status, tablist, panelClases, panelSolicitudes, panelHistorial);
     void cargar();
 }
 
@@ -246,6 +316,16 @@ export function textoAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
     const rango = aviso.desde === null || aviso.hasta === null ? ''
         : aviso.desde === aviso.hasta ? `el ${fechaLarga(aviso.desde)}` : `del ${fechaLarga(aviso.desde)} al ${fechaLarga(aviso.hasta)}`;
     switch (aviso.motivo) {
+    case 'aceptacion':
+        return `El docente aceptó ${clase}.`;
+    case 'cancelacion':
+        return `${nombre({nombre: aviso.docenteNombre, apellido: aviso.docenteApellido})} canceló ${clase}.`;
+    case 'cancelacion_puntual':
+        return `Se canceló una fecha de ${clase} ${rango}.`;
+    case 'asistencia':
+        return `${alumno} volvió a confirmar que va a ir a ${clase} ${rango}.`;
+    case 'solicitud':
+        return `${alumno} creó una nueva solicitud para ${clase}.`;
     case 'ausencia':
         return `${alumno} no va a ir a ${clase} ${rango}.`;
     case 'sin_alumnos':

@@ -13,6 +13,8 @@ import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {alumnoOcupadoEn, hoy, minutosDeHora, prepararRegla, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {avisar, bloquearAlumnos} from './participaciones.js';
+import {ocurrenciasEntre as calcularOcurrenciasEntre} from './ocurrencias.js';
+import {cancelarSiNoQuedanFechas} from './clases-docentes.js';
 import {appTypeBehaviours} from './value-types.js';
 import {myContext, myEntities} from './system.js';
 
@@ -54,19 +56,7 @@ export function leerAusencia(value: unknown): {desde: Temporal.PlainDate; hasta:
 /** Las fechas de la regla entre desde y hasta (incluidas), con su intervalo y repeticiones. */
 export function ocurrenciasEntre(regla: Pick<Regla, 'fechaInicio' | 'intervalo' | 'repeticiones'>,
     desde: Temporal.PlainDate, hasta: Temporal.PlainDate): string[] {
-    const inicio = Temporal.PlainDate.from(regla.fechaInicio);
-    const paso = regla.intervalo * 7;
-    const diasHastaDesde = inicio.until(desde, {largestUnit: 'days'}).days;
-    let indice = Math.max(0, Math.ceil(diasHastaDesde / paso));
-    const fechas: string[] = [];
-    for (;;) {
-        if (regla.repeticiones !== null && indice >= regla.repeticiones) break;
-        const fecha = inicio.add({days: indice * paso});
-        if (Temporal.PlainDate.compare(fecha, hasta) > 0) break;
-        fechas.push(fecha.toString());
-        indice++;
-    }
-    return fechas;
+    return calcularOcurrenciasEntre(regla, desde, hasta);
 }
 
 // la clase aceptada (bloqueada) y su docente; el alumno tiene que ser uno de sus aceptados
@@ -158,6 +148,8 @@ export async function crearAusencias(
         await avisar(db, [docente], clase, alumno, 'sin_alumnos', {desde: fecha, hasta: fecha});
         canceladas.push(fecha);
     }
+    // si con eso no le queda ninguna fecha por delante, la clase entera se cancela
+    if (canceladas.length) await cancelarSiNoQuedanFechas(db, clase, motivoSinAlumnos);
 
     const fechas = nuevas.map(nueva => nueva.fecha).sort();
     await avisar(db, [docente, ...aceptados.filter(otro => otro !== alumno)], clase, alumno, 'ausencia',
@@ -169,7 +161,7 @@ export async function crearAusencias(
     horario no lo usa ya en otra clase o solicitud. */
 export async function borrarAusencia(db: Db, clase: string, alumno: string, fecha: Temporal.PlainDate): Promise<void> {
     if (Temporal.PlainDate.compare(fecha, hoy()) < 0) throw new ApiFailure(400, 'No se puede cambiar una fecha pasada.');
-    await claseDelAlumno(db, clase, alumno);
+    const docente = await claseDelAlumno(db, clase, alumno);
     const {rows: reglas} = await db.query<ReglaClaseRow>(sqlReglasDeClases(`clase.${clases.column('id')} = $1`), [clase]);
     const propias = (await ausenciasDe(db, clase)).filter(ausencia => ausencia.alumno === alumno && ausencia.fecha === fecha.toString());
     if (!propias.length) throw new ApiFailure(404, 'No estás faltando a esa fecha.');
@@ -189,4 +181,5 @@ export async function borrarAusencia(db: Db, clase: string, alumno: string, fech
         `AND ${ausencias.column('alumno')} = $2 AND ${ausencias.column('fecha')} = $3`,
         [clase, alumno, fecha.toString()],
     );
+    await avisar(db, [docente], clase, alumno, 'asistencia', {desde: fecha.toString(), hasta: fecha.toString()});
 }

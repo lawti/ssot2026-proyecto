@@ -171,8 +171,17 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .docente-detalle ul { margin: 6px 0; padding-left: 24px; }
 .docente-detalle .actions { margin-top: 14px; }
 .amistades-lista li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; }
-.reserva-clase { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--divider); }
-.reserva-clase form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
+.docente-detalle-perfil { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.docente-detalle-perfil h1 { margin: 0; }
+.docente-detalle-perfil p { margin: 3px 0 0; color: var(--text-muted); }
+.docente-detalle-volver { margin-bottom: 8px; }
+.docente-detalle-materias ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.docente-detalle-materias ul li { padding: 5px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-alt); }
+.reserva-clase { margin-top: 20px; padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.reserva-clase > h2 { margin-top: 0; }
+.reserva-resumen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
+.reserva-resumen p { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-alt); text-align: center; font-weight: 600; }
+.reserva-clase form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px 16px; }
 .reserva-clase .field { min-width: 0; }
 .reserva-clase label { display: block; font-weight: 600; }
 .reserva-clase input, .reserva-clase select { width: 100%; margin-top: 4px; }
@@ -181,11 +190,23 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .reserva-invitaciones label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .reserva-invitaciones input[type=checkbox] { width: auto; margin: 0; }
 .reserva-invitaciones .actions { margin-top: 12px; }
-.reserva-horarios > section { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
-.reserva-horarios h4 { margin: 0 0 8px; text-transform: capitalize; }
-.reserva-horario { margin: 4px; background: var(--surface-alt); }
+.reserva-clase-pantalla { width: 100%; max-width: 920px; margin: 0 auto; }
+.reserva-pantalla-estado { min-height: 24px; margin: 8px 0 12px; }
+.reserva-volver-sticky { position: sticky; top: 8px; z-index: 20; margin: 0 0 12px; background: var(--surface); box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 12%, transparent); }
+.reserva-horarios { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.reserva-horarios > section { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.reserva-horarios h4 { margin: 0 0 10px; text-transform: capitalize; }
+.reserva-horario { display: grid; gap: 3px; width: 100%; min-height: 64px; margin: 6px 0 0; border: 1px solid var(--border); background: var(--surface); text-align: left; }
+.reserva-horario strong { font-size: 1rem; }
+.reserva-horario span { color: var(--text-muted); font-size: .82rem; }
 .reserva-horario:hover:not(:disabled) { border-color: var(--accent-border); background: var(--hover); }
-.reserva-horario.pendiente { border-color: var(--border); background: var(--warning-soft); color: var(--text); }
+.reserva-horario.pendiente { border-left: 4px solid #b8860b; background: var(--warning-soft); color: var(--text); }
+.reserva-invitaciones { padding: 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.reserva-invitaciones-acciones { display: flex; justify-content: flex-end; }
+@media (max-width: 620px) {
+    .reserva-resumen { grid-template-columns: 1fr; }
+    .reserva-horarios { grid-template-columns: 1fr; }
+}
 .table-scroll .field { position: relative; margin: 0; min-width: var(--field-width); }
 .table-scroll .field > label:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .null-option { display: flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--text-muted); }
@@ -202,6 +223,16 @@ td input[type=checkbox] { width: auto; height: auto; }
 .dependency-list > li { margin: 10px 0; }
 .dependency-list ul { margin: 6px 0; padding-left: 20px; color: var(--text-muted); }
 .dependency-list p { margin: 6px 0; }
+.clase-historial-cancelada { border-left: 4px solid #c62828; padding: 8px 10px; background: color-mix(in srgb, #c62828 8%, transparent); }
+.clase-historial-cerrada { border-left: 4px solid #2e7d32; padding: 8px 10px; background: color-mix(in srgb, #2e7d32 8%, transparent); }
+.clase-historial-ausencia { border-left: 4px solid #b8860b; padding: 8px 10px; background: color-mix(in srgb, #f9a825 18%, transparent); }
+.docente-solicitud-clase-nueva { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); box-shadow: inset 4px 0 var(--accent); }
+.docente-clase-fila-cancelada { background: color-mix(in srgb, #c62828 8%, var(--surface)); }
+.docente-clase-fila-terminada { background: color-mix(in srgb, #2e7d32 8%, var(--surface)); }
+.docente-clase-fila-ausencia { background: color-mix(in srgb, #f9a825 18%, var(--surface)); }
+.docente-clase-ausencia { color: #b8860b; font-weight: 700; }
+.docente-clase-cancelada { color: #c62828; font-weight: 700; }
+.docente-clase-terminada { color: #2e7d32; font-weight: 700; }
 .confirm-content { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
 .confirm-icon { font-size: 1.8rem; line-height: 1; flex-shrink: 0; }
 .confirm-dialog h2 { font-size: 1.15rem; margin: 0 0 6px; color: var(--text); }
@@ -375,6 +406,24 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-clases-dialog .field input, .docente-clases-dialog .field select, .docente-clases-dialog .field textarea { display: block; width: 100%; margin-top: 4px; }
 .docente-clases-dialog .field textarea { font: inherit; }
 .docente-clases-dialog-acciones { margin-top: 16px; }
+.busqueda-docentes-panel { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.busqueda-docentes-panel > h2 { margin: 0 0 12px; font-size: 1.12rem; }
+.busqueda-docentes-horarios > form { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); align-items: end; gap: 12px 16px; }
+.busqueda-docentes-horarios > form > div.field { min-width: 0; }
+.busqueda-docentes-horarios > form > section, .busqueda-docentes-horarios > form > div[role], .busqueda-docentes-horarios > form > .actions { grid-column: 1 / -1; }
+.busqueda-docentes-horarios > form > .actions { display: flex; justify-content: flex-end; }
+.busqueda-docentes-resultados { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.busqueda-docentes-resultado { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto; align-items: center; gap: 12px 16px; min-height: 72px; padding: 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--surface-alt); }
+.busqueda-docentes-resultado-principal h3 { margin: 0; }
+.busqueda-docentes-usuario { margin: 2px 0 0; color: var(--text-muted); }
+.busqueda-docentes-resultado .duracion-disponibilidad { margin: 0; }
+@media (max-width: 900px) {
+    .busqueda-docentes-horarios > form { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+}
+@media (max-width: 620px) {
+    .busqueda-docentes-horarios > form { grid-template-columns: minmax(0, 1fr); }
+    .busqueda-docentes-resultado { grid-template-columns: 1fr; }
+}
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }

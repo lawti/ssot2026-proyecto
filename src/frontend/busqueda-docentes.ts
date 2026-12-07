@@ -172,6 +172,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         repeticionesField, sinFinField, grillaContainer, horarioActions,
     );
     horarioSection.append(horarioTitle, horarioForm, horarioStatus, horarioResultsTitle, horarioResults);
+    horarioSection.className = 'busqueda-docentes-panel busqueda-docentes-horarios';
+    horarioResults.className = 'busqueda-docentes-resultados';
     function mostrarDetalleDocente(
         docente: DocenteBusqueda,
         disponibilidadCoincidente?: string,
@@ -182,9 +184,14 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         detalle.className = 'docente-detalle';
         const volver = element('button', 'Volver a resultados');
         volver.type = 'button';
+        volver.className = 'docente-detalle-volver';
         volver.onclick = () => container.replaceChildren(...vistaBusqueda);
-        detalle.append(volver, element('h1', `${docente.nombre} ${docente.apellido}`));
-        detalle.append(element('p', `Usuario: ${docente.usuario}`));
+        const encabezadoPerfil = element('header');
+        encabezadoPerfil.className = 'docente-detalle-perfil';
+        const identidad = element('div');
+        identidad.append(element('h1', `${docente.nombre} ${docente.apellido}`), element('p', `@${docente.usuario}`));
+        encabezadoPerfil.append(identidad);
+        detalle.append(volver, encabezadoPerfil);
 
         const descripcion = element('section');
         descripcion.append(element('h2', 'Descripción'));
@@ -192,6 +199,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         detalle.append(descripcion);
 
         const seccionMaterias = element('section');
+        seccionMaterias.className = 'docente-detalle-materias';
         seccionMaterias.append(element('h2', 'Materias que puede dar'));
         const listaMaterias = element('ul');
         listaMaterias.replaceChildren(...docente.materias.map(materia => element('li', materia)));
@@ -238,19 +246,43 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             }
             solicitar.disabled = true;
             estadoReserva.textContent = 'Cargando opciones de reserva…';
+            const vistaAnterior = [...container.childNodes];
             const panel = element('section');
-            panel.className = 'reserva-clase';
+            panel.className = 'reserva-clase reserva-clase-pantalla';
+            const volverReserva = element('button', '← Volver al docente');
+            volverReserva.type = 'button';
+            volverReserva.className = 'reserva-volver-sticky';
+            volverReserva.onclick = () => {
+                container.replaceChildren(...vistaAnterior);
+            };
             panelReserva = panel;
-            detalle.append(panel);
-            panel.append(element('h2', 'Elegí una opción para reservar'));
-            panel.append(element('p',
-                `La clase dura ${formatoDuracion(contextoReserva.duracionMinutos)} y se repetirá ` +
-                `${contextoReserva.periodicidad.intervaloSemanas === 1 ? 'cada semana' : `cada ${contextoReserva.periodicidad.intervaloSemanas} semanas`}` +
-                `${contextoReserva.periodicidad.repeticiones === null ? ' sin fecha de fin.' : `, ${contextoReserva.periodicidad.repeticiones} veces.`}`));
+            container.replaceChildren(panel);
+            panel.append(volverReserva, element('h1', `Reservar con ${docente.nombre} ${docente.apellido}`));
+            const estadoReservaPantalla = element('p');
+            estadoReservaPantalla.className = 'reserva-pantalla-estado';
+            estadoReservaPantalla.setAttribute('role', 'status');
+            estadoReservaPantalla.setAttribute('aria-live', 'polite');
+            panel.append(estadoReservaPantalla);
+            const mostrarEstadoReserva = (texto: string): void => {
+                estadoReservaPantalla.textContent = texto;
+                estadoReserva.textContent = texto;
+            };
+            const resumen = element('div');
+            resumen.className = 'reserva-resumen';
+            resumen.append(
+                element('p', `${formatoDuracion(contextoReserva.duracionMinutos)} por encuentro`),
+                element('p', contextoReserva.periodicidad.intervaloSemanas === 1
+                    ? 'Repite cada semana'
+                    : `Repite cada ${contextoReserva.periodicidad.intervaloSemanas} semanas`),
+                element('p', contextoReserva.periodicidad.repeticiones === null
+                    ? 'Sin fecha de fin'
+                    : `${contextoReserva.periodicidad.repeticiones} encuentros`),
+            );
+            panel.append(resumen);
 
             try {
                 const {direccion} = await obtenerDireccionDocenteReserva(docente.usuario);
-                if (!detalle.isConnected) return;
+                if (!panel.isConnected) return;
                 const lugarDocente = direccion?.trim() || null;
                 const formulario = element('form');
                 formulario.addEventListener('submit', event => event.preventDefault());
@@ -369,10 +401,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         }
                         const fin = inicio + bloques;
                         const hayPendiente = disponibilidadPendiente?.slice(indice, indice + bloques).includes('1') ?? false;
-                        const reservar = element('button',
-                            `${formatoHora(inicio * minutosPorSlot)}–${formatoHora(fin * minutosPorSlot)} · Reservar${hayPendiente ? ' (hay una solicitud pendiente)' : ''}`);
+                        const reservar = element('button');
                         reservar.type = 'button';
                         reservar.className = `reserva-horario${hayPendiente ? ' pendiente' : ''}`;
+                        const horario = element('strong', `${formatoHora(inicio * minutosPorSlot)}–${formatoHora(fin * minutosPorSlot)}`);
+                        const accion = element('span', hayPendiente ? 'Solicitud pendiente · Elegir' : 'Reservar');
+                        reservar.append(horario, accion);
                         reservar.addEventListener('click', () => { void confirmarReserva(fecha, inicio); });
                         botonesReserva.push(reservar);
                         grupo.append(reservar);
@@ -392,15 +426,15 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         else if (direccionOtra && !direccionOtra.hidden) ubicacion = direccionOtra.value.trim();
                         else if (lugarInput && !lugarSelect) ubicacion = lugarInput.value.trim();
                         if (!ubicacion) {
-                            estadoReserva.textContent = 'Indicá dónde será la clase presencial.';
+                            mostrarEstadoReserva('Indicá dónde será la clase presencial.');
                             return;
                         }
                     } else if (modalidadSelect.value !== 'virtual') {
-                        estadoReserva.textContent = 'Elegí una modalidad para la clase.';
+                        mostrarEstadoReserva('Elegí una modalidad para la clase.');
                         return;
                     }
                     botonesReserva.forEach(opcion => { opcion.disabled = true; });
-                    estadoReserva.textContent = 'Cargando tus amigos…';
+                    mostrarEstadoReserva('Cargando tus amigos…');
                     try {
                         const reserva = {
                             docenteUsuario: docente.usuario,
@@ -413,7 +447,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             ubicacion,
                         } satisfies ReservaClaseRequest;
                         const amistades = await listarAmistadesDisponibles(reserva);
-                        if (!detalle.isConnected) return;
+                        if (!panel.isConnected) return;
 
                         seleccionInvitados.replaceChildren(
                             element('h3', 'Invitá amigos a la clase'),
@@ -443,9 +477,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                 casillas.forEach(casilla => {
                                     casilla.disabled = !casilla.checked && seleccionados >= maximoInvitadosEnPantalla;
                                 });
-                                estadoReserva.textContent = seleccionados >= maximoInvitadosEnPantalla
+                                mostrarEstadoReserva(seleccionados >= maximoInvitadosEnPantalla
                                     ? `Podés invitar hasta ${maximoInvitadosEnPantalla} amigos por clase.`
-                                    : '';
+                                    : '');
                             };
                             for (const casilla of casillas) {
                                 casilla.addEventListener('change', actualizarLimiteInvitados);
@@ -455,7 +489,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             `${formatoFechaCompleta(fecha)} · ${formatoHora(inicioBloque * minutosPorSlot)}–` +
                             `${formatoHora((inicioBloque + bloques) * minutosPorSlot)}`);
                         const accionesInvitados = element('div');
-                        accionesInvitados.className = 'actions';
+                        accionesInvitados.className = 'actions reserva-invitaciones-acciones';
                         const volver = element('button', 'Volver a horarios');
                         volver.type = 'button';
                         volver.onclick = () => {
@@ -463,7 +497,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             formulario.hidden = false;
                             opciones.hidden = false;
                             botonesReserva.forEach(opcion => { opcion.disabled = false; });
-                            estadoReserva.textContent = '';
+                            mostrarEstadoReserva('');
                         };
                         const enviar = element('button', 'Enviar solicitud');
                         enviar.type = 'button';
@@ -474,48 +508,45 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         formulario.hidden = true;
                         opciones.hidden = true;
                         seleccionInvitados.hidden = false;
-                        estadoReserva.textContent = '';
+                        mostrarEstadoReserva('');
 
                         async function enviarSolicitud(): Promise<void> {
                             enviar.disabled = true;
                             volver.disabled = true;
-                            estadoReserva.textContent = 'Enviando la solicitud…';
+                            mostrarEstadoReserva('Enviando la solicitud…');
                             try {
                                 const invitados = [...seleccionInvitados.querySelectorAll<HTMLInputElement>(
                                     'input[name="invitados"]:checked',
                                 )].map(casilla => casilla.value);
                                 const creada = await reservarClase({...reserva, invitados});
-                                estadoReserva.textContent = invitados.length
+                                mostrarEstadoReserva(invitados.length
                                     ? `Solicitud enviada. La clase está ${creada.estado}; ` +
                                         `se agregó${invitados.length === 1 ? '' : 'n'} ${invitados.length} amigo${invitados.length === 1 ? '' : 's'} ` +
                                         `como participante${invitados.length === 1 ? '' : 's'} pendiente${invitados.length === 1 ? '' : 's'}.`
-                                    : `Solicitud enviada. La clase está ${creada.estado}.`;
-                                panel.remove();
+                                    : `Solicitud enviada. La clase está ${creada.estado}.`);
                                 panelReserva = undefined;
                                 solicitar.disabled = true;
+                                container.replaceChildren(...vistaAnterior);
                             } catch (error) {
-                                estadoReserva.textContent = error instanceof Error
-                                    ? error.message : 'No se pudo enviar la solicitud de clase.';
+                                mostrarEstadoReserva(error instanceof Error
+                                    ? error.message : 'No se pudo enviar la solicitud de clase.');
                                 enviar.disabled = false;
                                 volver.disabled = false;
                             }
                         }
                     } catch (error) {
-                        estadoReserva.textContent = error instanceof Error
-                            ? error.message : 'No se pudieron cargar tus amigos.';
+                        mostrarEstadoReserva(error instanceof Error
+                            ? error.message : 'No se pudieron cargar tus amigos.');
                         botonesReserva.forEach(opcion => { opcion.disabled = false; });
                     }
                 };
-                estadoReserva.textContent = '';
+                mostrarEstadoReserva('');
             } catch (error) {
-                if (detalle.isConnected) {
-                    estadoReserva.textContent = error instanceof Error
-                        ? error.message : 'No se pudieron cargar las opciones de reserva.';
-                    panel.remove();
-                    panelReserva = undefined;
-                }
+                mostrarEstadoReserva(error instanceof Error
+                    ? error.message : 'No se pudieron cargar las opciones de reserva.');
+                panelReserva = undefined;
             } finally {
-                if (detalle.isConnected) solicitar.disabled = false;
+                if (panel.isConnected) solicitar.disabled = false;
             }
         }
     }
@@ -526,21 +557,26 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     ): void {
         horarioResults.replaceChildren(...docentes.map(docente => {
             const item = element('li');
-            const alcanzaDuracion = docente.duracionDisponibleMinutos >= contextoReserva.duracionMinutos;
-            const detalleDuracion = element('span', alcanzaDuracion
-                ? `Duración de clase: ${formatoDuracion(docente.duracionDisponibleMinutos)} (alcanza lo elegido)`
-                : `Duración máxima: ${formatoDuracion(docente.duracionDisponibleMinutos)} (menor a lo elegido)`);
-            detalleDuracion.className = `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`;
+            item.className = 'busqueda-docentes-resultado';
+            const principal = element('div');
+            principal.className = 'busqueda-docentes-resultado-principal';
             const encabezado = element('h3', nombreVisible(docente));
-            encabezado.append(document.createTextNode(' — '), detalleDuracion);
-            item.append(encabezado);
-            const verDocente = element('button', 'Ver docente');
+            const usuario = element('p', `@${docente.usuario}`);
+            usuario.className = 'busqueda-docentes-usuario';
+            principal.append(encabezado, usuario);
+            const alcanzaDuracion = docente.duracionDisponibleMinutos >= contextoReserva.duracionMinutos;
+            const detalleDuracion = element('p', alcanzaDuracion
+                ? `Hasta ${formatoDuracion(docente.duracionDisponibleMinutos)} · Coincide con tu búsqueda`
+                : `Máximo ${formatoDuracion(docente.duracionDisponibleMinutos)} · Menor que la duración elegida`);
+            detalleDuracion.className = `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`;
+            const verDocente = element('button', 'Ver horarios');
             verDocente.type = 'button';
+            verDocente.className = 'primary';
             verDocente.onclick = () => mostrarDetalleDocente(
                 docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
                 contextoReserva,
             );
-            item.append(verDocente);
+            item.append(principal, detalleDuracion, verDocente);
             return item;
         }));
     }
@@ -696,7 +732,41 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         }
     }
 
-    vistaBusqueda = [heading, ...buscador.elementos, horarioSection];
+    const nombreSection = element('section');
+    nombreSection.className = 'busqueda-docentes-panel';
+    nombreSection.append(element('h2', 'Buscar por nombre'), ...buscador.elementos);
+
+    const tablist = element('div');
+    tablist.className = 'docente-pasos';
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Buscar docentes');
+    const panelNombre = element('div');
+    panelNombre.id = 'busqueda-docentes-nombre';
+    panelNombre.setAttribute('role', 'tabpanel');
+    panelNombre.append(nombreSection);
+    const panelHorario = element('div');
+    panelHorario.id = 'busqueda-docentes-horario';
+    panelHorario.setAttribute('role', 'tabpanel');
+    panelHorario.append(horarioSection);
+    panelHorario.hidden = true;
+    const tabs = [{label: 'Por nombre', panel: panelNombre}, {label: 'Por horario', panel: panelHorario}];
+    tabs.forEach(({label, panel}, index) => {
+        const tab = element('button', label);
+        tab.type = 'button';
+        tab.id = `busqueda-docentes-tab-${index}`;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+        tab.onclick = () => {
+            tablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
+            tab.setAttribute('aria-selected', 'true');
+            panelNombre.hidden = panel !== panelNombre;
+            panelHorario.hidden = panel !== panelHorario;
+        };
+        tablist.append(tab);
+    });
+
+    vistaBusqueda = [heading, tablist, panelNombre, panelHorario];
     container.replaceChildren(...vistaBusqueda);
     void loadScheduleOptions();
     selectorMaterias.mostrar();

@@ -1,4 +1,4 @@
-import type {AlumnoClasesResponse, AusenciaRequest, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
+import type {AlumnoClasesResponse, AusenciaRequest, EstadoClase, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
@@ -239,6 +239,11 @@ export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse>
 export async function actualizarDisponibilidadDocente(disponibilidad: string): Promise<void> {
     await request('/api/docentes/horarios', 'PUT', {disponibilidad});
 }
+/* Los estados de clase del SSOT: el Record obliga a listarlos todos, así que si value-types.ts
+   agrega uno el compilador avisa acá. */
+const estadosClase: Record<EstadoClase, true> = {
+    pendiente: true, aceptada: true, rechazada: true, cancelada: true, cerrada: true, retirada: true,
+};
 function esDocenteClase(value: unknown): value is DocenteClase {
     if (typeof value !== 'object' || value === null ||
         !('id' in value) || typeof value.id !== 'string' ||
@@ -246,6 +251,7 @@ function esDocenteClase(value: unknown): value is DocenteClase {
         !('presencial' in value) || typeof value.presencial !== 'boolean' ||
         !('ubicacion' in value) || (typeof value.ubicacion !== 'string' && value.ubicacion !== null) ||
         !('motivoCancelacion' in value) || (typeof value.motivoCancelacion !== 'string' && value.motivoCancelacion !== null) ||
+        !('estado' in value) || typeof value.estado !== 'string' || !Object.hasOwn(estadosClase, value.estado) ||
         !('participantes' in value) || !Array.isArray(value.participantes) ||
         !('horarios' in value) || !Array.isArray(value.horarios)) return false;
     return value.participantes.every(participante =>
@@ -281,6 +287,14 @@ export async function obtenerClasesDocente(): Promise<DocenteClase[]> {
     if (typeof response !== 'object' || response === null || !('clases' in response) ||
         !Array.isArray(response.clases) || !response.clases.every(esDocenteClase)) {
         throw new Error('El servidor devolvió una lista de clases inválida.');
+    }
+    return response.clases;
+}
+export async function obtenerClasesFinalizadasDocente(): Promise<DocenteClase[]> {
+    const response: unknown = await (await request('/api/docentes/clases/finalizadas')).json();
+    if (typeof response !== 'object' || response === null || !('clases' in response) ||
+        !Array.isArray(response.clases) || !response.clases.every(esDocenteClase)) {
+        throw new Error('El servidor devolvió una lista de clases finalizadas inválida.');
     }
     return response.clases;
 }

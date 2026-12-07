@@ -3,14 +3,14 @@ import {boxType, commonTypeBehaviours, commonTypeDefs, notParsed, parsed, type T
 const rolValues = ['alumno', 'docente', 'administrador'] as const;
 const nivelAcademicoValues = ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro'] as const;
 // retirada: se bajaron todos sus alumnos mientras era una solicitud
-const estadoClaseValues = ['pendiente', 'aceptada', 'rechazada', 'cancelada', 'retirada'] as const;
+const estadoClaseValues = ['pendiente', 'aceptada', 'rechazada', 'cancelada', 'cerrada', 'retirada'] as const;
 const estadoSolicitudValues = ['abierta', 'aceptada', 'rechazada', 'retirada'] as const;
 const estadoSolicitanteValues = ['activo', 'retirado'] as const;
 const estadoAmistadValues = ['pendiente', 'aceptada', 'rechazada', 'bloqueada'] as const;
 const estadoParticipanteValues = ['pendiente', 'aceptado', 'rechazado', 'baja'] as const;
 /* de qué avisa un aviso de clase: un alumno se bajó, salió porque se aceptó otra clase suya en ese
    horario, va a faltar a algunas fechas, o nadie va a ir a una fecha y esa repetición se canceló */
-const motivoAvisoValues = ['baja', 'choque', 'ausencia', 'sin_alumnos'] as const;
+const motivoAvisoValues = ['baja', 'choque', 'ausencia', 'sin_alumnos', 'aceptacion', 'cancelacion', 'cancelacion_puntual', 'asistencia', 'solicitud'] as const;
 
 /* Disponibilidad: un carácter '0'/'1' por media hora de la semana, de lunes 00:00 a domingo 23:30.
    El bit i corresponde a dia*48 + hora*2 + (minutos >= 30 ? 1 : 0), con lunes = 0.

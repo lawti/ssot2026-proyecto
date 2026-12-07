@@ -124,9 +124,20 @@ test('PostgreSQL: the first accepted request wins, its student leaves the overla
                 desde: null, hasta: null,
             });
             const avisosJuan = await avisosDe(juan.usuario);
-            assert.deepEqual(avisosJuan.map(({motivo, clase, paraMi}) => ({motivo, clase, paraMi})), [{motivo: 'choque', clase: b, paraMi: true}]);
-            assert.deepEqual((await avisosDe(docenteB.usuario)).map(({motivo, clase}) => ({motivo, clase})), [{motivo: 'choque', clase: b}]);
-            assert.deepEqual(await avisosDe(docenteA.usuario), []);
+            // sale de Física por el choque y se entera de que Álgebra quedó aceptada
+            assert.deepEqual(avisosJuan.map(({motivo, clase, paraMi}) => ({motivo, clase, paraMi})), [
+                {motivo: 'choque', clase: b, paraMi: true},
+                {motivo: 'aceptacion', clase: c1, paraMi: true},
+            ]);
+            // la docente B ya tenía el aviso de la solicitud nueva, y ahora el del choque
+            assert.deepEqual((await avisosDe(docenteB.usuario)).map(({motivo, clase}) => ({motivo, clase})), [
+                {motivo: 'solicitud', clase: b},
+                {motivo: 'choque', clase: b},
+            ]);
+            // a la docente A solo le queda el aviso de la solicitud que ya aceptó
+            assert.deepEqual((await avisosDe(docenteA.usuario)).map(({motivo, clase}) => ({motivo, clase})), [
+                {motivo: 'solicitud', clase: c1},
+            ]);
 
             // los avisos vistos no vuelven, y nadie marca los de otro
             assert.equal((await request('/api/clases/avisos/vistos', 'POST', {ids: [avisoAna.id]}, juan.usuario)).status, 204);
@@ -141,11 +152,12 @@ test('PostgreSQL: the first accepted request wins, its student leaves the overla
             assert.deepEqual(await claseDe(b), {estado: 'retirada', motivo_cancelacion: 'Todos los alumnos se bajaron de la solicitud.'});
             const avisosB = await avisosDe(docenteB.usuario);
             assert.deepEqual(avisosB.map(({motivo, alumnoUsuario, estadoClase}) => ({motivo, alumnoUsuario, estadoClase})), [
+                {motivo: 'solicitud', alumnoUsuario: ana.usuario, estadoClase: 'retirada'},
                 {motivo: 'choque', alumnoUsuario: juan.usuario, estadoClase: 'retirada'},
                 {motivo: 'baja', alumnoUsuario: ana.usuario, estadoClase: 'retirada'},
             ]);
-            // Juan ya no estaba en Física: no le llega
-            assert.equal((await avisosDe(juan.usuario)).length, 1);
+            // Juan ya no estaba en Física: no le llega (sigue con el del choque y el de Álgebra aceptada)
+            assert.equal((await avisosDe(juan.usuario)).length, 2);
             assert.equal((await request(`/api/alumnos/clases/${b}/baja`, 'POST', {}, ana.usuario)).status, 409);
 
             // con Álgebra aceptada, Juan no puede pedir otra clase en ese horario

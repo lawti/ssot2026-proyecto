@@ -10,6 +10,7 @@ import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
 import {registerAlumnoClassesApi} from '../dist/backend/clases-alumnos.js';
 import {registerAvisosClasesApi} from '../dist/backend/avisos-clases.js';
+import {ocurrenciasEntre, ocurrenciaValida} from '../dist/backend/ocurrencias.js';
 import {slotsPorDia, slotsPorSemana, zonaHoraria} from '../dist/backend/value-types.js';
 import {withTestDatabase} from './helpers/database.mjs';
 
@@ -19,6 +20,17 @@ const ana = {id: '00000000-0000-4000-8000-000000000002', usuario: 'ana', nombre:
 const docenteA = {id: '00000000-0000-4000-8000-000000000003', usuario: 'pia.rios', nombre: 'Pía', apellido: 'Ríos', rol: 'docente', version_sesion: 'v1'};
 const docenteB = {id: '00000000-0000-4000-8000-000000000004', usuario: 'leo.diaz', nombre: 'Leo', apellido: 'Díaz', rol: 'docente', version_sesion: 'v1'};
 const algebra = '00000000-0000-4000-8000-0000000000a1';
+
+test('occurrence dates accept only real weekly class dates', () => {
+    const regla = {fechaInicio: '2026-12-07', intervalo: 1, repeticiones: 4};
+    const desde = Temporal.PlainDate.from('2026-12-06');
+    const hasta = Temporal.PlainDate.from('2026-12-08');
+
+    assert.deepEqual(ocurrenciasEntre(regla, desde, hasta), ['2026-12-07']);
+    assert.equal(ocurrenciaValida(regla, Temporal.PlainDate.from('2026-12-07')), true);
+    assert.equal(ocurrenciaValida(regla, Temporal.PlainDate.from('2026-12-06')), false);
+    assert.equal(ocurrenciaValida(regla, Temporal.PlainDate.from('2026-12-08')), false);
+});
 
 test('PostgreSQL: a student skips one date or a range, nobody left cancels the date, and a freed slot cannot be taken back', {timeout: 30000}, async () => {
     await withTestDatabase(async ({pool}) => {

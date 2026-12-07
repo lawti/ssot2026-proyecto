@@ -13,7 +13,7 @@ import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, appTypeDefs, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
 import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
-import {bloquearAlumnos, cerrarSiQuedaVacia} from './participaciones.js';
+import {avisar, bloquearAlumnos, cerrarSiQuedaVacia} from './participaciones.js';
 import {myContext, myEntities} from './system.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
@@ -25,6 +25,7 @@ type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
 };
 type DocenteReservaRow = Pick<StoredRow<'docentes'>, 'id' | 'direccion' | 'disponibilidad'>;
 export type ReglaClaseRow = {
+    clase: string;
     docente: string;
     estado: 'aceptada' | 'pendiente';
     fechaInicio: string;
@@ -34,7 +35,7 @@ export type ReglaClaseRow = {
     repeticiones: number | null;
     cancelaciones: string[];
 };
-type ReglaAlumnoRow = Omit<ReglaClaseRow, 'docente'> & {alumno: string};
+type ReglaAlumnoRow = Omit<ReglaClaseRow, 'clase' | 'docente'> & {alumno: string};
 type AmigoReservaRow = {id: string; usuario: string; nombre: string; apellido: string};
 export type ReglaAceptada = {
     fechaInicio: Temporal.PlainDate;
@@ -75,7 +76,8 @@ const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk
 /* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
    canceladas de cada regla. La usan la reserva y la búsqueda por horario. */
 export const sqlReglasDeClases = (filtro: string): string =>
-    `SELECT clase.${clases.column('docente')} AS docente, clase.${clases.column('estado')} AS estado, ` +
+    `SELECT clase.${clases.column('id')} AS clase, clase.${clases.column('docente')} AS docente, ` +
+    `clase.${clases.column('estado')} AS estado, ` +
     `regla.${reglasHorarias.column('fecha_inicio')}::text AS "fechaInicio", ` +
     `regla.${reglasHorarias.column('hora_inicio')} AS "horaInicio", ` +
     `regla.${reglasHorarias.column('hora_fin')} AS "horaFin", ` +
@@ -652,6 +654,9 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
                 }, 'create');
                 await insertPreparedRow(client, participanteEntity, participanteInvitado);
             }
+            if (!invitados.length) {
+                await avisar(client, [docente.id], clase['id'], alumnoActual, 'solicitud');
+            }
             await client.query('COMMIT');
             transactionStarted = false;
             res.status(201).json({
@@ -717,6 +722,22 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             if (!result.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
             // si quien la pidió ya se bajó y este era el último invitado, la solicitud se queda sin nadie
             if (estado === 'rechazado') await cerrarSiQuedaVacia(client, clase, 'retirada');
+            const armada = await client.query<{docente: string; alumno: string}>(
+                `SELECT clase.${clases.column('docente')} AS docente, ` +
+                `participante.${participantes.column('alumno')} AS alumno ` +
+                `FROM ${clases.table} AS clase ` +
+                `JOIN ${participantes.table} AS participante ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
+                `WHERE clase.${clases.column('id')} = $1 ` +
+                `AND clase.${clases.column('estado')} = 'pendiente' ` +
+                `AND participante.${participantes.column('estado')} = 'aceptado' ` +
+                `AND NOT EXISTS (SELECT 1 FROM ${participantes.table} AS pendiente ` +
+                `WHERE pendiente.${participantes.column('clase')} = clase.${clases.column('id')} ` +
+                `AND pendiente.${participantes.column('estado')} = 'pendiente') LIMIT 1`,
+                [clase],
+            );
+            if (armada.rows[0]) {
+                await avisar(client, [armada.rows[0].docente], clase, armada.rows[0].alumno, 'solicitud');
+            }
             await client.query('COMMIT');
             transactionStarted = false;
         } catch (error) {
