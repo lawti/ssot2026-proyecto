@@ -55,7 +55,7 @@ test('server startup, authenticated CRUD and atomic bulk deletion use the app co
                 assert.equal((await send('materias', 'POST', {materia: 'Álgebra'})).status, 204);
                 assert.equal((await send('dictados', 'POST', {docente, materia: 'Álgebra'})).status, 204);
                 assert.equal((await send('clases', 'POST', {docente, materia: 'Álgebra', presencial: true,
-                    ubicacion: 'Calle 123', estado: 'aceptada', motivo_cancelacion: null})).status, 204);
+                    ubicacion: 'Calle 123', estado: 'aceptada', motivo_cancelacion: null, causa_cierre: null})).status, 204);
                 clase = (await pool.query('SELECT id FROM ssot.clases')).rows[0].id;
             });
             await t.test('CRUD preserves types, unrelated fields and composite keys', async () => {
