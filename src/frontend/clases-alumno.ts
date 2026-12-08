@@ -36,8 +36,9 @@ function resumenCompaneros(clase: AlumnoClase): string {
 }
 
 
-/** Mis clases. `semana`: la fecha cuya semana muestra el calendario al entrar (#68). */
-export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: string} = {}): void {
+/** Mis clases. `semana`: la fecha cuya semana muestra el calendario al entrar (#68); `buscarDocente`:
+    lleva a la búsqueda, que desde la vista principal tiene que estar a mano. */
+export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: string; buscarDocente?: () => void} = {}): void {
     const status = element('p');
     status.setAttribute('role', 'status');
     status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
@@ -332,7 +333,17 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
     };
     filtroLabel.append(filtro);
     panelHistorial.append(element('h2', 'Historial de clases'), filtroLabel, cerradas);
-    container.replaceChildren(element('h1', 'Mis clases'), status, tablist, panelClases, panelHistorial);
+    const encabezado = element('div');
+    encabezado.className = 'mis-clases-encabezado';
+    encabezado.append(element('h1', 'Mis clases'));
+    if (opciones.buscarDocente) {
+        const buscar = element('button', 'Buscar docente');
+        buscar.type = 'button';
+        buscar.className = 'primary';
+        buscar.onclick = opciones.buscarDocente;
+        encabezado.append(buscar);
+    }
+    container.replaceChildren(encabezado, status, tablist, panelClases, panelHistorial);
     void cargar();
 }
 
