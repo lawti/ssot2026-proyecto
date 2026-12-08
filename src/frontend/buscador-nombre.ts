@@ -2,7 +2,8 @@
    mientras se escribe, la búsqueda completa al enviarlo y la lista de resultados. Cada pantalla
    dice qué buscar, cómo nombrar a cada uno y qué acciones van al lado de cada resultado. */
 
-import {element} from './dom.js';
+import {element, mostrarEstado} from './dom.js';
+import {crearTarjetaPersona, type DatosTarjeta} from './tarjeta-persona.js';
 
 const minimoCaracteresSugerencia = 3;
 const esperaSugerencias = 250;
@@ -22,14 +23,18 @@ export type BuscadorPorNombre<T> = {
     actualizar(persona: T): void;
 };
 
-export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
+type Persona = {usuario: string; nombre: string; apellido: string};
+
+export function crearBuscadorPorNombre<T extends Persona>(opciones: {
     /** Prefijo de los ids: `${id}-search` y `${id}-suggestions`. */
     id: string;
     etiqueta: string;
     buscar: (q: string, limite?: number) => Promise<readonly T[]>;
     nombreVisible: (persona: T) => string;
-    /** Lo que va al lado del nombre en cada resultado. */
-    acciones: (persona: T) => HTMLElement[];
+    /** Cómo se ve cada resultado: su detalle y si se abre o tiene acciones (tarjeta-persona.ts). */
+    tarjeta?: (persona: T) => Omit<DatosTarjeta, 'nombre' | 'apellido' | 'usuario'>;
+    /** Atajo: solo botones dentro de la tarjeta. */
+    acciones?: (persona: T) => HTMLElement[];
     mensajes: {vacio: string; buscando: string; sinResultados: string; elegido: string; encontrados: (cantidad: number) => string};
 }): BuscadorPorNombre<T> {
     const {mensajes} = opciones;
@@ -83,6 +88,7 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
     status.setAttribute('aria-live', 'polite');
     const resultsTitle = element('h2', 'Resultados');
     const results = element('ul');
+    results.className = 'tarjetas-personas';
     const items = new Map<string, HTMLLIElement>();
 
     let suggestionTimer: number | undefined;
@@ -94,7 +100,8 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
     }
 
     function dibujar(item: HTMLLIElement, persona: T): void {
-        item.replaceChildren(element('h3', opciones.nombreVisible(persona)), ...opciones.acciones(persona));
+        item.replaceChildren(crearTarjetaPersona({
+            ...(opciones.tarjeta?.(persona) ?? {acciones: opciones.acciones?.(persona) ?? []}), nombre: persona.nombre, apellido: persona.apellido, usuario: persona.usuario}));
     }
 
     function renderResults(personas: readonly T[]): void {
@@ -114,16 +121,16 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
         suggestions.hidden = true;
         input.value = persona.usuario;
         renderResults([persona]);
-        status.textContent = mensajes.elegido;
+        mostrarEstado(status, mensajes.elegido);
     }
 
     async function showSuggestions(query: string, generation: number): Promise<void> {
-        status.textContent = 'Buscando opciones…';
+        mostrarEstado(status, 'Buscando opciones…');
         try {
             const personas = await opciones.buscar(query, maximoSugerencias);
             if (generation !== requestGeneration || input.value.trim() !== query) return;
             if (!personas.length) {
-                status.textContent = mensajes.sinResultados;
+                mostrarEstado(status, mensajes.sinResultados);
                 return;
             }
             suggestions.replaceChildren(...personas.map(persona => {
@@ -135,10 +142,10 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
                 return item;
             }));
             suggestions.hidden = false;
-            status.textContent = `${personas.length} sugerencias disponibles.`;
+            mostrarEstado(status, `${personas.length} sugerencias disponibles.`);
         } catch (error) {
             if (generation !== requestGeneration) return;
-            status.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las sugerencias.';
+            mostrarEstado(status, error instanceof Error ? error.message : 'No se pudieron cargar las sugerencias.');
         }
     }
 
@@ -150,7 +157,7 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
         suggestions.replaceChildren();
         suggestions.hidden = true;
         renderResults([]);
-        status.textContent = '';
+        mostrarEstado(status, '');
         if (query.length < minimoCaracteresSugerencia) return;
         suggestionTimer = window.setTimeout(() => {
             suggestionTimer = undefined;
@@ -171,25 +178,25 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
         suggestions.hidden = true;
         renderResults([]);
         if (!query) {
-            status.textContent = mensajes.vacio;
+            mostrarEstado(status, mensajes.vacio);
             input.focus();
             return;
         }
 
         submit.disabled = true;
-        status.textContent = mensajes.buscando;
+        mostrarEstado(status, mensajes.buscando);
         try {
             const personas = await opciones.buscar(query);
             if (generation !== requestGeneration || input.value.trim() !== query) return;
             if (!personas.length) {
-                status.textContent = mensajes.sinResultados;
+                mostrarEstado(status, mensajes.sinResultados, true);
                 return;
             }
-            status.textContent = mensajes.encontrados(personas.length);
+            mostrarEstado(status, mensajes.encontrados(personas.length));
             renderResults(personas);
         } catch (error) {
             if (generation !== requestGeneration) return;
-            status.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda.';
+            mostrarEstado(status, error instanceof Error ? error.message : 'No se pudo completar la búsqueda.');
         } finally {
             if (generation === requestGeneration) submit.disabled = false;
         }

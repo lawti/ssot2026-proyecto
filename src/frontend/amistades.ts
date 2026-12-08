@@ -6,6 +6,7 @@ import {avisosAmistad, borrarAmistad, buscarAlumnos, enviarSolicitudAmistad, lis
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
+import {crearTarjetaPersona} from './tarjeta-persona.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
@@ -114,7 +115,11 @@ export function crearAmistades(container: HTMLElement): void {
     };
     type Seccion = keyof typeof secciones;
     const nombresSecciones = Object.keys(secciones) as Seccion[];
-    const listas = Object.fromEntries(nombresSecciones.map(nombre => [nombre, element('ul')])) as Record<Seccion, HTMLUListElement>;
+    const listas = Object.fromEntries(nombresSecciones.map(nombre => {
+        const lista = element('ul');
+        lista.className = 'tarjetas-personas';
+        return [nombre, lista];
+    })) as Record<Seccion, HTMLUListElement>;
 
     async function cargar(): Promise<void> {
         try {
@@ -122,11 +127,13 @@ export function crearAmistades(container: HTMLElement): void {
             buscador.input.maxLength = amistades.largoBusqueda; // el mismo tope que valida el servidor
             for (const nombre of nombresSecciones) {
                 const alumnos = amistades[nombre];
+                const vacia = element('li', secciones[nombre].vacia);
+                vacia.className = 'sin-resultados';
                 listas[nombre].replaceChildren(...(alumnos.length ? alumnos.map(alumno => {
                     const item = element('li');
-                    item.append(element('span', nombreVisible(alumno)), ...secciones[nombre].acciones(alumno));
+                    item.append(crearTarjetaPersona({...alumno, acciones: secciones[nombre].acciones(alumno)}));
                     return item;
-                }) : [element('li', secciones[nombre].vacia)]));
+                }) : [vacia]));
             }
         } catch (error) {
             status.textContent = mensajeDeError(error, 'No se pudieron cargar tus amistades.');
