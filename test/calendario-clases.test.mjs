@@ -1,7 +1,7 @@
 /* El calendario de "Mis clases" (issue #34): qué cae en cada semana. src/frontend/calendario-clases.ts */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {eventosDeLaSemana, invitadosSinResponder, lunesDe} from '../dist/frontend/calendario-clases.js';
+import {eventosDeLaSemana, franjaVisible, invitadosSinResponder, lineasQueEntran, lunesDe} from '../dist/frontend/calendario-clases.js';
 
 const clase = (id, estado, horarios) => ({
     id, estado, materia: `Materia ${id}`, docenteUsuario: 'pia', docenteNombre: 'Pía', docenteApellido: 'Ríos',
@@ -61,4 +61,20 @@ test('overlapping events on the same day go side by side', () => {
         clase('z', 'pendiente', [{fechaInicio: '2026-12-07', horaInicio: '19:30:00', horaFin: '20:00:00'}]),
     ], '2026-12-07');
     assert.deepEqual(eventos.map(({clase, carril, carriles}) => [clase, carril, carriles]), [['x', 0, 2], ['y', 1, 2], ['z', 0, 1]]);
+});
+
+test('the grid shows an hour of margin and at least six hours, inside the day', () => {
+    const franja = (...horas) => franjaVisible(horas.map(([inicio, fin]) => ({inicioMinutos: inicio * 60, finMinutos: fin * 60})));
+    assert.deepEqual(franjaVisible([]), {desde: 8 * 60, hasta: 20 * 60});
+    assert.deepEqual(franja([18, 19]), {desde: 15 * 60, hasta: 21 * 60});         // una sola clase: seis horas alrededor
+    assert.deepEqual(franja([9, 10], [17, 18.5]), {desde: 8 * 60, hasta: 20 * 60}); // margen de una hora, redondeado
+    assert.deepEqual(franja([0.5, 1.5]), {desde: 0, hasta: 6 * 60});              // no empieza antes de las 0
+    assert.deepEqual(franja([22.5, 23.5]), {desde: 18 * 60, hasta: 24 * 60});     // ni termina después de las 24
+});
+
+test('short events keep fewer lines instead of being cut', () => {
+    assert.equal(lineasQueEntran(60), 3);  // materia, horario, docente
+    assert.equal(lineasQueEntran(45), 2);  // sin el docente
+    assert.equal(lineasQueEntran(30), 1);  // "hora materia"
+    assert.equal(lineasQueEntran(15), 1);
 });

@@ -93,7 +93,29 @@ const formatoDia = new Intl.DateTimeFormat('es-AR', {day: 'numeric', month: 'sho
 const formatoSemana = new Intl.DateTimeFormat('es-AR', {day: 'numeric', month: 'long', timeZone: 'UTC'});
 const fechaUtc = (fecha: string): Date => new Date(`${fecha}T00:00:00Z`);
 const hora = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-const pixelesPorHora = 48;
+const pixelesPorHora = 60;
+// cada línea de texto de un evento (font-size .75rem, line-height 1.25) y el relleno de arriba y abajo
+const pixelesPorLinea = 15;
+const rellenoEvento = 8;
+
+/** Las horas que muestra la grilla: de una hora antes de la primera clase a una después de la última,
+    y al menos `minimoHoras` (una sola clase no queda apretada en una franja); sin clases, una tarde típica. */
+export function franjaVisible(eventos: readonly Pick<EventoCalendario, 'inicioMinutos' | 'finMinutos'>[], minimoHoras = 6): {desde: number; hasta: number} {
+    if (!eventos.length) return {desde: 8 * 60, hasta: 20 * 60};
+    let desde = Math.max(0, Math.floor(Math.min(...eventos.map(evento => evento.inicioMinutos)) / 60) * 60 - 60);
+    let hasta = Math.min(24 * 60, Math.ceil(Math.max(...eventos.map(evento => evento.finMinutos)) / 60) * 60 + 60);
+    // si no llega al mínimo, se agranda hacia los dos lados sin salirse del día
+    while (hasta - desde < minimoHoras * 60) {
+        if (desde > 0) desde -= 60;
+        if (hasta - desde < minimoHoras * 60 && hasta < 24 * 60) hasta += 60;
+        if (desde === 0 && hasta === 24 * 60) break;
+    }
+    return {desde, hasta};
+}
+
+/** Cuántas líneas entran en un evento de esa duración: con lo que no entra se arma una versión corta. */
+export const lineasQueEntran = (minutos: number): number =>
+    Math.max(1, Math.floor((minutos / 60 * pixelesPorHora - rellenoEvento) / pixelesPorLinea));
 
 /** El calendario: una semana con navegación. `mostrar` lo redibuja con las clases que se cargaron;
     `semana` arranca en la semana de esa fecha (por ejemplo, la de una clase recién pedida, #68). */
@@ -123,10 +145,9 @@ export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; 
     function dibujar(): void {
         titulo.textContent = `Semana del ${formatoSemana.format(fechaUtc(lunes))} al ${formatoSemana.format(fechaUtc(sumarDias(lunes, 6)))}`;
         const eventos = eventosDeLaSemana(ultimas, lunes);
-        // de la primera a la última hora con clases (redondeado a la hora), o una tarde típica si no hay
-        const desde = eventos.length ? Math.floor(Math.min(...eventos.map(evento => evento.inicioMinutos)) / 60) * 60 : 8 * 60;
-        const hasta = eventos.length ? Math.ceil(Math.max(...eventos.map(evento => evento.finMinutos)) / 60) * 60 : 20 * 60;
+        const {desde, hasta} = franjaVisible(eventos);
         const alto = (hasta - desde) / 60 * pixelesPorHora;
+        grilla.style.setProperty('--hora', `${pixelesPorHora}px`);
 
         const horas = element('ol');
         horas.className = 'calendario-horas';
@@ -153,9 +174,23 @@ export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; 
                 const nota = evento.fechaEstado === 'cancelada' ? ' · cancelada'
                     : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
                     : evento.tipo === 'pendiente' ? ' · pendiente' : '';
-                item.append(elementoMateria('strong', evento.materia),
-                    element('span', `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}${nota}`),
-                    element('span', evento.docente));
+                const horario = `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}`;
+                const materia = elementoMateria('strong', evento.materia);
+                // el texto completo, al pasar el mouse y para los lectores de pantalla
+                item.title = `${materia.textContent} · ${horario}${nota} · ${evento.docente}`;
+                item.setAttribute('aria-label', item.title);
+                /* cada línea entra entera o termina en "…"; si no entran las tres, primero se va el
+                   docente, y en una clase muy corta queda una sola línea: la hora y la materia */
+                const lineas = lineasQueEntran(evento.finMinutos - evento.inicioMinutos);
+                if (lineas === 1) {
+                    materia.prepend(`${hora(evento.inicioMinutos)} `);
+                    item.classList.add('una-linea');
+                    item.append(materia);
+                } else {
+                    // el estado ya lo dice el estilo (punteado, tachado, atenuado, con su leyenda); el texto, en el title
+                    item.append(materia, element('span', horario));
+                    if (lineas >= 3) item.append(element('span', evento.docente));
+                }
                 lista.append(item);
             }
             if (!lista.childElementCount) lista.setAttribute('aria-label', 'Sin clases');
@@ -164,7 +199,27 @@ export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; 
         });
         grilla.replaceChildren(horas, ...dias);
         if (!eventos.length) grilla.append(element('p', 'No tenés clases ni solicitudes esta semana.'));
+        ajustarEventos();
     }
+
+    /* Ya dibujado, cada evento se mide: si lo que tiene no entra en su alto (una materia larga que ocupa
+       dos líneas, una columna angosta), se saca lo último (el docente, después el horario) hasta que entre.
+       Lo que queda se ve entero; el texto completo sigue en el title. */
+    function ajustarEventos(): void {
+        for (const evento of grilla.querySelectorAll<HTMLElement>('.calendario-evento')) {
+            while (evento.childElementCount > 1 && evento.scrollHeight > evento.clientHeight + 1) evento.lastElementChild!.remove();
+        }
+    }
+    // si cambia el ancho (otra ventana, el panel), se vuelve a dibujar para recuperar lo que ahora entra
+    let anchoAnterior = 0;
+    new ResizeObserver(([entrada]) => {
+        const ancho = Math.round(entrada?.contentRect.width ?? 0);
+        if (ancho && ancho !== anchoAnterior) {
+            const primeraVez = anchoAnterior === 0;
+            anchoAnterior = ancho;
+            if (!primeraVez) dibujar(); else ajustarEventos();
+        }
+    }).observe(grilla);
 
     anterior.onclick = () => { lunes = sumarDias(lunes, -7); dibujar(); };
     siguiente.onclick = () => { lunes = sumarDias(lunes, 7); dibujar(); };
