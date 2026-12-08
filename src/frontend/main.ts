@@ -19,6 +19,7 @@ import {crearAmistades, notificacionesAmistad} from './amistades.js';
 import {combinarFuentes, crearCampanita} from './notificaciones.js';
 import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitaciones-clase.js';
 import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
+import {crearMisDatos} from './mis-datos.js';
 import {iniciarMensajesTemporales} from './mensajes-temporales.js';
 
 let labels: Readonly<Record<string, string>> = {};
@@ -63,6 +64,7 @@ const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: H
     })},
     amigos: {label: 'Amigos', crear: crearAmistades},
     invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
+    datos: {label: 'Mis datos', crear: crearMisDatos},
 };
 let esAlumno = false;
 function mostrarVistaAlumno(name: string, opciones: OpcionesVistaAlumno = {}): void {

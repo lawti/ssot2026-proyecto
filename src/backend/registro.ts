@@ -21,11 +21,11 @@ import type {RegistroCampos, RegistroMaterias, RegistroResponse, RolRegistrable,
 
 const usuarios = completeEntity(myContext, myEntities[authenticationEntity]);
 // la jerarquía disjunta: cada rol que se puede registrar, con la entidad de su subtipo
-const subtipos = {
+export const subtipos = {
     alumno: completeEntity(myContext, myEntities.alumnos),
     docente: completeEntity(myContext, myEntities.docentes),
 } satisfies Record<RolRegistrable, unknown>;
-const esRolRegistrable = (rol: unknown): rol is RolRegistrable => typeof rol === 'string' && Object.hasOwn(subtipos, rol);
+export const esRolRegistrable = (rol: unknown): rol is RolRegistrable => typeof rol === 'string' && Object.hasOwn(subtipos, rol);
 // las materias que ofrece un rol al registrarse, con la entidad que las guarda y el campo que lo nombra
 const ofertas: Partial<Record<RolRegistrable, {entity: EntityInfo<typeof myContext>; campo: string}>> = {
     docente: {entity: completeEntity(myContext, myEntities.dictados), campo: 'docente'},

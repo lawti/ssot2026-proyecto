@@ -42,6 +42,11 @@ export type RecoveryCodesResponse = {codes: string[]};
 export type RolRegistrable = 'alumno' | 'docente';
 // los campos del usuario, los del perfil de cada rol, y qué roles eligen además sus materias
 export type RegistroCampos = {usuario: EntityInputColumn[]; perfiles: Record<RolRegistrable, EntityInputColumn[]>; eligenMaterias: RolRegistrable[]};
+/* Los datos que cada uno corrige de sí mismo (/api/perfil, #80): los del usuario y los del perfil de
+   su rol, con los campos tal como los define el SSOT y sus valores actuales. */
+export type PerfilCampos = {usuario: EntityInputColumn[]; perfil: EntityInputColumn[]};
+export type PerfilResponse = {rol: RolRegistrable; campos: PerfilCampos; valores: {usuario: EntityRow; perfil: EntityRow}};
+export type PerfilRequest = {usuario: EntityRow; perfil: EntityRow};
 // materias: solo el docente, opcional; son nombres del catálogo (GET /api/registro/materias)
 export type RegistroRequest = {rol: RolRegistrable; usuario: EntityRow; perfil: EntityRow; materias?: string[]};
 /* completo: vino el catálogo entero y se filtra en el navegador; si no, son las coincidencias de

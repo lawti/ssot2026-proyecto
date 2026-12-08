@@ -11,6 +11,7 @@ import {registerRegistroApi} from './registro.js';
 import {registerDocenteSearchApi} from './busqueda-docentes.js';
 import {registerAmistadesApi} from './amistades.js';
 import {registerPerfilDocenteApi} from './perfil-docente.js';
+import {registerPerfilApi} from './perfil.js';
 import {registerSolicitudesMateriasApi} from './solicitudes-materias.js';
 import {registerDocenteClassesApi} from './clases-docentes.js';
 import {registerAlumnoClassesApi} from './clases-alumnos.js';
@@ -30,6 +31,7 @@ registerDocenteSearchApi(app, pool, auth);
 registerSolicitudesMateriasApi(app, pool, auth, publish);
 registerDocenteClassesApi(app, pool, auth, publish);
 registerPerfilDocenteApi(app, pool, auth, publish);
+registerPerfilApi(app, pool, auth, publish);
 registerEntityApi(app, pool, auth, publish);
 registerLandingApi(app);
 

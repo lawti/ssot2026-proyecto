@@ -1,6 +1,6 @@
 import type {AlumnoClasesResponse, AusenciaRequest, CausaCierre, EstadoClase, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PerfilRequest, PerfilResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -430,6 +430,16 @@ export async function obtenerDuracionClaseConfig(): Promise<ConfiguracionBusqued
     const config: unknown = await (await request('/api/alumnos/docentes/horarios/configuracion')).json();
     if (!esDuracionClaseConfig(config)) throw new Error('El servidor devolvió una configuración de búsqueda inválida.');
     return config;
+}
+// los datos personales de quien inició sesión (#80): los campos salen del SSOT, como en el alta
+export async function obtenerPerfil(): Promise<PerfilResponse> {
+    return (await request('/api/perfil')).json() as Promise<PerfilResponse>;
+}
+/* Guardar cambia el usuario, y eso renueva su versión de sesión (SSOT): el servidor devuelve un token
+   nuevo para seguir adentro; las demás sesiones de la cuenta se cierran. */
+export async function guardarPerfil(perfil: PerfilRequest): Promise<void> {
+    const result = await (await request('/api/perfil', 'PUT', perfil)).json() as LoginResponse;
+    storeToken(result.token);
 }
 // el alta deja la sesión iniciada, igual que login()
 export async function register(registro: RegistroRequest): Promise<RegistroResponse> {
