@@ -3,7 +3,9 @@
    dependen del rol elegido, y los del rol no elegido quedan deshabilitados (no se validan ni envían).
    Los campos de tipo disponibilidad no van en los datos: tienen su propio paso optativo, con la
    grilla en la página. Los roles que eligen materias (eligenMaterias) tienen otro paso optativo.
-   Un rol sin pasos optativos (el alumno) ve uno solo, sin pestañas. */
+   Un rol sin pasos optativos (el alumno) ve uno solo, sin pestañas.
+   Primero se elige el rol en una pantalla aparte, una tarjeta por rol (#57); después se ve solo el
+   formulario de ese rol, con la opción de volver a elegir. */
 
 import type {EntityInputColumn, EntityRow, RegistroCampos, RegistroRequest, RolRegistrable} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
@@ -18,6 +20,12 @@ type Campo = {column: EntityInputColumn; field: HTMLElement; error: HTMLElement;
 const pasos = ['datos', 'horarios', 'materias'] as const;
 type Paso = typeof pasos[number];
 const titulos: Record<Paso, string> = {datos: 'Datos', horarios: 'Horarios (opcional)', materias: 'Materias (opcional)'};
+// cómo se presenta cada rol en la elección: los roles salen del SSOT, el texto de acá (un rol nuevo no compila sin el suyo)
+const presentacionRol: Record<RolRegistrable, {titulo: string; descripcion: string}> = {
+    alumno: {titulo: 'Soy alumno', descripcion: 'Busco docentes, reservo clases y las comparto con amigos.'},
+    docente: {titulo: 'Soy docente', descripcion: 'Doy clases: cargo mis materias y mis horarios, y recibo solicitudes.'},
+};
+const nombreRol = (rol: RolRegistrable): string => `${rol[0]!.toUpperCase()}${rol.slice(1)}`;
 
 function crearError(field: HTMLElement): HTMLElement {
     const error = element('span');
@@ -61,8 +69,10 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
     const datos = form.querySelector<HTMLElement>('#registro-usuario')!;
     const perfiles = form.querySelector<HTMLElement>('#registro-perfil')!;
     const siguiente = form.querySelector<HTMLButtonElement>('#registro-siguiente')!;
-    const crear = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-    for (const container of [pestanas, roles, datos, perfiles, paneles.horarios, paneles.materias]) container.replaceChildren();
+    const crear = form.querySelector<HTMLButtonElement>('#registro-crear')!;
+    const eleccion = form.querySelector<HTMLElement>('#registro-eleccion')!;
+    const encabezado = form.querySelector<HTMLElement>('#registro-encabezado')!;
+    for (const container of [eleccion, encabezado, pestanas, roles, datos, perfiles, paneles.horarios, paneles.materias]) container.replaceChildren();
 
     const usuario = crearCampos(campos.usuario, datos);
     const materias = crearSelectorMaterias(registroMaterias);
@@ -75,7 +85,7 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
         radio.value = rol;
         radio.required = true;
         const label = element('label');
-        label.append(radio, document.createTextNode(` ${rol[0]!.toUpperCase()}${rol.slice(1)}`));
+        label.append(radio, document.createTextNode(` ${nombreRol(rol)}`));
         roles.append(label);
         const grupo = element('fieldset');
         const grupoHorarios = element('fieldset');
@@ -124,7 +134,48 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
         for (const {radio, grupo, grupoHorarios} of porRol) grupo.hidden = grupo.disabled = grupoHorarios.hidden = grupoHorarios.disabled = !radio.checked;
         mostrar('datos');
     };
-    roles.onchange(new Event('change'));
+
+    // la elección del rol: una tarjeta por rol; elegir marca su radio y muestra solo su formulario
+    const titulo = element('h2', '¿Cómo querés usar la app?');
+    const opciones = element('div');
+    opciones.className = 'registro-eleccion-opciones';
+    opciones.append(...porRol.map(({rol, radio}) => {
+        const tarjeta = element('button');
+        tarjeta.type = 'button';
+        tarjeta.className = 'registro-eleccion-rol';
+        tarjeta.dataset['rol'] = rol;
+        tarjeta.append(element('strong', presentacionRol[rol].titulo), element('span', presentacionRol[rol].descripcion));
+        tarjeta.onclick = () => {
+            radio.checked = true;
+            elegir(rol);
+        };
+        return tarjeta;
+    }));
+    eleccion.append(titulo, opciones);
+    const tituloRol = element('h2');
+    const cambiar = element('button', 'Cambiar');
+    cambiar.type = 'button';
+    cambiar.onclick = () => {
+        for (const {radio} of porRol) radio.checked = false;
+        elegir(undefined);
+    };
+    encabezado.append(tituloRol, cambiar);
+    const enEleccion = [pestanas, ...pasos.map(paso => paneles[paso]), siguiente, crear];
+    function elegir(rol: RolRegistrable | undefined): void {
+        eleccion.hidden = rol !== undefined;
+        encabezado.hidden = rol === undefined;
+        if (rol === undefined) {
+            for (const elemento of enEleccion) elemento.hidden = true;
+            form.classList.remove('registro-ancho');
+            opciones.querySelector<HTMLButtonElement>('button')?.focus();
+            return;
+        }
+        tituloRol.textContent = `Registro como ${nombreRol(rol)}`;
+        crear.hidden = false;
+        roles.onchange!(new Event('change'));
+        datos.querySelector<HTMLInputElement>('input')?.focus();
+    }
+    elegir(undefined);
     // los datos se validan antes de pasar de paso y antes de enviar, mostrando dónde falta algo
     const datosValidos = () => {
         if ([...paneles.datos.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].every(input => input.checkValidity())) return true;

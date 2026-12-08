@@ -82,6 +82,15 @@ h3 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text); }
 #authentication .actions { flex-wrap: wrap; }
 #login-identity { overflow-wrap: anywhere; }
 .registro-roles { display: flex; gap: 16px; margin-top: 4px; }
+/* Registro (#57): primero se elige el rol, una tarjeta por rol; después, el formulario de ese rol */
+.registro-eleccion h2, .registro-encabezado h2 { margin: 0 0 12px; font-size: 1.15rem; }
+.registro-eleccion-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 12px; margin-bottom: 16px; }
+.registro-eleccion-rol { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 120px; padding: 18px; text-align: left; font-weight: normal; background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 10px; transition: border-color .15s, box-shadow .15s; }
+.registro-eleccion-rol strong { font-size: 1.15rem; }
+.registro-eleccion-rol span { color: var(--text-muted); }
+.registro-eleccion-rol:hover { background: var(--surface); border-color: var(--accent-border); border-top-color: var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .1); }
+.registro-encabezado { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.registro-encabezado h2 { margin: 0; }
 /* pasos del registro: pestañas arriba; el paso de horarios ensancha el panel para la grilla */
 #authentication:has(.registro-ancho:not([hidden])) { width: min(100%, 560px); }
 .registro-pasos, .docente-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
