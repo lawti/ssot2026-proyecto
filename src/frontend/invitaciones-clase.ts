@@ -40,6 +40,7 @@ function textoError(error: unknown): string {
 export function crearInvitacionesClase(container: HTMLElement): void {
     const status = element('p');
     status.setAttribute('role', 'status');
+    status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
     status.setAttribute('aria-live', 'polite');
     const lista = element('ul');
     lista.className = 'dependency-list';

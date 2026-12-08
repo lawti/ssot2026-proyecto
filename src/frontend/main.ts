@@ -19,6 +19,7 @@ import {crearAmistades, notificacionesAmistad} from './amistades.js';
 import {combinarFuentes, crearCampanita} from './notificaciones.js';
 import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitaciones-clase.js';
 import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
+import {iniciarMensajesTemporales} from './mensajes-temporales.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -578,6 +579,9 @@ async function show(name: EntityName): Promise<void> {
     controls.append(heading, toolbar, referenceNotice, selectionStatus);
     content.replaceChildren(controls, scroll);
 }
+
+// los avisos de las acciones (data-temporal) se borran solos
+iniciarMensajesTemporales();
 
 initializeAuthentication(user => {
     const active = user !== undefined;

@@ -9,6 +9,8 @@ import {crearBotonVolver, crearCampoSelect, crearCamposPeriodicidad, crearEncabe
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
 const maximoInvitadosEnPantalla = 100;
+// cuánto queda a la vista la confirmación de una solicitud enviada (se puede cerrar antes)
+const segundosConfirmacion = 3;
 const sumarDiasIso = (fechaIso: string, dias: number): string => {
     const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
     fecha.setUTCDate(fecha.getUTCDate() + dias);
@@ -954,8 +956,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             progreso.addEventListener('cancel', event => event.preventDefault());
                             document.body.append(progreso);
                             progreso.showModal();
-                            const esperar = (ms: number): Promise<void> =>
-                                new Promise(resolve => window.setTimeout(resolve, ms));
                             const actualizarPaso = (paso: number, titulo: string, mensaje: string): void => {
                                 progreso.dataset['paso'] = String(paso);
                                 progreso.setAttribute('aria-busy', String(paso < 3));
@@ -974,8 +974,18 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                     : `Solicitud enviada. La clase está ${creada.estado}.`;
                                 estadoReserva.textContent = mensajeExito;
                                 actualizarPaso(3, '¡Solicitud enviada!', mensajeExito);
-                                // un momento para que se vea la confirmación antes de volver al docente
-                                await esperar(800);
+                                // la confirmación queda unos segundos, o hasta que la persona la cierra
+                                const listo = element('button', 'Listo');
+                                listo.type = 'button';
+                                listo.className = 'primary';
+                                progreso.append(listo);
+                                listo.focus();
+                                await new Promise<void>(resolve => {
+                                    const temporizador = window.setTimeout(resolve, segundosConfirmacion * 1000);
+                                    const cerrar = (): void => { window.clearTimeout(temporizador); resolve(); };
+                                    listo.addEventListener('click', cerrar);
+                                    progreso.addEventListener('cancel', cerrar);
+                                });
                                 panelReserva = undefined;
                                 solicitar.disabled = true;
                                 progreso.close();

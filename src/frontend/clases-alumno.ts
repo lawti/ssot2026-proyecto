@@ -38,6 +38,7 @@ function resumenCompaneros(clase: AlumnoClase): string {
 export function crearClasesAlumno(container: HTMLElement): void {
     const status = element('p');
     status.setAttribute('role', 'status');
+    status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
     status.setAttribute('aria-live', 'polite');
     const aceptadas = element('ul');
     aceptadas.className = 'dependency-list';
