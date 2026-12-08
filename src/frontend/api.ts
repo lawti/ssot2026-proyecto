@@ -1,4 +1,4 @@
-import type {AlumnoClasesResponse, AusenciaRequest, EstadoClase, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
+import type {AlumnoClasesResponse, AusenciaRequest, CausaCierre, EstadoClase, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
 import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
@@ -244,6 +244,7 @@ export async function actualizarDisponibilidadDocente(disponibilidad: string): P
 const estadosClase: Record<EstadoClase, true> = {
     pendiente: true, aceptada: true, rechazada: true, cancelada: true, cerrada: true, retirada: true,
 };
+const causasCierre: Record<CausaCierre, true> = {docente: true, sin_alumnos: true, bajas: true, choque: true};
 function esDocenteClase(value: unknown): value is DocenteClase {
     if (typeof value !== 'object' || value === null ||
         !('id' in value) || typeof value.id !== 'string' ||
@@ -252,6 +253,8 @@ function esDocenteClase(value: unknown): value is DocenteClase {
         !('ubicacion' in value) || (typeof value.ubicacion !== 'string' && value.ubicacion !== null) ||
         !('motivoCancelacion' in value) || (typeof value.motivoCancelacion !== 'string' && value.motivoCancelacion !== null) ||
         !('estado' in value) || typeof value.estado !== 'string' || !Object.hasOwn(estadosClase, value.estado) ||
+        !('causaCierre' in value) || (value.causaCierre !== null &&
+            (typeof value.causaCierre !== 'string' || !Object.hasOwn(causasCierre, value.causaCierre))) ||
         !('participantes' in value) || !Array.isArray(value.participantes) ||
         !('horarios' in value) || !Array.isArray(value.horarios)) return false;
     return value.participantes.every(participante =>
@@ -361,13 +364,13 @@ export async function marcarAvisosVistos(usuarios: string[]): Promise<void> {
     await request(`${amistades}/avisos/vistos`, 'POST', {usuarios} satisfies AvisosVistosRequest);
 }
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
-    return typeof value === 'object' && value !== null && 'direccion' in value &&
-        (typeof value.direccion === 'string' || value.direccion === null) &&
+    return typeof value === 'object' && value !== null && 'tieneDireccion' in value &&
+        typeof value.tieneDireccion === 'boolean' &&
         'disponibilidad' in value &&
         (value.disponibilidad === null ||
             typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad));
 }
-export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
+export async function obtenerDatosReservaDocente(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
         `/api/alumnos/docentes/${encodeURIComponent(usuario)}/reserva`,
     )).json();

@@ -30,51 +30,64 @@ test('hybrid queries, concurrent saves and live events use the real database', {
             return response.json();
         };
         try {
+            /* usuarios, porque tiene texto opcional (teléfono): sirve para ver nulls, vacíos, acentos y
+               comodines de LIKE. El administrador inicial ya es una fila: con 199 más son 200. */
+            const insertarUsuarios = (desde, hasta) => pool.query(
+                `INSERT INTO ssot.usuarios (id, usuario, nombre, apellido, rol, telefono, contrasena_hash, recuperacion_hashes, version_sesion) ` +
+                `SELECT 'id-' || i, 'u' || lpad(i::text, 3, '0'), 'Nombre', 'Apellido ' || i, 'administrador', ` +
+                `CASE i % 7 WHEN 0 THEN NULL WHEN 1 THEN 'Álgebra' WHEN 2 THEN 'álgebra' WHEN 3 THEN '100%_literal' WHEN 4 THEN '' WHEN 5 THEN '😀' ELSE 'Zulu' END, ` +
+                `'hash', '[]', 'v' FROM generate_series($1::int, $2::int) i`, [desde, hasta]);
             await t.test('200 rows are complete; 201 are bounded, with matching filter/sort/page semantics', async () => {
-                await pool.query(`INSERT INTO ssot.planes (plan, descripcion) SELECT i, CASE i % 7 WHEN 0 THEN NULL WHEN 1 THEN 'Álgebra' WHEN 2 THEN 'álgebra' WHEN 3 THEN '100%_literal' WHEN 4 THEN '' WHEN 5 THEN '😀' ELSE 'Zulu' END FROM generate_series(1,200) i`);
-                const small = await read('planes');
+                await insertarUsuarios(1, 199);
+                const small = await read('usuarios');
                 assert.equal(small.window.kind, 'complete');
                 assert.equal(small.rows.length, 200);
                 assert.equal(small.versions.length, 200);
-                await pool.query("INSERT INTO ssot.planes (plan, descripcion) VALUES (201, 'last')");
-                const first = await read('planes');
+                await insertarUsuarios(200, 200);
+                const first = await read('usuarios');
                 assert.deepEqual(first.window, {kind: 'page', total: 201, matched: 201, page: 1});
                 assert.equal(first.rows.length, 10);
-                const all = {...small, rows: [...small.rows, {plan: 201, descripcion: 'last'}], versions: [...small.versions, 'unused']};
+                const ultima = (await read('usuarios', {where: {usuario: 'u200'}})).rows;
+                assert.equal(ultima.length, 1);
+                const all = {...small, rows: [...small.rows, ...ultima], versions: [...small.versions, 'unused']};
                 for (const query of [{page: 2}, {page: 999}, {filter: '%_'}, {filter: 'ÁL'}, {filter: 'missing'},
-                    {sort: 'descripcion', direction: 'asc', page: 2}, {sort: 'descripcion', direction: 'desc', page: 3},
-                    {sort: 'plan', direction: 'desc'}, {where: {plan: 201}}, {where: {descripcion: null}}, {where: {descripcion: ''}}]) {
-                    const actual = await read('planes', query), expected = entityPage(all, query);
+                    {sort: 'telefono', direction: 'asc', page: 2}, {sort: 'telefono', direction: 'desc', page: 3},
+                    {sort: 'usuario', direction: 'desc'}, {where: {usuario: 'u200'}}, {where: {telefono: null}}, {where: {telefono: ''}}]) {
+                    const actual = await read('usuarios', query), expected = entityPage(all, query);
                     assert.deepEqual(actual.rows, expected.rows, JSON.stringify(query));
                     assert.equal(actual.window.matched, expected.matched);
                     assert.equal(actual.window.page, expected.page);
                 }
-                await pool.query('DELETE FROM ssot.planes WHERE plan = 201');
-                assert.equal((await read('planes')).window.kind, 'complete');
+                await pool.query("DELETE FROM ssot.usuarios WHERE id = 'id-200'");
+                assert.equal((await read('usuarios')).window.kind, 'complete');
             });
             await t.test('unknown/private fields, wrong filter types and unsafe pagination are rejected', async () => {
                 for (const query of [{sort: 'contrasena_hash'}, {where: {version_sesion: 'x'}}, {page: 0}, {page: 1.5}, {page: 2 ** 40}, {direction: 'DROP TABLE'}, {unexpected: true}]) {
                     const response = await request(`/api/entities/usuarios?query=${encodeURIComponent(JSON.stringify(query))}`);
                     assert.equal(response.status, 400, JSON.stringify(query));
                 }
-                assert.equal((await request(`/api/entities/planes?query=${encodeURIComponent(JSON.stringify({where: {plan: '1'}}))}`)).status, 400);
+                assert.equal((await request(`/api/entities/materias?query=${encodeURIComponent(JSON.stringify({where: {materia: 1}}))}`)).status, 400);
             });
             await t.test('two users cannot save the same version; deletes and key changes also invalidate it', async () => {
-                assert.equal((await request('/api/entities/usuarios', 'POST', {usuario: 'writer', contrasena: 'integration-writer-password'})).status, 204);
+                assert.equal((await request('/api/entities/usuarios', 'POST', {usuario: 'writer', nombre: 'Otra', apellido: 'Cuenta',
+                    email: null, telefono: null, fecha_nacimiento: null, rol: 'administrador', contrasena: 'integration-writer-password'})).status, 204);
                 const writer = (await pool.query("SELECT id, usuario, version_sesion FROM ssot.usuarios WHERE usuario='writer'")).rows[0];
                 const writerToken = (await auth.issueToken(writer)).token;
-                const key = {plan: 1}, version = versionOf(await read('planes'), key);
-                const responses = await Promise.all([token, writerToken].map((jwt, i) => request('/api/entities/planes', 'PUT', {key, version, row: {plan: 1, descripcion: `writer ${i}`}}, undefined, jwt)));
+                await pool.query("INSERT INTO ssot.materias (materia) VALUES ('Álgebra')");
+                const key = {materia: 'Álgebra'}, version = versionOf(await read('materias'), key);
+                // los dos renombran la misma materia a la vez: gana uno
+                const responses = await Promise.all([token, writerToken].map((jwt, i) => request('/api/entities/materias', 'PUT', {key, version, row: {materia: `Álgebra ${i}`}}, undefined, jwt)));
                 assert.deepEqual(responses.map(response => response.status).sort(), [204, 409]);
-                const current = await read('planes');
-                assert.notEqual(versionOf(current, key), version);
-                const stale = await request('/api/entities/planes', 'PUT', {key, version, row: {plan: 1, descripcion: 'stale'}});
+                const current = await read('materias');
+                const renombrada = current.rows.find(row => row.materia.startsWith('Álgebra '));
+                const stale = await request('/api/entities/materias', 'PUT', {key: renombrada, version, row: {materia: 'stale'}});
                 assert.equal(stale.status, 409);
                 assert.match((await stale.json()).error, /borrador/);
-                assert.deepEqual((await read('planes')).rows, current.rows);
-                assert.equal((await request('/api/entities/planes', 'PUT', {key, row: {plan: 1, descripcion: 'no version'}})).status, 400);
-                await request('/api/entities/planes', 'DELETE', key);
-                assert.equal((await request('/api/entities/planes', 'PUT', {key, version: versionOf(current, key), row: {plan: 1, descripcion: 'deleted'}})).status, 409);
+                assert.deepEqual((await read('materias')).rows, current.rows);
+                assert.equal((await request('/api/entities/materias', 'PUT', {key: renombrada, row: {materia: 'no version'}})).status, 400);
+                const vigente = versionOf(current, renombrada);
+                await request('/api/entities/materias', 'DELETE', renombrada);
+                assert.equal((await request('/api/entities/materias', 'PUT', {key: renombrada, version: vigente, row: {materia: 'deleted'}})).status, 409);
             });
             await t.test('authenticated live subscribers receive committed mutations and reconnect invalidations', async () => {
                 const abort = new AbortController();
@@ -82,9 +95,9 @@ test('hybrid queries, concurrent saves and live events use the real database', {
                 const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
                 try {
                     assert.match((await reader.read()).value, /data: null/);
-                    assert.equal((await request('/api/entities/planes', 'POST', {plan: 999, descripcion: 'live'})).status, 204);
-                    assert.match((await reader.read()).value, /data: "planes"/);
-                    assert.ok((await read('planes')).rows.some(row => row.plan === 999));
+                    assert.equal((await request('/api/entities/materias', 'POST', {materia: 'En vivo'})).status, 204);
+                    assert.match((await reader.read()).value, /data: "materias"/);
+                    assert.ok((await read('materias')).rows.some(row => row.materia === 'En vivo'));
                 } finally { abort.abort(); await reader.cancel().catch(() => {}); }
                 const anonymous = await fetch(base + '/api/events');
                 assert.equal(anonymous.status, 401);

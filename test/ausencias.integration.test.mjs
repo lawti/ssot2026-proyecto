@@ -174,6 +174,25 @@ test('PostgreSQL: a student skips one date or a range, nobody left cancels the d
             assert.equal((await faltar(juan.usuario, hoy.subtract({days: 1}).toString(), d1)).status, 400);
             assert.equal((await faltar(juan.usuario, d3, d1)).status, 400);
             assert.equal((await faltar(juan.usuario, d0, hoy.add({weeks: 60}).toString())).status, 400);
+
+            // una clase de un solo encuentro con un solo alumno: si falta, no queda nada y se cancela entera,
+            // con la causa como dato del SSOT (causa_cierre), no como frase del motivo
+            const corta = 'clase-corta';
+            await pool.query(
+                `INSERT INTO ssot.clases (id, docente, materia, presencial, ubicacion, estado, motivo_cancelacion, causa_cierre) ` +
+                `VALUES ($1, $2, 'Álgebra', false, 'https://meet.ejemplo.com/corta', 'aceptada', NULL, NULL)`,
+                [corta, docenteA.id],
+            );
+            await pool.query(
+                `INSERT INTO ssot.reglas_horarias (clase, fecha_inicio, hora_inicio, hora_fin, intervalo, repeticiones) ` +
+                `VALUES ($1, $2, '20:00', '20:30', 1, 1)`,
+                [corta, d0],
+            );
+            await pool.query(`INSERT INTO ssot.participantes (clase, alumno, estado) VALUES ($1, $2, 'aceptado')`, [corta, juan.id]);
+            const sola = await faltar(juan.usuario, d0, d0, corta);
+            assert.equal(sola.status, 201, await sola.clone().text());
+            assert.deepEqual((await pool.query('SELECT estado, causa_cierre FROM ssot.clases WHERE id = $1', [corta])).rows,
+                [{estado: 'cancelada', causa_cierre: 'sin_alumnos'}]);
         } finally {
             await new Promise(resolve => server.close(resolve));
         }
