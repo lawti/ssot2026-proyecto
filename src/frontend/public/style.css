@@ -580,3 +580,9 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .mis-clases-lista li.resaltada { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .mis-clases-lista li { transition: background .15s; }
 @media (max-width: 900px) { .mis-clases-columnas { grid-template-columns: minmax(0, 1fr); } }
+
+/* Mis datos (#80): el formulario de datos personales, con los campos del SSOT */
+.mis-datos { display: grid; gap: 16px; max-width: 560px; }
+.mis-datos fieldset { display: grid; gap: 4px; margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.mis-datos legend { padding-inline: 4px; font-weight: 600; }
+.mis-datos .actions { justify-content: flex-start; }
