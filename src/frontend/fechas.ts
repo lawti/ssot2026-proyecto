@@ -34,3 +34,8 @@ export function proximasFechas(horario: Horario, desde: string, cantidad: number
 export function proximaFecha(horario: Horario, desde: string, salteadas: ReadonlySet<string>): string | null {
     return proximasFechas(horario, desde, salteadas.size + 1).find(fecha => !salteadas.has(fecha)) ?? null;
 }
+
+/** Si `fecha` es una de las fechas del horario: la primera desde ese día es ella misma. */
+export function esFechaDelHorario(horario: Horario, fecha: string): boolean {
+    return proximasFechas(horario, fecha, 1)[0] === fecha;
+}

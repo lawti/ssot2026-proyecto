@@ -36,6 +36,7 @@ export function createTableNavigation(select: (name: string) => void) {
             panel.hidden = entries.length === 0;
             toggle.setAttribute('aria-label', 'Abrir planillas');
             toggle.title = 'Abrir planillas';
+            toggle.textContent = '☰';
             title.textContent = 'Planillas';
             close.setAttribute('aria-label', 'Cerrar planillas');
             search.hidden = false;
@@ -52,6 +53,7 @@ export function createTableNavigation(select: (name: string) => void) {
             panel.hidden = entries.length === 0;
             toggle.setAttribute('aria-label', `Abrir ${titulo.toLocaleLowerCase()}`);
             toggle.title = `Abrir ${titulo.toLocaleLowerCase()}`;
+            toggle.textContent = 'Menú';
             title.textContent = titulo;
             close.setAttribute('aria-label', `Cerrar ${titulo.toLocaleLowerCase()}`);
             search.hidden = true;

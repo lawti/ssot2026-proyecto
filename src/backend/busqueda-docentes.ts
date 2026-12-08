@@ -113,6 +113,9 @@ const sqlReglasDeParticipantes =
 const maximoEnteroSql = 2_147_483_647;
 const maximoInvitados = 100;
 const semanasVisibles = 2;
+// las frecuencias que se pueden elegir: las del tipo intervaloSemanas del SSOT
+const {minimum: frecuenciaMinima, maximum: frecuenciaMaxima} = appTypeDefs.intervaloSemanas;
+const frecuenciasSemanas = Array.from({length: frecuenciaMaxima - frecuenciaMinima + 1}, (_, indice) => frecuenciaMinima + indice);
 const duracionClaseConfig = {
     minimoMinutos: 30,
     maximoMinutos: 240,
@@ -158,8 +161,11 @@ function leerEnteroPositivo(value: unknown, mensaje: string): number {
     return leido.value;
 }
 
+// la frecuencia la valida su tipo del SSOT (intervaloSemanas), igual que al guardar la regla
 function leerIntervalo(value: unknown): bigint {
-    return BigInt(leerEnteroPositivo(value, 'Intervalo de repetición inválido.'));
+    const leido = typeof value === 'string' ? appTypeBehaviours.intervaloSemanas.deserialize(value) : undefined;
+    if (!leido?.ok) throw new ApiFailure(400, 'Frecuencia de repetición inválida.');
+    return BigInt(leido.value);
 }
 
 function leerRepeticiones(value: unknown): bigint | null {
@@ -201,7 +207,10 @@ function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate) {
         throw new ApiFailure(400, 'Duración de clase inválida.');
     }
     const periodicidad = readObject(body['periodicidad'], ['intervaloSemanas', 'repeticiones']);
-    const intervaloSemanas = leerEnteroPositivoJson(periodicidad['intervaloSemanas'], 'Intervalo de repetición inválido.');
+    const intervaloSemanas = periodicidad['intervaloSemanas'];
+    if (!appTypeBehaviours.intervaloSemanas.check(intervaloSemanas)) {
+        throw new ApiFailure(400, 'Frecuencia de repetición inválida.');
+    }
     const repeticionesValue = periodicidad['repeticiones'];
     const repeticiones = repeticionesValue === null
         ? null : leerEnteroPositivoJson(repeticionesValue, 'Cantidad de repeticiones inválida.');
@@ -590,12 +599,16 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         // el nombre de usuario se lee con la misma regla con que se guarda (transform 'username')
         const usuario = readUsername(req.params['usuario']);
         const {rows} = await pool.query<DocenteReservaRow>(
-            `SELECT docente.${docentes.column('direccion')} AS direccion FROM ${docenteConUsuario} ` +
+            `SELECT docente.${docentes.column('direccion')} AS direccion, ` +
+            `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docenteConUsuario} ` +
             `WHERE usuario.${usuarios.column('usuario')} = $1`,
             [usuario],
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
-        res.json({direccion: rows[0].direccion} satisfies DocenteReservaResponse);
+        res.json({
+            direccion: rows[0].direccion,
+            disponibilidad: rows[0].disponibilidad,
+        } satisfies DocenteReservaResponse);
     });
     router.post('/reservas', async (req, res) => {
         const reserva = leerReservaClase(req.body, hoy());
@@ -753,6 +766,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             ...duracionClaseConfig,
             fechaHoy: hoy().toString(),
             semanasVisibles,
+            frecuenciasSemanas,
             largoBusqueda: browsing.largoBusqueda,
         } satisfies ConfiguracionBusquedaHorario);
     });
@@ -763,6 +777,8 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const materias = materiasDeConsulta(req.query['materia']);
         const intervalo = leerIntervalo(req.query['intervaloSemanas']);
         const repeticiones = leerRepeticiones(req.query['repeticiones']);
+        // opcional: solo ese docente, para reservar desde su perfil sin calcular todos los demás
+        const soloDocente = req.query['docente'] === undefined ? null : readUsername(req.query['docente']);
         if (!disponibilidad.includes('1')) {
             res.json({docentes: []} satisfies DocentesBusquedaHorarioResponse);
             return;
@@ -785,6 +801,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `${materiasDocente} AS materias ` +
             `FROM ${docenteConUsuario} ` +
             `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
+            `AND ($4::text IS NULL OR ${nombreUsuario} = $4::text) ` +
             `AND (cardinality($3::text[]) = 0 OR EXISTS (` +
             `SELECT 1 FROM ${dictadosDelDocente} AND ${dictadoMateria} = ANY($3::text[])))` +
             `), clasificados AS (` +
@@ -805,7 +822,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
             `total_bloques DESC, apellido, nombre, usuario`,
-            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias],
+            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias, soloDocente],
         );
         const idsDocentes = rows.map(row => row.idDocente);
         const reglasAceptadas = idsDocentes.length ? await pool.query<ReglaClaseRow>(

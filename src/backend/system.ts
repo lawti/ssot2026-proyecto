@@ -273,7 +273,7 @@ const regla_horaria = defineRecord(myTypes, {
     fecha_inicio: {type: 'fecha', label: 'Fecha de inicio', nullable: false},
     hora_inicio: {type: 'hora', label: 'Hora de inicio', nullable: false},
     hora_fin: {type: 'hora', label: 'Hora de fin', nullable: false},
-    intervalo: {type: 'posInteger', label: 'Cada cuántas semanas', nullable: false,
+    intervalo: {type: 'intervaloSemanas', label: 'Cada cuántas semanas', nullable: false,
         description: '1 todas las semanas, 2 semana por medio…'},
     repeticiones: {type: 'posInteger', label: 'Repeticiones', description: 'vacío: sin fin'},
 });
@@ -430,6 +430,7 @@ export const sqlMapping = {
     text: sqlTypes.text,
     integer: sqlTypes.integer,
     posInteger: sqlTypes.integer,
+    intervaloSemanas: sqlTypes.integer,
     boolean: sqlTypes.boolean,
     rol: sqlTypes.text,
     nivelAcademico: sqlTypes.text,

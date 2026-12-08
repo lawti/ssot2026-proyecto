@@ -137,18 +137,20 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
 
 test('alumnos can retrieve the selected teacher address', async t => {
     const calls = [];
+    const disponibilidad = '1'.repeat(336);
     const {request} = await start(t, async (sql, values) => {
         calls.push({sql, values});
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{direccion: 'Calle 123'}], rowCount: 1};
+        return {rows: [{direccion: 'Calle 123', disponibilidad}], rowCount: 1};
     });
     const response = await request('/api/alumnos/docentes/pia.rios/reserva');
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {direccion: 'Calle 123'});
+    assert.deepEqual(await response.json(), {direccion: 'Calle 123', disponibilidad});
     assert.deepEqual(calls.at(-1).values, ['pia.rios']);
     assert.match(calls.at(-1).sql, /docente\."direccion" AS direccion/);
+    assert.match(calls.at(-1).sql, /docente\."disponibilidad" AS disponibilidad/);
 });
 
 test('only friends without overlapping active classes or pending invitations are listed', async t => {
@@ -468,7 +470,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     const config = await configResponse.json();
     assert.deepEqual(config, {
         minimoMinutos: 30, maximoMinutos: 240, pasoMinutos: 30,
-        fechaHoy: hoy().toString(), semanasVisibles: 2, largoBusqueda: 64,
+        fechaHoy: hoy().toString(), semanasVisibles: 2, frecuenciasSemanas: [1, 2, 3, 4], largoBusqueda: 64,
     });
 
     const fechaInicio = Temporal.PlainDate.from(config.fechaHoy).add({days: 1}).toString();
@@ -501,14 +503,14 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.match(search.sql, /interseccion AS "disponibilidadCoincidente"/);
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
-    assert.deepEqual(search.values, [disponibilidad, 3, []]);
+    assert.deepEqual(search.values, [disponibilidad, 3, [], null]);
     const classRules = calls.find(({sql}) => sql.includes('AS "fechaInicio"'));
     assert.ok(classRules);
     assert.match(classRules.sql, /IN \('aceptada', 'pendiente'\)/);
     assert.deepEqual(classRules.values, [['docente-1']]);
 
     const filteredQuery = new URLSearchParams({
-        fechaInicio, disponibilidad, duracion: '90', intervaloSemanas: '2', repeticiones: '8',
+        fechaInicio, disponibilidad, duracion: '90', intervaloSemanas: '4', repeticiones: '8',
     });
     filteredQuery.append('materia', 'Álgebra');
     filteredQuery.append('materia', 'Física');
@@ -516,7 +518,15 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.equal(filtered.status, 200);
     const filteredSearch = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
     assert.ok(filteredSearch);
-    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física']]);
+    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física'], null]);
+
+    // desde el perfil de un docente: la búsqueda se limita a él, leído como se guarda su usuario
+    filteredQuery.set('docente', 'Pia.Rios');
+    assert.equal((await request(`/api/alumnos/docentes/horarios?${filteredQuery}`)).status, 200);
+    const soloDocente = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
+    assert.match(soloDocente.sql, /\(\$4::text IS NULL OR usuario\."usuario" = \$4::text\)/);
+    assert.deepEqual(soloDocente.values, [disponibilidad, 3, ['Álgebra', 'Física'], 'pia.rios']);
+    filteredQuery.delete('docente');
 
     for (const duracion of ['29', '241', '45', 'abc']) {
         const invalidQuery = new URLSearchParams({
@@ -550,14 +560,15 @@ test('alumnos receive the backend date configuration and search periodic schedul
             error: fecha === '2026-02-31' ? 'Fecha de inicio inválida.' : 'La fecha de inicio debe ser posterior a hoy.',
         });
     }
-    for (const [intervaloSemanas, repeticiones] of [['0', '8'], ['2', '0'], ['2', 'infinito']]) {
+    for (const [intervaloSemanas, repeticiones] of [['0', '8'], ['5', '8'], ['2', '0'], ['2', 'infinito']]) {
         const invalidPeriodQuery = new URLSearchParams({
             fechaInicio, disponibilidad, duracion: '90', intervaloSemanas, repeticiones,
         });
         const invalidPeriod = await request(`/api/alumnos/docentes/horarios?${invalidPeriodQuery}`);
         assert.equal(invalidPeriod.status, 400);
     }
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
+    // las dos búsquedas válidas de arriba y la de un solo docente; las inválidas no llegan a la base
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
 
     const emptyQuery = new URLSearchParams({
         fechaInicio, disponibilidad: '0'.repeat(336), duracion: '30', intervaloSemanas: '1', repeticiones: 'null',
@@ -565,7 +576,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     const empty = await request(`/api/alumnos/docentes/horarios?${emptyQuery}`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
 });
 
 test('accepted series block periodic slots while pending and cancelled occurrences are handled separately', async t => {
@@ -660,6 +671,18 @@ test('the class of a reservation is validated by the SSOT and its problems name 
     assert.equal(hora.response.status, 400);
     assert.deepEqual(await hora.response.json(), {error: 'Hora de inicio inválida.'});
     assert.equal(hora.statements.length, 0);
+
+    const frecuenciaInvalida = await reservarSinChoques(t, {
+        periodicidad: {intervaloSemanas: 5, repeticiones: 1},
+    });
+    assert.equal(frecuenciaInvalida.response.status, 400);
+    assert.deepEqual(await frecuenciaInvalida.response.json(), {error: 'Frecuencia de repetición inválida.'});
+    assert.equal(frecuenciaInvalida.statements.length, 0);
+
+    const cadaCuatroSemanas = await reservarSinChoques(t, {
+        periodicidad: {intervaloSemanas: 4, repeticiones: 2},
+    });
+    assert.equal(cadaCuatroSemanas.response.status, 201);
 
     // el usuario del docente se lee como se guarda (transform 'username' del SSOT)
     const mayusculas = await reservarSinChoques(t, {docenteUsuario: 'Pia.Rios', presencial: true, ubicacion: 'Calle 123'});
