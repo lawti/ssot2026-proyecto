@@ -163,6 +163,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
         if (!arrastre) return;
         if (confirmar) aplicarSeleccion(arrastre.ancla, arrastre.hasta, arrastre.valor);
         arrastre = undefined;
+        tabla.classList.remove('borrando');
         limpiarPrevisualizacion();
     };
     let enFoco = primeraVisible;
@@ -177,6 +178,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
                 return;
             }
             arrastre = {ancla: enFoco, hasta: enFoco, valor: !bloqueCompleto(enFoco)};
+            tabla.classList.toggle('borrando', !arrastre.valor);
             tabla.setPointerCapture(event.pointerId); // soltar fuera de la grilla también cierra el arrastre
             previsualizarArrastre(enFoco);
             tabla.focus({preventScroll: true});
