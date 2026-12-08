@@ -2,21 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import {spawnSync} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
 import {Pool} from 'pg';
-import {assessSchema, createPostgresScratch, decodeSqlSsot, generateCreate, projectSsotSchema, quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
+import {createPostgresScratch, decodeSqlSsot, generateCreate, projectSsotSchema, quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
 import {databaseConfig, databaseSettings} from '../dist/backend/database.js';
 import {ssot, sqlMapping} from '../dist/backend/system.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {initializeUsers} from '../dist/backend/bootstrap.js';
-import {hashPassword, verifyPassword} from '../dist/backend/credentials.js';
+import {verifyPassword} from '../dist/backend/credentials.js';
 import {versionOf} from './helpers/version.mjs';
 
 const value = result => { if (!result.ok) throw new Error(JSON.stringify(result.problems)); return result.value; };
 const password = 'initial-auth-test-password';
 
-async function start(t, {initialize = true, legacy = false} = {}) {
+async function start(t, {initialize = true} = {}) {
     const {schema} = databaseSettings.database;
     const scratch = createPostgresScratch({...databaseSettings.database, ...databaseSettings.initialUser}, [schema]);
     const handle = value(await scratch.create('clean-target'));
@@ -26,9 +25,7 @@ async function start(t, {initialize = true, legacy = false} = {}) {
         await pool?.end();
         value(await scratch.destroy(handle));
     });
-    const desired = legacy
-        ? JSON.parse(await readFile('migrations/entries/0002_authentication/metadata.json', 'utf8'))['states/to.json'].schema
-        : value(projectSsotSchema(value(decodeSqlSsot(ssot, sqlMapping)), schema));
+    const desired = value(projectSsotSchema(value(decodeSqlSsot(ssot, sqlMapping)), schema));
     for (const sql of value(generateCreate(desired)).statements) await handle.session.query(sql.text, sql.values);
     await handle.session.query(`GRANT USAGE ON SCHEMA ${quote(schema)} TO ${quote(databaseSettings.appUser.user)}`, []);
     await handle.session.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${quote(schema)} TO ${quote(databaseSettings.appUser.user)}`, []);
@@ -58,45 +55,35 @@ async function start(t, {initialize = true, legacy = false} = {}) {
     return {pool, request, login, config, handle};
 }
 
-test('PostgreSQL: materia FKs accept existing plans and null, and reject missing plans and referenced key changes', async t => {
-    const {request, login} = await start(t);
+// un usuario docente nuevo por el CRUD genérico: crea también su fila en docentes
+const docente = usuario => ({usuario, nombre: 'Pía', apellido: 'Ríos', email: null, telefono: null,
+    fecha_nacimiento: null, rol: 'docente', contrasena: password});
+
+test('PostgreSQL: dictado FKs accept existing docentes and materias, and reject missing ones and referenced key changes', async t => {
+    const {pool, request, login} = await start(t);
     const {token} = await login('admin');
     const send = (entity, method, body) => request(`/api/entities/${entity}`, method, body, token);
-    assert.equal((await send('planes', 'POST', {plan: 0, descripcion: 'Inicial'})).status, 204);
-    assert.equal((await send('departamentos', 'POST', {cod_dep: 'DC', departamento: null, pabellon: null})).status, 204);
-    const row = {cod_mat: 'ALG', cod_dep: 'DC', materia: 'Con plan', plan: 0, obligatoria: false};
-    const key = {cod_mat: row.cod_mat, cod_dep: row.cod_dep};
-    assert.equal((await send('materias', 'POST', row)).status, 204);
-    const metadata = await (await send('materias', 'GET')).json();
-    const version = versionOf(metadata, key);
-    const planVersion = versionOf(await (await send('planes', 'GET')).json(), {plan: 0});
-    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'plan'), {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']});
+    assert.equal((await send('usuarios', 'POST', docente('pia.rios'))).status, 204);
+    const docenteId = (await pool.query("SELECT id FROM ssot.docentes")).rows[0].id;
+    for (const materia of ['Álgebra', 'Física']) assert.equal((await send('materias', 'POST', {materia})).status, 204);
+    const row = {docente: docenteId, materia: 'Álgebra'};
+    assert.equal((await send('dictados', 'POST', row)).status, 204);
+    const metadata = await (await send('dictados', 'GET')).json();
+    const version = versionOf(metadata, row);
+    const materiaVersion = versionOf(await (await send('materias', 'GET')).json(), {materia: 'Álgebra'});
+    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'materia'),
+        {name: 'materia', entity: 'materias', fields: {materia: 'materia'}, displayFields: ['materia']});
     for (const response of [
-        await send('materias', 'POST', {...row, cod_mat: 'MISSING', materia: 'Plan inexistente', plan: 2000}),
-        await send('materias', 'PUT', {key, row: {...row, plan: 2000}, version}),
-        await send('planes', 'DELETE', {plan: 0}),
-        await send('planes', 'PUT', {key: {plan: 0}, row: {plan: 1, descripcion: 'Nuevo número'}, version: planVersion}),
+        await send('dictados', 'POST', {...row, materia: 'Inexistente'}),
+        await send('dictados', 'POST', {...row, docente: 'docente-inexistente'}),
+        await send('dictados', 'PUT', {key: row, row: {...row, materia: 'Inexistente'}, version}),
+        await send('materias', 'DELETE', {materia: 'Álgebra'}),
+        await send('materias', 'PUT', {key: {materia: 'Álgebra'}, row: {materia: 'Álgebra I'}, version: materiaVersion}),
     ]) assert.equal(response.status, 409, await response.text());
-    assert.equal((await send('planes', 'PUT', {key: {plan: 0}, row: {plan: 0, descripcion: 'Descripción actualizada'}, version: planVersion})).status, 204);
-    assert.equal((await send('materias', 'PUT', {key, row: {...row, plan: null}, version})).status, 204);
-    assert.equal((await send('materias', 'POST', {...row, cod_mat: 'SIN', materia: 'Sin plan', plan: null})).status, 204);
-    assert.equal((await send('planes', 'DELETE', {plan: 0})).status, 204);
-});
-
-test('PostgreSQL: the FK migration preserves data and rolls back when an existing plan is missing', async t => {
-    const {handle} = await start(t, {initialize: false, legacy: true});
-    await handle.session.query(await readFile('migrations/entries/0003_authenticated_administrators/0003_authenticated_administrators.sql', 'utf8'), []);
-    await handle.session.query("INSERT INTO ssot.materias (materia, plan) VALUES ('Existing orphan', 2000)", []);
-    const before = (await handle.session.query('SELECT * FROM ssot.materias', [])).rows;
-    const sql = await readFile('migrations/entries/0004_materias_plan_fk/0004_materias_plan_fk.sql', 'utf8');
-    await assert.rejects(handle.session.query(sql, []), error => error.code === '23503');
-    await handle.session.query('ROLLBACK', []);
-    assert.deepEqual((await handle.session.query('SELECT * FROM ssot.materias', [])).rows, before);
-    assert.deepEqual((await handle.session.query('SELECT * FROM ssot.planes', [])).rows, []);
-    await handle.session.query('UPDATE ssot.materias SET plan = NULL', []);
-    await handle.session.query(sql, []);
-    const target = JSON.parse(await readFile('migrations/entries/0004_materias_plan_fk/metadata.json', 'utf8'))['states/to.json'];
-    assert.deepEqual(value(await assessSchema(value(decodeSqlSsot(target.ssot, target.persistence.representations.postgres)), databaseSettings.database.schema, handle.session)), {equal: true, differences: []});
+    assert.equal((await send('dictados', 'PUT', {key: row, row: {...row, materia: 'Física'}, version})).status, 204);
+    assert.equal((await send('materias', 'PUT', {key: {materia: 'Álgebra'}, row: {materia: 'Álgebra I'}, version: materiaVersion})).status, 204);
+    assert.equal((await send('materias', 'DELETE', {materia: 'Álgebra I'})).status, 204);
+    assert.deepEqual((await pool.query('SELECT docente, materia FROM ssot.dictados')).rows, [{docente: docenteId, materia: 'Física'}]);
 });
 
 test('PostgreSQL: cold start requires configured credentials and initializes once under concurrent starts', async t => {
@@ -135,24 +122,29 @@ test('PostgreSQL: bootstrap command prints codes only on creation and is idempot
 test('PostgreSQL: all authenticated accounts manage users with generic CRUD and account edits/deletions revoke JWTs', async t => {
     const {pool, request, login} = await start(t);
     const admin = await login('admin');
-    assert.equal((await request('/api/entities/usuarios', 'POST', {usuario: 'second', contrasena: password}, admin.token)).status, 204);
+    const administrador = usuario => ({usuario, nombre: 'Otra', apellido: 'Cuenta', email: null, telefono: null,
+        fecha_nacimiento: null, rol: 'administrador', contrasena: password});
+    assert.equal((await request('/api/entities/usuarios', 'POST', administrador('second'), admin.token)).status, 204);
     const second = await login('second');
     const body = await (await request('/api/entities/usuarios', 'GET', undefined, second.token)).json();
     assert.equal(body.rows.length, 2);
-    assert.deepEqual(body.columns.map(column => column.name), ['usuario']);
+    assert.deepEqual(body.columns.map(column => column.name), ['usuario', 'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'rol']);
     assert.deepEqual(body.pk, ['id']);
-    assert.deepEqual(body.inputs.map(column => column.type), ['text', 'password']);
-    assert.doesNotMatch(JSON.stringify(body), /contrasena_hash|recuperacion_hashes|version_sesion|administrador|activo/);
-    assert.equal((await request('/api/entities/usuarios', 'POST', {usuario: 'third', contrasena: password}, second.token)).status, 204);
+    assert.deepEqual(body.inputs.map(column => column.type), ['text', 'text', 'text', 'text', 'text', 'fecha', 'rol', 'password']);
+    // lo privado nunca sale: ni los hashes ni la versión de la sesión
+    assert.doesNotMatch(JSON.stringify(body), /contrasena_hash|recuperacion_hashes|version_sesion/);
+    assert.equal((await request('/api/entities/usuarios', 'POST', administrador('third'), second.token)).status, 204);
     const stored = (await pool.query('SELECT * FROM ssot.usuarios WHERE usuario = $1', ['second'])).rows[0];
     assert.equal(await verifyPassword(password, stored.contrasena_hash), true);
     const userVersion = async () => versionOf(await (await request('/api/entities/usuarios', 'GET', undefined, admin.token)).json(), {id: stored.id});
-    assert.equal((await request('/api/entities/usuarios', 'PUT', {key: {id: stored.id}, row: {usuario: 'renamed'}, version: await userVersion()}, admin.token)).status, 204);
+    // al editar se mandan todos los campos; la contraseña es opcional y, si no viene, no cambia
+    const {contrasena, ...renombrado} = administrador('renamed');
+    assert.equal((await request('/api/entities/usuarios', 'PUT', {key: {id: stored.id}, row: renombrado, version: await userVersion()}, admin.token)).status, 204);
     assert.equal((await request('/api/entities', 'GET', undefined, second.token)).status, 401);
     assert.equal((await pool.query('SELECT contrasena_hash FROM ssot.usuarios WHERE id = $1', [stored.id])).rows[0].contrasena_hash, stored.contrasena_hash);
     await login('renamed');
     const resetPassword = 'reset-by-another-account-password';
-    assert.equal((await request('/api/entities/usuarios', 'PUT', {key: {id: stored.id}, row: {usuario: 'renamed', contrasena: resetPassword}, version: await userVersion()}, admin.token)).status, 204);
+    assert.equal((await request('/api/entities/usuarios', 'PUT', {key: {id: stored.id}, row: {...renombrado, contrasena: resetPassword}, version: await userVersion()}, admin.token)).status, 204);
     const reset = await login('renamed', resetPassword);
     assert.equal((await pool.query('SELECT recuperacion_hashes FROM ssot.usuarios WHERE id = $1', [stored.id])).rows[0].recuperacion_hashes, '[]');
     assert.equal((await request('/api/entities/usuarios', 'DELETE', {id: stored.id}, admin.token)).status, 204);
@@ -191,21 +183,4 @@ test('PostgreSQL: recovery is atomic and single-use, codes rotate, and password 
     const current = await login('admin');
     assert.equal((await request('/api/auth/logout', 'POST', {}, current.token)).status, 204);
     assert.equal((await request('/api/entities', 'GET', undefined, current.token)).status, 401);
-});
-
-test('PostgreSQL: the incremental migration removes roles/status while preserving accounts and their credentials', async t => {
-    const {pool, handle, login} = await start(t, {initialize: false, legacy: true});
-    const row = {id: 'legacy-account', usuario: 'legacy', contrasena_hash: await hashPassword(password), recuperacion_hashes: '[]', version_sesion: 'legacy-version'};
-    await pool.query('INSERT INTO ssot.usuarios (id, usuario, contrasena_hash, recuperacion_hashes, version_sesion, administrador, activo) VALUES ($1, $2, $3, $4, $5, FALSE, FALSE)', Object.values(row));
-    const metadata = JSON.parse(await readFile('migrations/entries/0003_authenticated_administrators/metadata.json', 'utf8'));
-    const migration = metadata['migration.json'].migration;
-    for (const step of migration.steps) {
-        const resource = metadata['resources.json'].find(resource => resource.ref.name === step.run.name);
-        await handle.session.query(resource.text, []);
-    }
-    assert.deepEqual((await pool.query('SELECT * FROM ssot.usuarios')).rows, [row]);
-    const target = metadata['states/to.json'];
-    assert.deepEqual(value(await assessSchema(value(decodeSqlSsot(target.ssot, target.persistence.representations.postgres)), databaseSettings.database.schema, handle.session)), {equal: true, differences: []});
-    assert.deepEqual(await initializeUsers(pool, {username: undefined, password: undefined}), {created: false});
-    await login('legacy');
 });
