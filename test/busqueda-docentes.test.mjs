@@ -135,7 +135,7 @@ test('non-alumnos cannot search docentes before the search query runs', async t 
     }
 });
 
-test('alumnos can retrieve the selected teacher address', async t => {
+test('alumnos learn whether the teacher has an address, but not the address itself', async t => {
     const calls = [];
     const disponibilidad = '1'.repeat(336);
     const {request} = await start(t, async (sql, values) => {
@@ -147,7 +147,8 @@ test('alumnos can retrieve the selected teacher address', async t => {
     });
     const response = await request('/api/alumnos/docentes/pia.rios/reserva');
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {direccion: 'Calle 123', disponibilidad});
+    // la dirección es un dato personal: se ve recién con la clase aceptada
+    assert.deepEqual(await response.json(), {tieneDireccion: true, disponibilidad});
     assert.deepEqual(calls.at(-1).values, ['pia.rios']);
     assert.match(calls.at(-1).sql, /docente\."direccion" AS direccion/);
     assert.match(calls.at(-1).sql, /docente\."disponibilidad" AS disponibilidad/);
@@ -628,14 +629,14 @@ test('accepted series block periodic slots while pending and cancelled occurrenc
 });
 
 // una reserva sobre un docente disponible y sin clases; devuelve la respuesta y lo que corrió en la transacción
-async function reservarSinChoques(t, cambios) {
+async function reservarSinChoques(t, cambios, {direccionDocente = null} = {}) {
     const fecha = hoy().add({days: 1});
     const disponibilidad = mascaraHorario(fecha.dayOfWeek - 1, 36, 2);
     const statements = [];
     const connect = async () => ({
         async query(sql, values) {
             statements.push({sql, values});
-            if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
+            if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: direccionDocente, disponibilidad}], rowCount: 1};
             if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
             if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
             if (sql.includes('AS "fechaInicio"')) return {rows: [], rowCount: 0};
@@ -651,6 +652,26 @@ async function reservarSinChoques(t, cambios) {
     });
     return {response, statements};
 }
+
+test('a class at the teacher place gets the address from the server, never from the student', async t => {
+    const enLoDelDocente = {presencial: true, ubicacion: null, enLugarDelDocente: true};
+    const creada = await reservarSinChoques(t, enLoDelDocente, {direccionDocente: 'Av. Siempre Viva 742'});
+    assert.equal(creada.response.status, 201);
+    const insercion = creada.statements.find(({sql}) => sql.startsWith('INSERT INTO "ssot"."clases"'));
+    assert.ok(insercion.values.includes('Av. Siempre Viva 742'));
+
+    const sinDireccion = await reservarSinChoques(t, enLoDelDocente);
+    assert.equal(sinDireccion.response.status, 409);
+    assert.match((await sinDireccion.response.json()).error, /no tiene una dirección/);
+    assert.equal(sinDireccion.statements.at(-1).sql, 'ROLLBACK');
+
+    // si es en lo del docente, el alumno no manda una dirección ni puede ser virtual
+    for (const cambios of [{...enLoDelDocente, ubicacion: 'Mi casa'}, {...enLoDelDocente, presencial: false}, {enLugarDelDocente: 'sí'}]) {
+        const invalida = await reservarSinChoques(t, cambios, {direccionDocente: 'Av. Siempre Viva 742'});
+        assert.equal(invalida.response.status, 400, JSON.stringify(cambios));
+        assert.equal(invalida.statements.length, 0);
+    }
+});
 
 test('the class of a reservation is validated by the SSOT and its problems name the field', async t => {
     // presencial sin dirección: lo dice el validador ubicacionSegunModalidad, no una regla de la reserva

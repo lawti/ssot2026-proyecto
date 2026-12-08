@@ -75,7 +75,9 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
     disponibilidadPendiente: string;
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
-export type DocenteReservaResponse = {direccion: string | null; disponibilidad: string | null};
+/* Para reservar con un docente. Su dirección no viaja: el alumno solo sabe si tiene una cargada, y
+   la ve cuando el docente acepta la clase (protección de datos: es un dato personal). */
+export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null};
 export type DocenteMateriasResponse = {materias: string[]};
 export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
@@ -135,6 +137,8 @@ export type ReservaClaseRequest = {
     periodicidad: PeriodicidadClase;
     presencial: boolean;
     ubicacion: string | null;
+    /* presencial en la dirección del docente: la completa el servidor y ubicacion va en null */
+    enLugarDelDocente?: boolean;
     invitados?: string[];
 };
 export type ReservaClaseResponse = {
