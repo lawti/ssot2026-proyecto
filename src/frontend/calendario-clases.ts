@@ -95,8 +95,9 @@ const fechaUtc = (fecha: string): Date => new Date(`${fecha}T00:00:00Z`);
 const hora = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const pixelesPorHora = 48;
 
-/** El calendario: una semana con navegación. `mostrar` lo redibuja con las clases que se cargaron. */
-export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases: readonly AlumnoClase[]): void} {
+/** El calendario: una semana con navegación. `mostrar` lo redibuja con las clases que se cargaron;
+    `semana` arranca en la semana de esa fecha (por ejemplo, la de una clase recién pedida, #68). */
+export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; mostrar(clases: readonly AlumnoClase[]): void} {
     const elemento = element('section');
     elemento.className = 'calendario-clases';
     const navegacion = element('div');
@@ -116,7 +117,7 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
     grilla.className = 'calendario-grilla';
     elemento.append(titulo, navegacion, leyenda, grilla);
 
-    let lunes = lunesDe(hoy());
+    let lunes = lunesDe(semana ?? hoy());
     let ultimas: readonly AlumnoClase[] = [];
 
     function dibujar(): void {
@@ -143,6 +144,8 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
             for (const evento of eventos.filter(otro => otro.dia === indice)) {
                 const item = element('li');
                 item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado}`;
+                item.dataset['clase'] = evento.clase; // para resaltarla junto con la lista (#64)
+                item.tabIndex = 0;
                 item.style.top = `${(evento.inicioMinutos - desde) / 60 * pixelesPorHora}px`;
                 item.style.height = `${(evento.finMinutos - evento.inicioMinutos) / 60 * pixelesPorHora}px`;
                 item.style.left = `${evento.carril / evento.carriles * 100}%`;

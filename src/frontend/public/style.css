@@ -559,3 +559,19 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .calendario-evento.pendiente { color: var(--accent-text); background: var(--accent-soft); border-style: dashed; }
 .calendario-evento.cancelada { text-decoration: line-through; opacity: .55; }
 .calendario-evento.falta { opacity: .45; }
+
+/* Mis clases (#64): el calendario y la lista lado a lado; una clase se resalta en los dos a la vez */
+.mis-clases-columnas { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.mis-clases-columnas[hidden] { display: none; }
+.mis-clases-columnas > section { min-width: 0; }
+/* en su columna, el calendario entra entero (los 7 días) y queda a la vista mientras se recorre la lista */
+.mis-clases-calendario { position: sticky; top: 0; }
+.mis-clases-columnas .calendario-grilla { grid-template-columns: 2.8rem repeat(7, minmax(58px, 1fr)); }
+.mis-clases-columnas .calendario-dia h4 { font-size: .8rem; }
+.mis-clases-columnas .calendario-evento { font-size: .75rem; }
+.mis-clases-columnas h2 { margin-top: 0; }
+.mis-clases-lista h2 + ul + h2 { margin-top: 20px; }
+.calendario-evento.resaltada { outline: 3px solid var(--accent-text); outline-offset: 1px; z-index: 2; box-shadow: 0 4px 12px rgb(0 0 0 / .2); }
+.mis-clases-lista li.resaltada { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.mis-clases-lista li { transition: background .15s; }
+@media (max-width: 900px) { .mis-clases-columnas { grid-template-columns: minmax(0, 1fr); } }

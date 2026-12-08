@@ -25,7 +25,9 @@ const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
     return sumarDiasIso(fechaInicio, (dia - diaInicio + 7) % 7);
 };
 
-export function crearBuscadorDocentes(container: HTMLElement): void {
+/** alReservar: qué hacer después de pedir una clase (con la fecha de inicio); si no se pasa, se vuelve
+    al perfil del docente. */
+export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alReservar?: (fechaInicio: string) => void} = {}): void {
     const heading = element('h1', 'Buscar docentes');
     const buscador = crearBuscadorPorNombre({
         id: 'docente',
@@ -1019,7 +1021,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                 solicitar.disabled = true;
                                 progreso.close();
                                 progreso.remove();
-                                container.replaceChildren(...vistaAnterior);
+                                if (alReservar) alReservar(reserva.fechaInicio);
+                                else container.replaceChildren(...vistaAnterior);
                             } catch (error) {
                                 if (progreso.open) progreso.close();
                                 progreso.remove();
