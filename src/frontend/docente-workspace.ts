@@ -883,6 +883,7 @@ export function createDocenteWorkspace(
         estadoPerfil = element('p');
         estadoPerfil.className = 'docente-perfil-estado';
         estadoPerfil.setAttribute('role', 'status');
+        estadoPerfil.dataset['temporal'] = '';
         estadoPerfil.setAttribute('aria-live', 'polite');
         formulario.onsubmit = event => {
             event.preventDefault();
@@ -1121,6 +1122,7 @@ export function createDocenteWorkspace(
             const estado = element('p', estadoSolicitudes);
             estado.className = 'docente-materias-estado';
             estado.setAttribute('role', 'status');
+            estado.dataset['temporal'] = '';
             estado.setAttribute('aria-live', 'polite');
             bloque.append(estado);
         }
@@ -1207,6 +1209,7 @@ export function createDocenteWorkspace(
             const estado = element('p', estadoMaterias);
             estado.className = 'docente-materias-estado';
             estado.setAttribute('role', 'status');
+            estado.dataset['temporal'] = '';
             estado.setAttribute('aria-live', 'polite');
             elementos.push(estado);
         }
@@ -1543,6 +1546,7 @@ export function createDocenteWorkspace(
         const estado = element('p', mensaje);
         estado.className = 'docente-horarios-estado';
         estado.setAttribute('role', 'status');
+        estado.dataset['temporal'] = '';
         estado.setAttribute('aria-live', 'polite');
         confirmar.onclick = () => { void guardarHorarios(grilla, confirmar, descartar, estado); };
         descartar.onclick = descartarCambiosHorarios;
