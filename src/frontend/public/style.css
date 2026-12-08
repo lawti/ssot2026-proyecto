@@ -566,7 +566,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .calendario-evento.falta { opacity: .45; }
 
 /* Mis clases (#64): el calendario y la lista lado a lado; una clase se resalta en los dos a la vez */
-.mis-clases-encabezado { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.mis-clases-encabezado { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .mis-clases-encabezado h1 { margin-block: 0; }
 .mis-clases-encabezado button { min-height: 44px; padding-inline: 20px; }
 .mis-clases-columnas { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
