@@ -506,3 +506,18 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
     .reserva-exito-dialog[open] { animation: none; }
     .reserva-exito-anillo, .reserva-exito-tick { transition: none; }
 }
+
+/* Calendario semanal de "Mis clases" (calendario-clases.ts) */
+.calendario-navegacion { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.calendario-leyenda { font-size: .85rem; }
+.calendario-grilla { display: grid; grid-template-columns: 3.5rem repeat(7, minmax(110px, 1fr)); gap: 4px; overflow-x: auto; }
+.calendario-grilla > p { grid-column: 1 / -1; }
+.calendario-horas { margin: 2.2rem 0 0; padding: 0; list-style: none; position: relative; }
+.calendario-horas > li { height: 48px; font-size: .75rem; color: var(--text-muted); border-top: 1px solid var(--divider); }
+.calendario-dia h4 { height: 2rem; margin: 0 0 .2rem; font-size: .85rem; text-align: center; }
+.calendario-dia.hoy h4 { color: var(--accent-text); }
+.calendario-dia > ol { position: relative; margin: 0; padding: 0; list-style: none; border-radius: 6px; background: repeating-linear-gradient(var(--surface), var(--surface) 47px, var(--divider) 47px, var(--divider) 48px); }
+.calendario-evento { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; overflow: hidden; padding: 3px 5px; border-radius: 6px; font-size: .75rem; line-height: 1.25; color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); }
+.calendario-evento.pendiente { color: var(--accent-text); background: var(--accent-soft); border-style: dashed; }
+.calendario-evento.cancelada { text-decoration: line-through; opacity: .55; }
+.calendario-evento.falta { opacity: .45; }
