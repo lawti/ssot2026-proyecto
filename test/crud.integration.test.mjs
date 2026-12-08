@@ -45,87 +45,104 @@ test('server startup, authenticated CRUD and atomic bulk deletion use the app co
                 assert.equal(login.status, 200);
                 token = (await login.json()).token;
             });
+            /* Lo mínimo para tener una clase: una docente, una materia que dicta y la clase. Se crea por
+               el CRUD genérico, como lo haría el administrador. */
+            let clase, docente;
+            await t.test('the admin creates a docente, a materia, its dictado and a class through generic CRUD', async () => {
+                assert.equal((await send('usuarios', 'POST', {usuario: 'pia.rios', nombre: 'Pía', apellido: 'Ríos', email: null,
+                    telefono: null, fecha_nacimiento: null, rol: 'docente', contrasena: 'una-contrasena-larga'})).status, 204);
+                docente = (await pool.query('SELECT id FROM ssot.docentes')).rows[0].id;
+                assert.equal((await send('materias', 'POST', {materia: 'Álgebra'})).status, 204);
+                assert.equal((await send('dictados', 'POST', {docente, materia: 'Álgebra'})).status, 204);
+                assert.equal((await send('clases', 'POST', {docente, materia: 'Álgebra', presencial: true,
+                    ubicacion: 'Calle 123', estado: 'aceptada', motivo_cancelacion: null})).status, 204);
+                clase = (await pool.query('SELECT id FROM ssot.clases')).rows[0].id;
+            });
             await t.test('CRUD preserves types, unrelated fields and composite keys', async () => {
-                assert.equal((await send('departamentos', 'POST', {cod_dep: 'DC', departamento: 'Computación', pabellon: null})).status, 204);
-                assert.equal((await send('planes', 'POST', {plan: 2026, descripcion: null})).status, 204);
-                const row = {cod_mat: 'ALG', cod_dep: 'DC', materia: 'Algoritmos', plan: 2026, obligatoria: false};
-                assert.equal((await send('materias', 'POST', row)).status, 204);
-                assert.equal((await send('materias', 'POST', {...row, cod_mat: 'OTRA'})).status, 204);
-                const changed = {...row, cod_mat: 'ALG2', materia: '', plan: null};
-                const key = {cod_mat: 'ALG', cod_dep: 'DC'};
-                const version = versionOf(await (await send('materias')).json(), key);
-                assert.equal((await send('materias', 'PUT', {key, row: changed, version})).status, 204);
-                const listed = await (await send('materias')).json();
-                assert.deepEqual(listed.rows.find(value => value.cod_mat === 'ALG2'), changed);
-                assert.deepEqual(listed.rows.find(value => value.cod_mat === 'OTRA'), {...row, cod_mat: 'OTRA'});
-                assert.equal((await send('materias', 'DELETE', {cod_mat: 'ALG2', cod_dep: 'DC'})).status, 204);
-                assert.equal((await send('materias', 'DELETE', {cod_mat: 'OTRA', cod_dep: 'DC'})).status, 204);
+                // reglas_horarias: clave de tres columnas, con fecha, hora y enteros (uno opcional)
+                const regla = {clase, fecha_inicio: '2026-03-02', hora_inicio: '18:00', hora_fin: '19:30', intervalo: 1, repeticiones: 4};
+                assert.equal((await send('reglas_horarias', 'POST', regla)).status, 204);
+                assert.equal((await send('reglas_horarias', 'POST', {...regla, fecha_inicio: '2026-03-04'})).status, 204);
+                const antes = await (await send('reglas_horarias')).json();
+                const otra = antes.rows.find(row => row.fecha_inicio === '2026-03-04');
+                // la clave sale de la fila leída: la hora vuelve con segundos (HH:MM:SS)
+                const leida = antes.rows.find(row => row.fecha_inicio === '2026-03-02');
+                const key = {clase, fecha_inicio: leida.fecha_inicio, hora_inicio: leida.hora_inicio};
+                const changed = {...regla, fecha_inicio: '2026-03-09', hora_fin: '20:00', intervalo: 2, repeticiones: null};
+                assert.equal((await send('reglas_horarias', 'PUT', {key, row: changed, version: versionOf(antes, key)})).status, 204);
+                const listed = await (await send('reglas_horarias')).json();
+                const cambiada = listed.rows.find(row => row.fecha_inicio === '2026-03-09');
+                assert.deepEqual({...cambiada, hora_inicio: cambiada.hora_inicio.slice(0, 5), hora_fin: cambiada.hora_fin.slice(0, 5)}, changed);
+                assert.equal(typeof cambiada.intervalo, 'number');
+                assert.deepEqual(listed.rows.find(row => row.fecha_inicio === '2026-03-04'), otra);
+                assert.ok(!listed.rows.some(row => row.fecha_inicio === '2026-03-02'));
+                assert.equal((await send('reglas_horarias', 'DELETE', {clase, fecha_inicio: '2026-03-09', hora_inicio: '18:00'})).status, 204);
             });
             await t.test('dependency previews and failed batches preserve every selected row', async () => {
-                for (const plan of [2027, 2028]) assert.equal((await send('planes', 'POST', {plan, descripcion: null})).status, 204);
-                const row = {cod_mat: 'REF', cod_dep: 'DC', materia: null, plan: 2026, obligatoria: false};
-                assert.equal((await send('materias', 'POST', row)).status, 204);
-                const keys = [{plan: 2027}, {plan: 2026}];
-                const preview = await (await send('planes/delete-check', 'POST', {keys})).json();
-                assert.deepEqual(preview.blockers, [{entity: 'materias', relationship: 'plan', count: 1, keys: [{cod_mat: 'REF', cod_dep: 'DC'}]}]);
-                assert.equal((await send('planes/bulk-delete', 'POST', {keys})).status, 409);
-                assert.equal((await pool.query('SELECT count(*)::int AS count FROM ssot.planes')).rows[0].count, 3);
-                assert.equal((await send('planes/bulk-delete', 'POST', {keys: [{plan: 2027}, {plan: -1}]})).status, 404);
-                assert.equal((await pool.query('SELECT count(*)::int AS count FROM ssot.planes')).rows[0].count, 3);
-                assert.equal((await send('planes/bulk-delete', 'POST', {keys: [{plan: 2027}, {plan: 2028}]})).status, 204);
-                assert.deepEqual((await pool.query('SELECT plan FROM ssot.planes')).rows, [{plan: 2026}]);
+                for (const materia of ['Libre 1', 'Libre 2']) assert.equal((await send('materias', 'POST', {materia})).status, 204);
+                const cuantas = async () => (await pool.query('SELECT count(*)::int AS count FROM ssot.materias')).rows[0].count;
+                const keys = [{materia: 'Libre 1'}, {materia: 'Álgebra'}];
+                const preview = await (await send('materias/delete-check', 'POST', {keys})).json();
+                assert.deepEqual(preview.blockers, [{entity: 'dictados', relationship: 'materia', count: 1, keys: [{docente, materia: 'Álgebra'}]}]);
+                assert.equal((await send('materias/bulk-delete', 'POST', {keys})).status, 409);
+                assert.equal(await cuantas(), 3);
+                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Libre 1'}, {materia: 'Inexistente'}]})).status, 404);
+                assert.equal(await cuantas(), 3);
+                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Libre 1'}, {materia: 'Libre 2'}]})).status, 204);
+                assert.deepEqual((await pool.query('SELECT materia FROM ssot.materias')).rows, [{materia: 'Álgebra'}]);
             });
             await t.test('composite dependency previews and deletes follow the SSOT', async () => {
-                assert.equal((await send('estudiantes', 'POST', {legajo: '1', nombre: 'Estudiante'})).status, 204);
-                const enrollment = {legajo: '1', cod_mat: 'REF', cod_dep: 'DC', año: 2026, cuatrimestre: '1C', nota: null, regularidad: null};
-                assert.equal((await send('enrolamientos', 'POST', enrollment)).status, 204);
-                const keys = [{cod_mat: 'REF', cod_dep: 'DC'}];
-                const preview = await (await send('materias/delete-check', 'POST', {keys})).json();
-                assert.equal(preview.blockers[0].entity, 'enrolamientos');
-                const {nota, regularidad, ...key} = enrollment;
-                assert.deepEqual(preview.blockers[0].keys, [key]);
-                assert.equal((await send('materias/bulk-delete', 'POST', {keys})).status, 409);
-                assert.equal((await send('enrolamientos/bulk-delete', 'POST', {keys: [key]})).status, 204);
-                assert.equal((await send('materias/bulk-delete', 'POST', {keys})).status, 204);
+                // una cancelación apunta a su regla con una fk de tres columnas
+                const regla = {clase, fecha_inicio: '2026-03-04', hora_inicio: '18:00'};
+                const cancelacion = {...regla, fecha: '2026-03-11', motivo: 'Feriado', cancelada_por: docente};
+                assert.equal((await send('cancelaciones', 'POST', cancelacion)).status, 204);
+                const preview = await (await send('reglas_horarias/delete-check', 'POST', {keys: [regla]})).json();
+                assert.equal(preview.blockers[0].entity, 'cancelaciones');
+                const [bloqueante] = preview.blockers[0].keys;
+                assert.deepEqual({...bloqueante, hora_inicio: bloqueante.hora_inicio.slice(0, 5)}, {...regla, fecha: '2026-03-11'});
+                assert.equal((await send('reglas_horarias/bulk-delete', 'POST', {keys: [regla]})).status, 409);
+                assert.equal((await send('cancelaciones/bulk-delete', 'POST', {keys: [{...regla, fecha: '2026-03-11'}]})).status, 204);
+                assert.equal((await send('reglas_horarias/bulk-delete', 'POST', {keys: [regla]})).status, 204);
             });
             await t.test('SQL-looking input remains data across CRUD, filters, pagination, dependency checks and authentication', async () => {
-                await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) SELECT 'sentinel-' || i, 'Unchanged' FROM generate_series(1,200) i");
-                const baseline = (await pool.query('SELECT legajo, nombre FROM ssot.estudiantes ORDER BY legajo')).rows;
-                const payloads = ["' OR '1'='1", "'); DROP TABLE ssot.estudiantes; --", '"; SELECT pg_sleep(2); --',
+                await pool.query("INSERT INTO ssot.materias (materia) SELECT 'sentinel-' || i FROM generate_series(1,200) i");
+                const materias = async () => (await pool.query('SELECT materia FROM ssot.materias ORDER BY materia')).rows;
+                const baseline = await materias();
+                const usuarios = (await pool.query('SELECT count(*)::int AS count FROM ssot.usuarios')).rows[0].count;
+                const payloads = ["' OR '1'='1", "'); DROP TABLE ssot.materias; --", '"; SELECT pg_sleep(2); --',
                     "/* comment */ UNION SELECT 'secret'", '100%_literal\\value', 'Unicode ＇；--'];
                 for (const [index, payload] of payloads.entries()) {
-                    const row = {legajo: payload, nombre: payload};
-                    assert.equal((await send('estudiantes', 'POST', row)).status, 204);
-                    for (const query of [{filter: payload}, {where: {legajo: payload}}]) {
-                        const response = await request(`/api/entities/estudiantes?query=${encodeURIComponent(JSON.stringify(query))}`);
+                    const row = {materia: payload};
+                    assert.equal((await send('materias', 'POST', row)).status, 204);
+                    for (const query of [{filter: payload}, {where: {materia: payload}}]) {
+                        const response = await request(`/api/entities/materias?query=${encodeURIComponent(JSON.stringify(query))}`);
                         assert.equal(response.status, 200);
                         const result = await response.json();
                         assert.deepEqual(result.rows, [row]);
                         assert.equal(result.window.matched, 1);
                     }
-                    const original = await (await request(`/api/entities/estudiantes?query=${encodeURIComponent(JSON.stringify({where: {legajo: payload}}))}`)).json();
-                    const changed = {legajo: `changed-${payload}`, nombre: `updated-${payload}`};
-                    assert.equal((await send('estudiantes', 'PUT', {key: {legajo: payload}, row: changed, version: original.versions[0]})).status, 204);
-                    const key = {legajo: changed.legajo};
-                    assert.deepEqual(await (await send('estudiantes/delete-check', 'POST', {keys: [key]})).json(), {blockers: []});
-                    const deleted = index % 2 ? await send('estudiantes', 'DELETE', key) : await send('estudiantes/bulk-delete', 'POST', {keys: [key]});
+                    const original = await (await request(`/api/entities/materias?query=${encodeURIComponent(JSON.stringify({where: {materia: payload}}))}`)).json();
+                    const changed = {materia: `changed-${payload}`};
+                    assert.equal((await send('materias', 'PUT', {key: row, row: changed, version: original.versions[0]})).status, 204);
+                    assert.deepEqual(await (await send('materias/delete-check', 'POST', {keys: [changed]})).json(), {blockers: []});
+                    const deleted = index % 2 ? await send('materias', 'DELETE', changed) : await send('materias/bulk-delete', 'POST', {keys: [changed]});
                     assert.equal(deleted.status, 204);
                     for (const query of [{sort: payload}, {direction: payload}, {page: payload}, {where: {[payload]: 'x'}}]) {
-                        assert.equal((await request(`/api/entities/estudiantes?query=${encodeURIComponent(JSON.stringify(query))}`)).status, 400);
+                        assert.equal((await request(`/api/entities/materias?query=${encodeURIComponent(JSON.stringify(query))}`)).status, 400);
                     }
                     assert.equal((await send(encodeURIComponent(payload))).status, 404);
-                    assert.equal((await send('estudiantes', 'POST', {...row, [payload]: true})).status, 400);
-                    assert.equal((await send('estudiantes', 'PUT', {key: {legajo: '1'}, row: {legajo: '1', nombre: 'bad'}, version: payload})).status, 400);
+                    assert.equal((await send('materias', 'POST', {...row, [payload]: true})).status, 400);
+                    assert.equal((await send('materias', 'PUT', {key: {materia: 'Álgebra'}, row: {materia: 'bad'}, version: payload})).status, 400);
                     const login = await request('/api/auth/login', 'POST', {usuario: 'crud-admin', contrasena: payload.padEnd(12, '-')});
                     assert.equal(login.status, 401);
                     assert.equal((await login.json()).token, undefined);
-                    assert.deepEqual((await pool.query('SELECT legajo, nombre FROM ssot.estudiantes ORDER BY legajo')).rows, baseline);
+                    assert.deepEqual(await materias(), baseline);
                 }
                 for (const name of ['__proto__', 'constructor', 'toString']) {
                     const query = {where: {[name]: 'injected'}};
-                    assert.equal((await request(`/api/entities/estudiantes?query=${encodeURIComponent(JSON.stringify(query))}`)).status, 400);
+                    assert.equal((await request(`/api/entities/materias?query=${encodeURIComponent(JSON.stringify(query))}`)).status, 400);
                 }
-                assert.equal((await pool.query('SELECT count(*)::int AS count FROM ssot.usuarios')).rows[0].count, 1);
+                assert.equal((await pool.query('SELECT count(*)::int AS count FROM ssot.usuarios')).rows[0].count, usuarios);
             });
         } finally {
             if (child.exitCode === null) child.kill();
