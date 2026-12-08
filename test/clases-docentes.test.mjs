@@ -349,12 +349,13 @@ test('rejecting a class request allows an empty optional reason', async t => {
 
 test('punctual cancellation rejects a date outside the selected interval and rolls back', async t => {
     const operations = [];
+    const manana = Temporal.Now.plainDateISO(zonaHoraria).add({days: 1});
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql) => {
             operations.push(sql);
             if (sql === 'BEGIN' || sql === 'ROLLBACK') return {rows: [], rowCount: 0};
             if (sql.includes('FROM "ssot"."clases" AS clase JOIN')) {
-                return {rows: [{fechaInicio: '2026-03-02', horaInicio: '18:00:00', intervalo: 2, repeticiones: 3}]};
+                return {rows: [{fechaInicio: manana.toString(), horaInicio: '18:00:00', intervalo: 2, repeticiones: 3}]};
             }
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
@@ -363,8 +364,9 @@ test('punctual cancellation rejects a date outside the selected interval and rol
     const response = await fetch(`${base.base}/c1/cancelaciones`, {
         method: 'POST', headers: base.headers,
         body: JSON.stringify({
-            fecha_inicio: '2026-03-02', hora_inicio: '18:00:00',
-            fecha: '2026-03-09', motivo: 'No se dicta',
+            // cada 2 semanas: la semana siguiente no es una repetición
+            fecha_inicio: manana.toString(), hora_inicio: '18:00:00',
+            fecha: manana.add({weeks: 1}).toString(), motivo: 'No se dicta',
         }),
     });
     assert.equal(response.status, 400);
@@ -373,6 +375,20 @@ test('punctual cancellation rejects a date outside the selected interval and rol
     assert.equal(operations.length, 3);
     assert.match(operations[1], /FOR UPDATE OF clase, regla/);
     assert.equal(operations[2], 'ROLLBACK');
+});
+
+test('punctual cancellation only accepts dates from tomorrow on, before touching the database', async t => {
+    const hoy = Temporal.Now.plainDateISO(zonaHoraria);
+    const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); });
+    for (const fecha of [hoy.subtract({weeks: 1}), hoy]) {
+        const response = await fetch(`${base.base}/c1/cancelaciones`, {
+            method: 'POST', headers: base.headers,
+            body: JSON.stringify({fecha_inicio: hoy.subtract({weeks: 4}).toString(), hora_inicio: '18:00:00',
+                fecha: fecha.toString(), motivo: 'Viaje'}),
+        });
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, /a partir de mañana/);
+    }
 });
 
 /* Cancelar una fecha puntual: la clase entera se cancela solo si no le queda ninguna fecha sin

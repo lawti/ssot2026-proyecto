@@ -404,6 +404,10 @@ export function registerDocenteClassesApi(
         const fechaInicio = leerFecha(body['fecha_inicio'], 'fecha_inicio');
         const horaInicio = leerHora(body['hora_inicio']);
         const fecha = leerFecha(body['fecha'], 'fecha');
+        // la misma regla que el calendario del docente: solo fechas que todavía no llegaron
+        if (Temporal.PlainDate.compare(Temporal.PlainDate.from(fecha), hoy()) <= 0) {
+            throw new ApiFailure(400, 'Solo se pueden cancelar fechas a partir de mañana.');
+        }
         const motivo = leerMotivo(body['motivo'])!;
         const docente = principal(res).id;
         let claseCancelada = false;

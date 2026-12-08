@@ -42,6 +42,7 @@ function integerEditor(constraints: Column['constraints']): Editor {
     input.type = 'number';
     input.step = '1';
     if (constraints.minimum !== undefined) input.min = String(constraints.minimum);
+    if (constraints.maximum !== undefined) input.max = String(constraints.maximum);
     return {input, read: () => input.valueAsNumber, requiredWhenEnabled: true};
 }
 
@@ -68,6 +69,7 @@ const editors = {
     },
     integer: integerEditor,
     posInteger: integerEditor,
+    intervaloSemanas: integerEditor,
     rol: enumEditor,
     nivelAcademico: enumEditor,
     estadoClase: enumEditor,

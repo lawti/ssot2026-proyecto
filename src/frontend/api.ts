@@ -365,7 +365,7 @@ function esDocenteReservaResponse(value: unknown): value is DocenteReservaRespon
         (typeof value.direccion === 'string' || value.direccion === null) &&
         'disponibilidad' in value &&
         (value.disponibilidad === null ||
-            typeof value.disponibilidad === 'string' && /^[01]{336}$/.test(value.disponibilidad));
+            typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad));
 }
 export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
@@ -387,7 +387,7 @@ export async function reservarClase(reserva: ReservaClaseRequest): Promise<Reser
 }
 export async function buscarDocentesPorHorario(
     disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
-    periodicidad?: PeriodicidadClase, fechaInicio?: string,
+    periodicidad?: PeriodicidadClase, fechaInicio?: string, docenteUsuario?: string,
 ): Promise<DocentesBusquedaHorarioResponse> {
     const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
     for (const materia of materias) query.append('materia', materia);
@@ -396,6 +396,7 @@ export async function buscarDocentesPorHorario(
         query.set('repeticiones', periodicidad.repeticiones === null ? 'null' : String(periodicidad.repeticiones));
     }
     if (fechaInicio) query.set('fechaInicio', fechaInicio);
+    if (docenteUsuario) query.set('docente', docenteUsuario);
     return (await request(`/api/alumnos/docentes/horarios?${query}`)).json() as Promise<DocentesBusquedaHorarioResponse>;
 }
 function esDuracionClaseConfig(value: unknown): value is ConfiguracionBusquedaHorario {

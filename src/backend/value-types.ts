@@ -29,6 +29,8 @@ export const zonaHoraria = 'America/Argentina/Buenos_Aires';
 export const appTypeDefs = {
     ...commonTypeDefs,
     posInteger: {...commonTypeDefs.integer, minimum: 1},
+    /** Cada cuántas semanas se repite una regla horaria: de todas las semanas a una vez por mes. */
+    intervaloSemanas: {...commonTypeDefs.integer, minimum: 1, maximum: 4},
     rol: {tsType: boxType<typeof rolValues[number]>(), values: rolValues},
     nivelAcademico: {tsType: boxType<typeof nivelAcademicoValues[number]>(), values: nivelAcademicoValues},
     estadoClase: {tsType: boxType<typeof estadoClaseValues[number]>(), values: estadoClaseValues},
@@ -47,14 +49,20 @@ export const appTypeDefs = {
     password: {...commonTypeDefs.text, minLength: 12, maxLength: 128},
 };
 
-const posIntegerBehaviour: TypeBehaviour<number> = {
-    check: (value): value is number => commonTypeBehaviours.integer.check(value) && value >= appTypeDefs.posInteger.minimum,
-    deserialize: text => {
-        const result = commonTypeBehaviours.integer.deserialize(text);
-        return result.ok && posIntegerBehaviour.check(result.value) ? result : notParsed('type.posInteger');
-    },
-    serialize: commonTypeBehaviours.integer.serialize,
-};
+// un entero entre minimum y maximum (sin tope si no tiene maximum)
+function integerEntre(name: string, {minimum, maximum}: {minimum: number; maximum?: number}): TypeBehaviour<number> {
+    const check = (value: unknown): value is number => commonTypeBehaviours.integer.check(value) &&
+        value >= minimum && (maximum === undefined || value <= maximum);
+    return {
+        check,
+        deserialize: text => {
+            const result = commonTypeBehaviours.integer.deserialize(text);
+            return result.ok && check(result.value) ? result : notParsed(`type.${name}`);
+        },
+        serialize: commonTypeBehaviours.integer.serialize,
+    };
+}
+const posIntegerBehaviour = integerEntre('posInteger', appTypeDefs.posInteger);
 
 function enumBehaviour<T extends readonly string[]>(values: T, name: string): TypeBehaviour<T[number]> {
     const check = (value: unknown): value is T[number] => typeof value === 'string' && values.includes(value);
@@ -101,6 +109,7 @@ export const passwordBehaviour: TypeBehaviour<string> = {
 export const appTypeBehaviours = {
     ...commonTypeBehaviours,
     posInteger: posIntegerBehaviour,
+    intervaloSemanas: integerEntre('intervaloSemanas', appTypeDefs.intervaloSemanas),
     rol: enumBehaviour(appTypeDefs.rol.values, 'rol'),
     nivelAcademico: enumBehaviour(appTypeDefs.nivelAcademico.values, 'nivelAcademico'),
     estadoClase: enumBehaviour(appTypeDefs.estadoClase.values, 'estadoClase'),
@@ -120,6 +129,7 @@ export type InputConstraints = {
     minLength: number | null;
     maxLength: number | null;
     minimum?: number;
+    maximum?: number;
     options?: readonly string[];
 };
 
@@ -128,6 +138,8 @@ export const inputConstraints = {
     integer: {minLength: null, maxLength: null},
     boolean: {minLength: null, maxLength: null},
     posInteger: {minLength: null, maxLength: null, minimum: appTypeDefs.posInteger.minimum},
+    intervaloSemanas: {minLength: null, maxLength: null,
+        minimum: appTypeDefs.intervaloSemanas.minimum, maximum: appTypeDefs.intervaloSemanas.maximum},
     rol: {minLength: null, maxLength: null, options: appTypeDefs.rol.values},
     nivelAcademico: {minLength: null, maxLength: null, options: appTypeDefs.nivelAcademico.values},
     estadoClase: {minLength: null, maxLength: null, options: appTypeDefs.estadoClase.values},

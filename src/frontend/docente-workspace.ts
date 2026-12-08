@@ -1,5 +1,5 @@
 import {element} from './dom.js';
-import {hoy, proximaFecha, sumarDias} from './fechas.js';
+import {esFechaDelHorario, hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
 import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
@@ -177,6 +177,8 @@ export function createDocenteWorkspace(
         } catch { return new Set(); }
     };
     let solicitudesVistas = leerSolicitudesVistas();
+    /* Las solicitudes que se están mostrando quedan vistas para la próxima vez. No se redibuja: así
+       las nuevas siguen resaltadas mientras la pestaña está abierta. */
     const marcarSolicitudesVistas = (): void => {
         let cambio = false;
         for (const clase of solicitudesClasesActuales) {
@@ -185,8 +187,10 @@ export function createDocenteWorkspace(
                 cambio = true;
             }
         }
-        if (cambio) localStorage.setItem(solicitudesVistasKey, JSON.stringify([...solicitudesVistas]));
-        renderizarSolicitudesClases();
+        if (!cambio) return;
+        try {
+            localStorage.setItem(solicitudesVistasKey, JSON.stringify([...solicitudesVistas]));
+        } catch { /* sin almacenamiento: se resaltan de nuevo la próxima vez */ }
     };
     let clasesCargadas = false;
     let clasesCargando = false;
@@ -205,7 +209,7 @@ export function createDocenteWorkspace(
         const frecuencia = horario.intervalo === 1 ? 'cada semana' : `cada ${horario.intervalo} semanas`;
         const repeticiones = horario.repeticiones === null
             ? 'sin fecha de finalización'
-            : `${horario.repeticiones} repetición${horario.repeticiones === 1 ? '' : 'es'}`;
+            : `${horario.repeticiones} ${horario.repeticiones === 1 ? 'repetición' : 'repeticiones'}`;
         return `${fechaLegible(horario.fechaInicio)}, de ${horario.horaInicio.slice(0, 5)} a ${horario.horaFin.slice(0, 5)}, ${frecuencia}, ${repeticiones}.`;
     }
 
@@ -358,16 +362,10 @@ export function createDocenteWorkspace(
             horario
                 ? proximaFecha(horario, sumarDias(fechaHoy, 1), new Set(horario.cancelaciones.map(cancelacion => cancelacion.fecha)))
                 : null;
-        const ocurrenciaValida = (fecha: string, horario: DocenteClaseHorario): boolean => {
-            if (fecha <= fechaHoy || fecha < horario.fechaInicio ||
-                horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) return false;
-            const diasDesdeInicio = (Date.parse(`${fecha}T00:00:00Z`) -
-                Date.parse(`${horario.fechaInicio}T00:00:00Z`)) / 86_400_000;
-            const semanasDesdeInicio = diasDesdeInicio / 7;
-            if (!Number.isInteger(semanasDesdeInicio) || semanasDesdeInicio % horario.intervalo !== 0) return false;
-            const indice = semanasDesdeInicio / horario.intervalo;
-            return horario.repeticiones === null || indice < horario.repeticiones;
-        };
+        // se puede cancelar una fecha del horario, desde mañana y que no esté cancelada ya
+        const ocurrenciaValida = (fecha: string, horario: DocenteClaseHorario): boolean =>
+            fecha > fechaHoy && esFechaDelHorario(horario, fecha) &&
+            !horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha);
         const horarioSeleccionado = (): DocenteClaseHorario | undefined => {
             const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
             return clase.horarios.find(item =>
@@ -785,10 +783,12 @@ export function createDocenteWorkspace(
             solicitudesClasesActuales = solicitudes;
             clasesFinalizadasActuales = finalizadas;
             clasesCargadas = true;
-            if (solicitudes.length && !pestanaClasesElegida) tabSolicitudesClases?.click();
+            // primero se dibujan, con las nuevas resaltadas; recién después se marcan como vistas
             renderizarClases();
             renderizarSolicitudesClases();
             renderizarClasesFinalizadas();
+            if (solicitudes.length && !pestanaClasesElegida) tabSolicitudesClases?.click();
+            else if (!panelSolicitudes.hidden) marcarSolicitudesVistas();
         } catch (error) {
             const mensaje = error instanceof Error ? error.message : 'No se pudieron cargar las clases.';
             listadoClases.replaceChildren(element('p', mensaje));

@@ -66,7 +66,7 @@ test('entity data preserves JSON value types and exposes only display metadata',
         {name: 'fecha_inicio', type: 'fecha', nullable: false, writable: true},
         {name: 'hora_inicio', type: 'hora', nullable: false, writable: true},
         {name: 'hora_fin', type: 'hora', nullable: false, writable: true},
-        {name: 'intervalo', type: 'posInteger', nullable: false, writable: true},
+        {name: 'intervalo', type: 'intervaloSemanas', nullable: false, writable: true},
         {name: 'repeticiones', type: 'posInteger', nullable: true, writable: true},
     ]);
     assert.deepEqual(Object.keys(columns[0]), ['name', 'label', 'type', 'nullable', 'writable', 'constraints']);
@@ -164,6 +164,11 @@ test('positive integers and enums validate parsed values without coercion', () =
     }
     for (const value of [0, -1, 1.5, NaN, Infinity, '1', true, null]) assert.equal(positive.check(value), false);
     for (const text of ['0', '-1', '1.5', '', 'Infinity', '9'.repeat(400)]) assert.equal(positive.deserialize(text).ok, false);
+    // la frecuencia de una regla horaria: de 1 a 4 semanas, como entero
+    const frecuencia = appTypeBehaviours.intervaloSemanas;
+    for (const value of [1, 4]) assert.deepEqual(frecuencia.deserialize(frecuencia.serialize(value)), {ok: true, value});
+    for (const value of [0, 5, 2.5, '2']) assert.equal(frecuencia.check(value), false);
+    assert.deepEqual(frecuencia.deserialize('5'), {ok: false, messageKey: 'type.intervaloSemanas'});
     for (const [type, values, invalid] of [
         ['estadoSolicitud', ['abierta', 'rechazada'], ['Abierta', 'cerrada', '']],
         ['estadoAmistad', ['pendiente', 'bloqueada'], ['Bloqueada', 'bloqueado', '']],
@@ -188,8 +193,10 @@ test('schedule rule metadata supplies the positive minimum and enum choices to e
     assert.equal(response.status, 200);
     const {inputs} = await response.json();
     const input = name => inputs.find(column => column.name === name);
-    assert.equal(input('intervalo').type, 'posInteger');
+    // la frecuencia tiene su tipo en el SSOT: de 1 a 4 semanas
+    assert.equal(input('intervalo').type, 'intervaloSemanas');
     assert.equal(input('intervalo').constraints.minimum, 1);
+    assert.equal(input('intervalo').constraints.maximum, 4);
     assert.equal(input('intervalo').nullable, false);
     assert.equal(input('repeticiones').type, 'posInteger');
     assert.equal(input('repeticiones').nullable, true);

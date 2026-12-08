@@ -503,7 +503,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.match(search.sql, /interseccion AS "disponibilidadCoincidente"/);
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
-    assert.deepEqual(search.values, [disponibilidad, 3, []]);
+    assert.deepEqual(search.values, [disponibilidad, 3, [], null]);
     const classRules = calls.find(({sql}) => sql.includes('AS "fechaInicio"'));
     assert.ok(classRules);
     assert.match(classRules.sql, /IN \('aceptada', 'pendiente'\)/);
@@ -518,7 +518,15 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.equal(filtered.status, 200);
     const filteredSearch = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
     assert.ok(filteredSearch);
-    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física']]);
+    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física'], null]);
+
+    // desde el perfil de un docente: la búsqueda se limita a él, leído como se guarda su usuario
+    filteredQuery.set('docente', 'Pia.Rios');
+    assert.equal((await request(`/api/alumnos/docentes/horarios?${filteredQuery}`)).status, 200);
+    const soloDocente = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
+    assert.match(soloDocente.sql, /\(\$4::text IS NULL OR usuario\."usuario" = \$4::text\)/);
+    assert.deepEqual(soloDocente.values, [disponibilidad, 3, ['Álgebra', 'Física'], 'pia.rios']);
+    filteredQuery.delete('docente');
 
     for (const duracion of ['29', '241', '45', 'abc']) {
         const invalidQuery = new URLSearchParams({
@@ -559,7 +567,8 @@ test('alumnos receive the backend date configuration and search periodic schedul
         const invalidPeriod = await request(`/api/alumnos/docentes/horarios?${invalidPeriodQuery}`);
         assert.equal(invalidPeriod.status, 400);
     }
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
+    // las dos búsquedas válidas de arriba y la de un solo docente; las inválidas no llegan a la base
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
 
     const emptyQuery = new URLSearchParams({
         fechaInicio, disponibilidad: '0'.repeat(336), duracion: '30', intervaloSemanas: '1', repeticiones: 'null',
@@ -567,7 +576,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     const empty = await request(`/api/alumnos/docentes/horarios?${emptyQuery}`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 2);
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
 });
 
 test('accepted series block periodic slots while pending and cancelled occurrences are handled separately', async t => {
