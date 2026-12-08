@@ -1,6 +1,6 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
-import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
+import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDatosReservaDocente, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
 import {elementoMateria, nombreMateria, ordenarMaterias} from './materia-libre.js';
 import {crearGrilla, diasPorSemana, formatoHora, largoDisponibilidad, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
@@ -10,6 +10,8 @@ import {crearBotonVolver, crearCampoSelect, crearCamposPeriodicidad, crearEncabe
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
 const maximoInvitadosEnPantalla = 100;
+// cuánto queda a la vista la confirmación de una solicitud enviada (se puede cerrar antes)
+const segundosConfirmacion = 3;
 const sumarDiasIso = (fechaIso: string, dias: number): string => {
     const fecha = new Date(`${fechaIso}T00:00:00.000Z`);
     fecha.setUTCDate(fecha.getUTCDate() + dias);
@@ -351,9 +353,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             panel.append(resumen);
 
             try {
-                const {direccion, disponibilidad} = await obtenerDireccionDocenteReserva(docente.usuario);
+                const {tieneDireccion, disponibilidad} = await obtenerDatosReservaDocente(docente.usuario);
                 if (!panel.isConnected) return;
-                const lugarDocente = direccion?.trim() || null;
                 const formulario = element('form');
                 formulario.addEventListener('submit', event => event.preventDefault());
                 const pasosReserva = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de reserva');
@@ -418,7 +419,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         return;
                     }
                     if (modalidadSelect.value !== 'presencial') return;
-                    if (lugarDocente) {
+                    if (tieneDireccion) {
                         const lugarLabel = element('label', 'Dónde será la clase');
                         const lugarSelect = element('select');
                         lugarSelect.required = true;
@@ -426,7 +427,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         lugarVacio.value = '';
                         lugarVacio.disabled = true;
                         lugarVacio.selected = true;
-                        const lugarDelDocente = element('option', `En la dirección del docente: ${lugarDocente}`);
+                        // la dirección la ve cuando el docente acepta la clase
+                        const lugarDelDocente = element('option', 'En la dirección del docente (la vas a ver cuando acepte la clase)');
                         lugarDelDocente.value = 'docente';
                         const otroLugar = element('option', 'En otra dirección');
                         otroLugar.value = 'alumno';
@@ -817,14 +819,15 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     const bloques = contexto.duracionMinutos / minutosPorSlot;
                     const presencial = modalidadSelect.value === 'presencial';
                     let ubicacion: string | null = null;
+                    let enLugarDelDocente = false;
                     if (presencial) {
                         const lugarSelect = formulario.querySelector<HTMLSelectElement>('select#reserva-lugar');
                         const direccionOtra = formulario.querySelector<HTMLInputElement>('#reserva-otra-direccion');
                         const lugarInput = formulario.querySelector<HTMLInputElement>('input#reserva-lugar');
-                        if (lugarSelect && lugarSelect.value === 'docente') ubicacion = lugarDocente;
+                        if (lugarSelect && lugarSelect.value === 'docente') enLugarDelDocente = true;
                         else if (direccionOtra && !direccionOtra.hidden) ubicacion = direccionOtra.value.trim();
                         else if (lugarInput && !lugarSelect) ubicacion = lugarInput.value.trim();
-                        if (!ubicacion) {
+                        if (!ubicacion && !enLugarDelDocente) {
                             mostrarEstadoReserva('Indicá dónde será la clase presencial.');
                             return;
                         }
@@ -844,6 +847,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             periodicidad: contexto.periodicidad,
                             presencial,
                             ubicacion,
+                            enLugarDelDocente,
                         } satisfies ReservaClaseRequest;
                         const amistades = await listarAmistadesDisponibles(reserva);
                         if (!panel.isConnected) return;
@@ -953,8 +957,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             progreso.addEventListener('cancel', event => event.preventDefault());
                             document.body.append(progreso);
                             progreso.showModal();
-                            const esperar = (ms: number): Promise<void> =>
-                                new Promise(resolve => window.setTimeout(resolve, ms));
                             const actualizarPaso = (paso: number, titulo: string, mensaje: string): void => {
                                 progreso.dataset['paso'] = String(paso);
                                 progreso.setAttribute('aria-busy', String(paso < 3));
@@ -973,8 +975,18 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                     : `Solicitud enviada. La clase está ${creada.estado}.`;
                                 estadoReserva.textContent = mensajeExito;
                                 actualizarPaso(3, '¡Solicitud enviada!', mensajeExito);
-                                // un momento para que se vea la confirmación antes de volver al docente
-                                await esperar(800);
+                                // la confirmación queda unos segundos, o hasta que la persona la cierra
+                                const listo = element('button', 'Listo');
+                                listo.type = 'button';
+                                listo.className = 'primary';
+                                progreso.append(listo);
+                                listo.focus();
+                                await new Promise<void>(resolve => {
+                                    const temporizador = window.setTimeout(resolve, segundosConfirmacion * 1000);
+                                    const cerrar = (): void => { window.clearTimeout(temporizador); resolve(); };
+                                    listo.addEventListener('click', cerrar);
+                                    progreso.addEventListener('cancel', cerrar);
+                                });
                                 panelReserva = undefined;
                                 solicitar.disabled = true;
                                 progreso.close();

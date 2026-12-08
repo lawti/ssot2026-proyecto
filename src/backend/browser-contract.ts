@@ -75,7 +75,9 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
     disponibilidadPendiente: string;
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
-export type DocenteReservaResponse = {direccion: string | null; disponibilidad: string | null};
+/* Para reservar con un docente. Su dirección no viaja: el alumno solo sabe si tiene una cargada, y
+   la ve cuando el docente acepta la clase (protección de datos: es un dato personal). */
+export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null};
 export type DocenteMateriasResponse = {materias: string[]};
 export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
@@ -115,6 +117,8 @@ export type DocenteClaseHorario = {
 };
 // los estados de una clase, como los define el SSOT (value-types.ts)
 export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
+// por qué terminó una clase rechazada, cancelada o retirada (value-types.ts)
+export type CausaCierre = (typeof appTypeDefs)['causaCierre']['values'][number];
 export type DocenteClase = {
     id: string;
     estado: EstadoClase;
@@ -122,6 +126,7 @@ export type DocenteClase = {
     presencial: boolean;
     ubicacion: string | null;
     motivoCancelacion: string | null;
+    causaCierre: CausaCierre | null;
     participantes: DocenteClaseParticipante[];
     horarios: DocenteClaseHorario[];
 };
@@ -135,6 +140,8 @@ export type ReservaClaseRequest = {
     periodicidad: PeriodicidadClase;
     presencial: boolean;
     ubicacion: string | null;
+    /* presencial en la dirección del docente: la completa el servidor y ubicacion va en null */
+    enLugarDelDocente?: boolean;
     invitados?: string[];
 };
 export type ReservaClaseResponse = {
@@ -175,6 +182,7 @@ export type AlumnoClase = {
     presencial: boolean;
     ubicacion: string | null;
     motivoCancelacion: string | null;
+    causaCierre: CausaCierre | null;
     horarios: AlumnoClaseHorario[];
     // los demás alumnos que siguen en la clase: aceptados e invitados que todavía no respondieron
     companeros: AlumnoClaseCompanero[];

@@ -191,7 +191,7 @@ function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate) {
     const body = readObject(value, [
         'docenteUsuario', 'materia', 'fechaInicio', 'horaInicio', 'duracionMinutos',
         'periodicidad', 'presencial', 'ubicacion',
-    ], ['invitados']);
+    ], ['invitados', 'enLugarDelDocente']);
     const fechaInicio = leerFechaInicio(body['fechaInicio'], fechaHoy);
     if (Temporal.PlainDate.compare(fechaInicio, fechaHoy.add({weeks: semanasVisibles})) > 0) {
         throw new ApiFailure(400, 'La fecha de inicio está fuera del calendario disponible.');
@@ -214,9 +214,16 @@ function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate) {
     const repeticionesValue = periodicidad['repeticiones'];
     const repeticiones = repeticionesValue === null
         ? null : leerEnteroPositivoJson(repeticionesValue, 'Cantidad de repeticiones inválida.');
+    // en lo del docente: el alumno no manda (ni conoce) la dirección; la pone el servidor
+    const enLugarDelDocente = body['enLugarDelDocente'] ?? false;
+    if (typeof enLugarDelDocente !== 'boolean' ||
+        (enLugarDelDocente && (body['presencial'] !== true || body['ubicacion'] !== null))) {
+        throw new ApiFailure(400, 'La clase en lo del docente es presencial y sin dirección propia.');
+    }
     return {
         docenteUsuario: readUsername(body['docenteUsuario']),
         clase: {materia: body['materia'], presencial: body['presencial'], ubicacion: body['ubicacion']},
+        enLugarDelDocente,
         fechaInicio,
         horaInicio,
         inicioMinutos,
@@ -606,7 +613,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
         res.json({
-            direccion: rows[0].direccion,
+            tieneDireccion: Boolean(rows[0].direccion?.trim()),
             disponibilidad: rows[0].disponibilidad,
         } satisfies DocenteReservaResponse);
     });
@@ -619,9 +626,15 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             transactionStarted = true;
             const docente = await validarDisponibilidadReserva(client, reserva);
 
+            const direccionDocente = docente.direccion?.trim() || null;
+            if (reserva.enLugarDelDocente && !direccionDocente) {
+                throw new ApiFailure(409, 'El docente no tiene una dirección cargada. Elegí otra ubicación.');
+            }
             // la clase la valida el SSOT (tipos y ubicacionSegunModalidad), con problemas por campo
             const clase = await prepareEntityWrite(claseEntity, {
-                ...reserva.clase, docente: docente.id, estado: 'pendiente', motivo_cancelacion: null,
+                ...reserva.clase,
+                ...(reserva.enLugarDelDocente ? {ubicacion: direccionDocente} : {}),
+                docente: docente.id, estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
             }, 'create');
             if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const oferta = await client.query(

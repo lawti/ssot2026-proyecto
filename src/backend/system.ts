@@ -256,6 +256,9 @@ const clase = defineRecord(myTypes, {
     // lo maneja el docente: acepta, rechaza o cancela. Una clase confirmada es una aceptada
     estado: {type: 'estadoClase', label: 'Estado', nullable: false},
     motivo_cancelacion: {type: 'text', label: 'Motivo de cancelación', nullable: true, maxLength: 200},
+    // el dato de por qué terminó; motivo_cancelacion es el texto que lo explica (causaSegunEstado)
+    causa_cierre: {type: 'causaCierre', label: 'Causa del cierre',
+        description: 'vacía mientras la clase sigue o si terminó sola; si no, quién o qué la cerró'},
 });
 
 const ctx4 = withRecords(ctx3, {clase})
@@ -265,7 +268,7 @@ const clases = defineEntity(ctx4, {
     record: 'clase',
     pk: ['id'],
     fks: {dictado: {entity: 'dictados', fields: dictados.pk}},
-    validators: ['ubicacionSegunModalidad'],
+    validators: ['ubicacionSegunModalidad', 'causaSegunEstado'],
 });
 
 /* NIVEL 5: una clase no existe sin cuándo ni sin quién */
@@ -447,6 +450,7 @@ export const sqlMapping = {
     rol: sqlTypes.text,
     nivelAcademico: sqlTypes.text,
     estadoClase: sqlTypes.text,
+    causaCierre: sqlTypes.text,
     estadoSolicitud: sqlTypes.text,
     estadoAmistad: sqlTypes.text,
     estadoSolicitante: sqlTypes.text,

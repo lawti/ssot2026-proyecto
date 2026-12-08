@@ -13,6 +13,7 @@ const mensajeDeError = (error: unknown, otro: string): string => error instanceo
 export function crearAmistades(container: HTMLElement): void {
     const status = element('p');
     status.setAttribute('role', 'status');
+    status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
     status.setAttribute('aria-live', 'polite');
 
     /* Un botón que hace algo con el servidor: se deshabilita mientras tanto, puede pedir

@@ -77,7 +77,7 @@ test('PostgreSQL: the first accepted request wins, its student leaves the overla
                 'SELECT estado FROM ssot.participantes WHERE clase = $1 AND alumno = $2', [clase, alumno.id],
             )).rows[0]?.estado;
             const claseDe = async clase => (await pool.query(
-                'SELECT estado, motivo_cancelacion FROM ssot.clases WHERE id = $1', [clase],
+                'SELECT estado, motivo_cancelacion, causa_cierre FROM ssot.clases WHERE id = $1', [clase],
             )).rows[0];
             const avisosDe = async usuario => {
                 const response = await request('/api/clases/avisos', 'GET', undefined, usuario);
@@ -149,7 +149,7 @@ test('PostgreSQL: the first accepted request wins, its student leaves the overla
             const baja = await request(`/api/alumnos/clases/${b}/baja`, 'POST', {}, ana.usuario);
             assert.equal(baja.status, 204, await baja.clone().text());
             assert.equal(await estadoDe(b, ana), 'baja');
-            assert.deepEqual(await claseDe(b), {estado: 'retirada', motivo_cancelacion: 'Todos los alumnos se bajaron de la solicitud.'});
+            assert.deepEqual(await claseDe(b), {estado: 'retirada', motivo_cancelacion: 'Todos los alumnos se bajaron de la solicitud.', causa_cierre: 'bajas'});
             const avisosB = await avisosDe(docenteB.usuario);
             assert.deepEqual(avisosB.map(({motivo, alumnoUsuario, estadoClase}) => ({motivo, alumnoUsuario, estadoClase})), [
                 {motivo: 'solicitud', alumnoUsuario: ana.usuario, estadoClase: 'retirada'},

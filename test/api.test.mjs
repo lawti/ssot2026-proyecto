@@ -88,7 +88,7 @@ test('empty entities still return their columns', async t => {
     assert.deepEqual(body.rows, []);
     // the generated id is hidden; the inherited dictado key is shown
     assert.deepEqual(body.columns.map(column => column.name), [
-        'docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion',
+        'docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion', 'causa_cierre',
     ]);
     assert.equal(body.columns.find(column => column.name === 'motivo_cancelacion').writable, true);
     assert.equal(body.columns[2].type, 'boolean');
@@ -116,14 +116,19 @@ test('administrator can edit the class cancellation reason through entity CRUD',
         updateValues = values;
         return {rowCount: 1};
     });
-    const response = await send(base, 'clases', 'PUT', {
-        key: {id: 'c1'},
-        version: '1',
-        row: {
-            docente: 'd1', materia: 'Álgebra', presencial: true, ubicacion: 'Aula 3',
-            estado: 'cancelada', motivo_cancelacion: 'Feriado local',
-        },
-    });
+    const row = {
+        docente: 'd1', materia: 'Álgebra', presencial: true, ubicacion: 'Aula 3',
+        estado: 'cancelada', motivo_cancelacion: 'Feriado local', causa_cierre: 'docente',
+    };
+    // cancelada sin causa, o pendiente con causa: lo rechaza el validador causaSegunEstado del SSOT
+    for (const invalida of [{...row, causa_cierre: null}, {...row, estado: 'pendiente'}]) {
+        const rechazada = await send(base, 'clases', 'PUT', {key: {id: 'c1'}, version: '1', row: invalida});
+        assert.equal(rechazada.status, 400);
+        assert.deepEqual((await rechazada.json()).problems.map(({field, messageKey}) => ({field, messageKey})),
+            [{field: 'causa_cierre', messageKey: 'clase.causaSegunEstado'}]);
+    }
+    assert.equal(updateSql, undefined);
+    const response = await send(base, 'clases', 'PUT', {key: {id: 'c1'}, version: '1', row});
     assert.equal(response.status, 204);
     assert.match(updateSql, /"motivo_cancelacion" = \$/);
     assert.ok(updateValues.includes('Feriado local'));
@@ -132,7 +137,7 @@ test('administrator can edit the class cancellation reason through entity CRUD',
 test('database errors and rows inconsistent with the SSOT return a JSON error', async t => {
     const clase = {
         id: 'c1', docente: 'd1', materia: 'Álgebra', presencial: true,
-        ubicacion: 'Aula 3', estado: 'pendiente', motivo_cancelacion: null,
+        ubicacion: 'Aula 3', estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
     };
     const rows = [
         {...clase, presencial: 'true'},
@@ -159,7 +164,7 @@ test('class locations require an in-person address and a virtual URL before acce
     const base = await startApi(t, async () => { queries++; return {rowCount: 1}; });
     const clase = {
         docente: 'd1', materia: 'Álgebra', presencial: false, ubicacion: null,
-        estado: 'pendiente', motivo_cancelacion: null,
+        estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
     };
     assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true})).status, 400);
     assert.equal((await send(base, 'clases', 'POST', clase)).status, 204);
