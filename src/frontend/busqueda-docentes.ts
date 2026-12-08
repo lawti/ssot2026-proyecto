@@ -2,9 +2,10 @@ import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from 
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
 import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDireccionDocenteReserva, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
-import {crearGrilla, diasPorSemana, formatoHora, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
+import {crearGrilla, diasPorSemana, formatoHora, largoDisponibilidad, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
+import {crearBotonVolver, crearCampoSelect, crearCamposPeriodicidad, crearEncabezadoPaso, crearIndicadorPasos, etiquetaFrecuencia, formatoDuracion, llenarDuraciones, type CamposPeriodicidad} from './campos-clase.js';
 
 type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
 const maximoInvitadosEnPantalla = 100;
@@ -13,13 +14,6 @@ const sumarDiasIso = (fechaIso: string, dias: number): string => {
     fecha.setUTCDate(fecha.getUTCDate() + dias);
     return fecha.toISOString().slice(0, 10);
 };
-const formatoDuracion = (minutos: number): string => {
-    const horas = Math.floor(minutos / 60);
-    const resto = minutos % 60;
-    return `${horas ? `${horas} h` : ''}${horas && resto ? ' ' : ''}${resto ? `${resto} min` : ''}`;
-};
-const etiquetaFrecuencia = (semanas: number): string =>
-    semanas === 1 ? 'Semanal' : `Cada ${semanas} semanas`;
 const diasSemana = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
     const fecha = new Date(`${fechaInicio}T00:00:00.000Z`);
@@ -29,28 +23,6 @@ const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
 
 export function crearBuscadorDocentes(container: HTMLElement): void {
     const heading = element('h1', 'Buscar docentes');
-    const crearBotonVolver = (etiqueta: string, clase = ''): HTMLButtonElement => {
-        const boton = element('button');
-        boton.type = 'button';
-        boton.className = ['busqueda-docentes-volver', clase].filter(Boolean).join(' ');
-        boton.setAttribute('aria-label', etiqueta);
-        boton.title = etiqueta;
-        const icono = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        icono.setAttribute('viewBox', '0 0 24 24');
-        icono.setAttribute('width', '20');
-        icono.setAttribute('height', '20');
-        icono.setAttribute('aria-hidden', 'true');
-        const flecha = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        flecha.setAttribute('d', 'M19 12H5m7 7-7-7 7-7');
-        flecha.setAttribute('fill', 'none');
-        flecha.setAttribute('stroke', 'currentColor');
-        flecha.setAttribute('stroke-width', '2');
-        flecha.setAttribute('stroke-linecap', 'round');
-        flecha.setAttribute('stroke-linejoin', 'round');
-        icono.append(flecha);
-        boton.append(icono);
-        return boton;
-    };
     const buscador = crearBuscadorPorNombre({
         id: 'docente',
         etiqueta: 'Nombre o usuario del docente',
@@ -139,49 +111,13 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     let fechaInicioMinima = '';
     let fechaInicioMaxima = '';
     let mesCalendario = '';
-    const duracionField = element('div');
-    duracionField.className = 'field';
-    const duracionLabel = element('label', 'Duración de clase');
-    const duracion = element('select');
-    duracion.id = 'docente-duration';
+    const {campo: duracionField, select: duracion} = crearCampoSelect('docente-duration', 'Duración de clase');
     duracion.disabled = true;
-    duracionLabel.htmlFor = duracion.id;
-    duracionField.append(duracionLabel, duracion);
-    const frecuenciaField = element('div');
-    frecuenciaField.className = 'field';
-    const frecuenciaLabel = element('label', 'Frecuencia');
-    const frecuenciaSemanas = element('select');
-    frecuenciaSemanas.id = 'docente-interval-weeks';
-    frecuenciaSemanas.name = 'intervaloSemanas';
-    frecuenciaSemanas.required = true;
-    frecuenciaSemanas.disabled = true;
-    frecuenciaLabel.htmlFor = frecuenciaSemanas.id;
-    frecuenciaField.append(frecuenciaLabel, frecuenciaSemanas);
-    const repeticionesField = element('div');
-    repeticionesField.className = 'field';
-    const repeticionesLabel = element('label', 'Cantidad total de encuentros');
-    const repeticiones = element('input');
-    repeticiones.type = 'number';
-    repeticiones.id = 'docente-repetitions';
-    repeticiones.name = 'repeticiones';
-    repeticiones.min = '1';
-    repeticiones.max = '2147483647';
-    repeticiones.step = '1';
-    repeticiones.value = '1';
-    repeticiones.required = true;
-    repeticiones.disabled = true;
-    repeticionesLabel.htmlFor = repeticiones.id;
-    repeticionesField.append(repeticionesLabel, repeticiones);
-    const sinFinField = element('div');
-    sinFinField.className = 'field';
-    const sinFin = element('input');
-    sinFin.type = 'checkbox';
-    sinFin.id = 'docente-no-end';
-    sinFin.name = 'sinFin';
-    sinFin.disabled = true;
-    const sinFinLabel = element('label', 'Sin fecha de fin');
-    sinFinLabel.htmlFor = sinFin.id;
-    sinFinField.append(sinFin, sinFinLabel);
+    const periodicidadHorario = crearCamposPeriodicidad({
+        frecuencia: 'docente-interval-weeks', repeticiones: 'docente-repetitions', sinFin: 'docente-no-end',
+    });
+    const {frecuencia: frecuenciaSemanas, repeticiones, sinFin} = periodicidadHorario;
+    for (const control of [frecuenciaSemanas, repeticiones, sinFin]) control.disabled = true;
     const grillaContainer = element('div');
     let grilla: Grilla | undefined;
     const horarioActions = element('div');
@@ -214,20 +150,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             resultadosStatus.textContent = '';
         },
     );
-    const indicadorPasos = element('ol');
-    indicadorPasos.className = 'busqueda-docentes-pasos';
-    indicadorPasos.setAttribute('aria-label', 'Pasos de búsqueda por horario');
-    const titulosPasos = ['Materia', 'Horarios', 'Inicio', 'Repetición'];
-    const elementosPasos = titulosPasos.map(titulo => {
-        const paso = element('li', titulo);
-        indicadorPasos.append(paso);
-        return paso;
-    });
-    const crearEncabezadoPaso = (titulo: string): HTMLElement => {
-        const encabezado = element('h3', titulo);
-        encabezado.tabIndex = -1;
-        return encabezado;
-    };
+    const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario');
     const encabezadoMateria = crearEncabezadoPaso('1. Elegí la materia');
     const encabezadoHorarios = crearEncabezadoPaso('2. Elegí los días y horarios');
     const encabezadoInicio = crearEncabezadoPaso('3. Elegí el día de inicio');
@@ -274,7 +197,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     pasoRepeticion.append(encabezadoRepeticion);
     const camposRepeticion = element('div');
     camposRepeticion.className = 'busqueda-docentes-repeticion';
-    camposRepeticion.append(frecuenciaField, repeticionesField, sinFinField);
+    camposRepeticion.append(...periodicidadHorario.campos);
     pasoRepeticion.append(camposRepeticion);
     const volverInicio = crearBotonVolver('Volver a elegir el día de inicio');
     horarioActions.prepend(volverInicio);
@@ -282,7 +205,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     pasoRepeticion.append(horarioActions);
 
     const pasosBusqueda = [pasoMateria, pasoHorarios, pasoInicio, pasoRepeticion];
-    horarioForm.append(indicadorPasos, ...pasosBusqueda);
+    horarioForm.append(indicadorPasos.elemento, ...pasosBusqueda);
     const pantallaResultados = element('section');
     pantallaResultados.className = 'busqueda-docentes-resultados-pantalla';
     pantallaResultados.hidden = true;
@@ -295,11 +218,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     const mostrarPasoBusqueda = (paso: number): void => {
         pasoBusquedaActual = paso;
         pasosBusqueda.forEach((elemento, indice) => { elemento.hidden = indice !== paso - 1; });
-        elementosPasos.forEach((elemento, indice) => {
-            elemento.classList.toggle('completado', indice < paso - 1);
-            if (indice === paso - 1) elemento.setAttribute('aria-current', 'step');
-            else elemento.removeAttribute('aria-current');
-        });
+        indicadorPasos.marcar(paso);
         horarioStatus.textContent = '';
         if (horarioForm.isConnected) encabezadosPasos[paso - 1]?.focus();
         if (paso === 2 && !horarioSection.hidden) grilla?.mostrar();
@@ -436,23 +355,10 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const lugarDocente = direccion?.trim() || null;
                 const formulario = element('form');
                 formulario.addEventListener('submit', event => event.preventDefault());
-                const pasosReserva = element('ol');
-                pasosReserva.className = 'busqueda-docentes-pasos';
-                pasosReserva.setAttribute('aria-label', 'Pasos de reserva');
-                const titulosPasosReserva = ['Materia', 'Horarios', 'Inicio', 'Repetición'];
-                const indicadoresPasosReserva = titulosPasosReserva.map(titulo => {
-                    const paso = element('li', titulo);
-                    pasosReserva.append(paso);
-                    return paso;
-                });
-                const crearEncabezadoReserva = (titulo: string): HTMLElement => {
-                    const encabezado = element('h3', titulo);
-                    encabezado.tabIndex = -1;
-                    return encabezado;
-                };
+                const pasosReserva = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de reserva');
                 const pasoMateria = element('section');
                 pasoMateria.className = 'busqueda-docentes-paso';
-                pasoMateria.append(crearEncabezadoReserva('1. Elegí la materia'));
+                pasoMateria.append(crearEncabezadoPaso('1. Elegí la materia'));
                 const materiaField = element('div');
                 materiaField.className = 'field';
                 const materiaLabel = element('label', 'Materia de la clase');
@@ -556,7 +462,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const pasoModalidad = element('section');
                 pasoModalidad.className = 'busqueda-docentes-paso';
                 pasoModalidad.hidden = true;
-                pasoModalidad.append(crearEncabezadoReserva('6. Elegí modalidad y ubicación'));
+                pasoModalidad.append(crearEncabezadoPaso('6. Elegí modalidad y ubicación'));
                 formulario.classList.add('busqueda-docentes-formulario');
                 pasoModalidad.append(formulario);
                 const continuarModalidad = element('button', 'Continuar a invitados');
@@ -571,7 +477,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const pasoHorarios = element('section');
                 pasoHorarios.className = 'busqueda-docentes-paso';
                 pasoHorarios.hidden = true;
-                pasoHorarios.append(crearEncabezadoReserva('2. Elegí la duración de la clase'));
+                pasoHorarios.append(crearEncabezadoPaso('2. Elegí la duración de la clase'));
                 const accionesHorarios = element('div');
                 accionesHorarios.className = 'actions busqueda-docentes-paso-acciones';
                 const volverMateria = crearBotonVolver('Volver a elegir materia');
@@ -584,7 +490,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const pasoInicio = element('section');
                 pasoInicio.className = 'busqueda-docentes-paso';
                 pasoInicio.hidden = true;
-                pasoInicio.append(crearEncabezadoReserva('3. Elegí el día de inicio'));
+                pasoInicio.append(crearEncabezadoPaso('3. Elegí el día de inicio'));
                 const accionesInicio = element('div');
                 accionesInicio.className = 'actions busqueda-docentes-paso-acciones';
                 const volverHorarios = crearBotonVolver('Volver a elegir días y horarios');
@@ -597,7 +503,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 const pasoRepeticion = element('section');
                 pasoRepeticion.className = 'busqueda-docentes-paso';
                 pasoRepeticion.hidden = true;
-                pasoRepeticion.append(crearEncabezadoReserva('4. Elegí la repetición'));
+                pasoRepeticion.append(crearEncabezadoPaso('4. Elegí la repetición'));
                 const camposRepeticion = element('div');
                 camposRepeticion.className = 'busqueda-docentes-repeticion';
                 pasoRepeticion.append(camposRepeticion);
@@ -614,24 +520,20 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 pasoResultados.className = 'busqueda-docentes-resultados-pantalla';
                 pasoResultados.hidden = true;
                 const volverFiltros = crearBotonVolver('Volver a los pasos de reserva');
-                const tituloResultados = crearEncabezadoReserva('5. Elegí un horario disponible');
+                const tituloResultados = crearEncabezadoPaso('5. Elegí un horario disponible');
                 pasoResultados.append(volverFiltros, tituloResultados);
 
                 const mostrarPasoReserva = (paso: number): void => {
                     const elementos = [pasoMateria, pasoHorarios, pasoInicio, pasoRepeticion];
                     elementos.forEach((elemento, indice) => { elemento.hidden = indice !== paso - 1; });
-                    indicadoresPasosReserva.forEach((indicador, indice) => {
-                        indicador.classList.toggle('completado', indice < paso - 1);
-                        if (indice === paso - 1) indicador.setAttribute('aria-current', 'step');
-                        else indicador.removeAttribute('aria-current');
-                    });
-                    pasosReserva.hidden = false;
+                    pasosReserva.marcar(paso);
+                    pasosReserva.elemento.hidden = false;
                     pasoResultados.hidden = true;
                     pasoModalidad.hidden = true;
                     elementos[paso - 1]?.querySelector('h3')?.focus();
                 };
                 const mostrarResultadosReserva = (): void => {
-                    pasosReserva.hidden = true;
+                    pasosReserva.elemento.hidden = true;
                     pasoMateria.hidden = true;
                     pasoHorarios.hidden = true;
                     pasoInicio.hidden = true;
@@ -641,16 +543,14 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     tituloResultados.focus();
                 };
                 panel.append(
-                    pasosReserva, pasoMateria, pasoHorarios, pasoInicio, pasoRepeticion,
+                    pasosReserva.elemento, pasoMateria, pasoHorarios, pasoInicio, pasoRepeticion,
                     pasoResultados, pasoModalidad,
                 );
 
                 let fechaFinReserva = fechaInicioMaxima;
                 let fechaInicioInput: HTMLInputElement | undefined;
                 let duracionSelect: HTMLSelectElement | undefined;
-                let frecuenciaSelect: HTMLSelectElement | undefined;
-                let repeticionesInput: HTMLInputElement | undefined;
-                let sinFinInput: HTMLInputElement | undefined;
+                let periodicidadReserva: CamposPeriodicidad | undefined;
                 const tieneHorariosDocente = disponibilidad?.includes('1') ?? false;
                 if (!contextoSeleccionado) {
                     const config = await obtenerDuracionClaseConfig();
@@ -671,19 +571,11 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     fechaInicioInput.id = 'reserva-fecha-inicio';
                     fechaField.append(fechaLabel, fechaInicioInput);
 
-                    const duracionField = element('div');
-                    duracionField.className = 'field';
-                    const duracionLabel = element('label', 'Duración de cada encuentro');
-                    duracionSelect = element('select');
+                    const duracionCampo = crearCampoSelect('reserva-duracion', 'Duración de cada encuentro');
+                    const duracionField = duracionCampo.campo;
+                    duracionSelect = duracionCampo.select;
                     duracionSelect.required = true;
-                    duracionLabel.htmlFor = 'reserva-duracion';
-                    duracionSelect.id = 'reserva-duracion';
-                    for (let minutos = config.minimoMinutos; minutos <= config.maximoMinutos; minutos += config.pasoMinutos) {
-                        const opcion = element('option', formatoDuracion(minutos));
-                        opcion.value = String(minutos);
-                        duracionSelect.append(opcion);
-                    }
-                    duracionField.append(duracionLabel, duracionSelect);
+                    llenarDuraciones(duracionSelect, config);
                     pasoHorarios.append(duracionField);
                     if (!tieneHorariosDocente) {
                         continuarHorarios.disabled = true;
@@ -694,47 +586,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             'Los días y horarios disponibles del docente se muestran al final, después de elegir la fecha y la frecuencia.'));
                     }
 
-                    const frecuenciaField = element('div');
-                    frecuenciaField.className = 'field';
-                    const frecuenciaLabel = element('label', 'Frecuencia');
-                    frecuenciaSelect = element('select');
-                    frecuenciaSelect.required = true;
-                    frecuenciaLabel.htmlFor = 'reserva-frecuencia';
-                    frecuenciaSelect.id = 'reserva-frecuencia';
-                    for (const semanas of config.frecuenciasSemanas) {
-                        const opcion = element('option', etiquetaFrecuencia(semanas));
-                        opcion.value = String(semanas);
-                        frecuenciaSelect.append(opcion);
-                    }
-                    frecuenciaField.append(frecuenciaLabel, frecuenciaSelect);
-
-                    const repeticionesField = element('div');
-                    repeticionesField.className = 'field';
-                    const repeticionesLabel = element('label', 'Cantidad total de encuentros');
-                    repeticionesInput = element('input');
-                    repeticionesInput.type = 'number';
-                    repeticionesInput.min = '1';
-                    repeticionesInput.max = '2147483647';
-                    repeticionesInput.step = '1';
-                    repeticionesInput.value = '1';
-                    repeticionesInput.required = true;
-                    repeticionesLabel.htmlFor = 'reserva-repeticiones';
-                    repeticionesInput.id = 'reserva-repeticiones';
-                    repeticionesField.append(repeticionesLabel, repeticionesInput);
-
-                    const sinFinField = element('div');
-                    sinFinField.className = 'field';
-                    sinFinInput = element('input');
-                    sinFinInput.type = 'checkbox';
-                    const sinFinLabel = element('label', 'Sin fecha de fin');
-                    sinFinLabel.htmlFor = 'reserva-sin-fin';
-                    sinFinInput.id = 'reserva-sin-fin';
-                    sinFinField.append(sinFinInput, sinFinLabel);
-                    sinFinInput.addEventListener('change', () => {
-                        if (repeticionesInput) repeticionesInput.disabled = sinFinInput!.checked;
+                    periodicidadReserva = crearCamposPeriodicidad({
+                        frecuencia: 'reserva-frecuencia', repeticiones: 'reserva-repeticiones', sinFin: 'reserva-sin-fin',
                     });
+                    periodicidadReserva.llenarFrecuencias(config.frecuenciasSemanas);
                     pasoInicio.append(fechaField);
-                    camposRepeticion.append(frecuenciaField, repeticionesField, sinFinField);
+                    camposRepeticion.append(...periodicidadReserva.campos);
                 }
 
                 const opciones = element('div');
@@ -814,7 +671,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 };
                 const consultarDisponibilidad = async (): Promise<void> => {
                     if (!tieneHorariosDocente || !disponibilidad || !fechaInicioInput || !duracionSelect ||
-                        !frecuenciaSelect || !repeticionesInput || !sinFinInput) return;
+                        !periodicidadReserva) return;
                     if (!materiaSelect.value) {
                         mostrarEstadoReserva('Elegí una materia para ver los horarios disponibles.');
                         materiaSelect.focus();
@@ -826,17 +683,14 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         fechaInicioInput.focus();
                         return;
                     }
-                    if (!frecuenciaSelect.checkValidity() || (!sinFinInput.checked && !repeticionesInput.checkValidity())) {
+                    if (!periodicidadReserva.valida()) {
                         mostrarEstadoReserva('Revisá la frecuencia y la cantidad de encuentros.');
                         return;
                     }
                     const contexto: ContextoReserva = {
                         fechaInicio: fechaInicioInput.value,
                         duracionMinutos: Number(duracionSelect.value),
-                        periodicidad: {
-                            intervaloSemanas: Number(frecuenciaSelect.value),
-                            repeticiones: sinFinInput.checked ? null : Number(repeticionesInput.value),
-                        },
+                        periodicidad: periodicidadReserva.leer(),
                     };
                     const generacion = ++generacionDisponibilidad;
                     buscarHorarios.disabled = true;
@@ -846,7 +700,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     try {
                         const resultado = await buscarDocentesPorHorario(
                             disponibilidad, contexto.duracionMinutos, [materiaSelect.value],
-                            contexto.periodicidad, contexto.fechaInicio,
+                            contexto.periodicidad, contexto.fechaInicio, docente.usuario,
                         );
                         if (!panel.isConnected || generacion !== generacionDisponibilidad) return;
                         const horariosDocente = resultado.docentes.find(resultadoDocente =>
@@ -887,7 +741,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     if (contextoReserva && disponibilidadCoincidente !== undefined) {
                         renderizarOpciones(
                             disponibilidadCoincidente,
-                            disponibilidadPendiente ?? '0'.repeat(336),
+                            disponibilidadPendiente ?? '0'.repeat(largoDisponibilidad),
                             contextoReserva,
                         );
                         mostrarEstadoReserva('');
@@ -918,7 +772,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     invalidarDisponibilidad();
                     mostrarPasoReserva(contextoReserva ? 1 : 4);
                 };
-                for (const control of [fechaInicioInput, frecuenciaSelect, repeticionesInput, sinFinInput, materiaSelect]) {
+                for (const control of [fechaInicioInput, periodicidadReserva?.frecuencia, periodicidadReserva?.repeticiones,
+                    periodicidadReserva?.sinFin, materiaSelect]) {
                     control?.addEventListener('input', invalidarDisponibilidad);
                     control?.addEventListener('change', invalidarDisponibilidad);
                 }
@@ -1057,11 +912,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             mostrarEstadoReserva('Enviando la solicitud…');
                             const progreso = element('dialog');
                             progreso.className = 'reserva-exito-dialog';
-                            progreso.dataset['paso'] = '1';
+                            // el progreso muestra lo que de verdad pasa: enviando, enviada (o el error)
+                            progreso.dataset['paso'] = '2';
                             progreso.setAttribute('aria-busy', 'true');
-                            const tituloProgreso = element('h2', 'Datos verificados');
+                            const tituloProgreso = element('h2', 'Enviando la solicitud…');
                             tituloProgreso.id = 'reserva-exito-titulo';
-                            const estadoProgreso = element('p', 'Preparando tu solicitud…');
+                            const estadoProgreso = element('p', 'El servidor está registrando la clase y sus horarios.');
                             estadoProgreso.id = 'reserva-exito-estado';
                             estadoProgreso.setAttribute('role', 'status');
                             estadoProgreso.setAttribute('aria-live', 'polite');
@@ -1096,7 +952,6 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             progreso.addEventListener('cancel', event => event.preventDefault());
                             document.body.append(progreso);
                             progreso.showModal();
-                            const inicioProgreso = performance.now();
                             const esperar = (ms: number): Promise<void> =>
                                 new Promise(resolve => window.setTimeout(resolve, ms));
                             const actualizarPaso = (paso: number, titulo: string, mensaje: string): void => {
@@ -1109,18 +964,15 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                 const invitados = [...seleccionInvitados.querySelectorAll<HTMLInputElement>(
                                     'input[name="invitados"]:checked',
                                 )].map(casilla => casilla.value);
-                                await esperar(350);
-                                actualizarPaso(2, 'Guardando la solicitud…', 'El servidor está registrando la clase y sus horarios.');
                                 const creada = await reservarClase({...reserva, invitados});
                                 const mensajeExito = invitados.length
                                     ? `Solicitud enviada. La clase está ${creada.estado}; ` +
                                         `se agregó${invitados.length === 1 ? '' : 'n'} ${invitados.length} amigo${invitados.length === 1 ? '' : 's'} ` +
                                         `como participante${invitados.length === 1 ? '' : 's'} pendiente${invitados.length === 1 ? '' : 's'}.`
                                     : `Solicitud enviada. La clase está ${creada.estado}.`;
-                                const tiempoRestante = Math.max(0, 1500 - (performance.now() - inicioProgreso));
-                                if (tiempoRestante) await esperar(tiempoRestante);
                                 estadoReserva.textContent = mensajeExito;
                                 actualizarPaso(3, '¡Solicitud enviada!', mensajeExito);
+                                // un momento para que se vea la confirmación antes de volver al docente
                                 await esperar(800);
                                 panelReserva = undefined;
                                 solicitar.disabled = true;
@@ -1274,11 +1126,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     calendarioDialog.addEventListener('close', () => elegirFecha.focus());
     frecuenciaSemanas.addEventListener('change', invalidarBusquedaHorario);
     repeticiones.addEventListener('input', invalidarBusquedaHorario);
-    sinFin.addEventListener('change', () => {
-        repeticiones.disabled = sinFin.checked;
-        if (!sinFin.checked && !repeticiones.value) repeticiones.value = '1';
-        invalidarBusquedaHorario();
-    });
+    // desactivar la cantidad con "sin fin" lo hace crearCamposPeriodicidad
+    sinFin.addEventListener('change', invalidarBusquedaHorario);
 
     async function searchBySchedule(): Promise<void> {
         if (!grilla) return;
@@ -1389,17 +1238,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             fechaInicio.value = fechaInicioMinima;
             elegirFecha.textContent = formatoFechaCompleta(fechaInicioMinima);
             elegirFecha.setAttribute('aria-label', `Fecha de inicio: ${formatoFechaCompleta(fechaInicioMinima)}. Cambiar fecha.`);
-            for (let minutos = config.minimoMinutos; minutos <= config.maximoMinutos; minutos += config.pasoMinutos) {
-                const opcion = element('option', formatoDuracion(minutos));
-                opcion.value = String(minutos);
-                duracion.append(opcion);
-            }
-            frecuenciaSemanas.replaceChildren(...config.frecuenciasSemanas.map(semanas => {
-                const opcion = element('option', etiquetaFrecuencia(semanas));
-                opcion.value = String(semanas);
-                return opcion;
-            }));
-            duracion.value = String(config.minimoMinutos);
+            llenarDuraciones(duracion, config);
+            periodicidadHorario.llenarFrecuencias(config.frecuenciasSemanas);
             grilla = crearGrilla(undefined, {
                 duracionMinutos: config.minimoMinutos,
                 seleccionarBloques: true,
