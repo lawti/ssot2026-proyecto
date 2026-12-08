@@ -153,7 +153,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             resultadosStatus.textContent = '';
         },
     );
-    const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario');
+    // los títulos de los pasos también llevan a ellos, con las mismas validaciones que Continuar (#62)
+    const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario',
+        paso => irAPasoBusqueda(paso));
     const encabezadoMateria = crearEncabezadoPaso('1. Elegí la materia');
     const encabezadoHorarios = crearEncabezadoPaso('2. Elegí los días y horarios');
     const encabezadoInicio = crearEncabezadoPaso('3. Elegí el día de inicio');
@@ -226,26 +228,36 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         if (horarioForm.isConnected) encabezadosPasos[paso - 1]?.focus();
         if (paso === 2 && !horarioSection.hidden) grilla?.mostrar();
     };
-    mostrarPasoBusqueda(1);
-    continuarMateria.addEventListener('click', () => mostrarPasoBusqueda(2));
-    volverMateria.addEventListener('click', () => mostrarPasoBusqueda(1));
-    continuarInicio.addEventListener('click', () => {
-        if (!grilla || grilla.vacia()) {
+    const hayHorarios = (): boolean => !!grilla && !grilla.vacia();
+    const fechaValida = (): boolean =>
+        !!fechaInicio.value && fechaInicio.value >= fechaInicioMinima && fechaInicio.value <= fechaInicioMaxima;
+    // hasta qué paso se puede llegar: las materias son opcionales; después, horarios y una fecha válida
+    const pasoAlcanzable = (): number => !hayHorarios() ? 2 : !fechaValida() ? 3 : 4;
+    const actualizarPasosHabilitados = (): void => indicadorPasos.habilitar(pasoAlcanzable());
+    function irAPasoBusqueda(paso: number): void {
+        if (paso >= 3 && !hayHorarios()) {
+            mostrarPasoBusqueda(2);
             horarioStatus.textContent = 'Marcá al menos un horario para continuar.';
             grillaContainer.querySelector<HTMLInputElement>('input')?.focus();
             return;
         }
-        mostrarPasoBusqueda(3);
-    });
-    volverHorarios.addEventListener('click', () => mostrarPasoBusqueda(2));
-    continuarRepeticion.addEventListener('click', () => {
-        if (!fechaInicio.value || fechaInicio.value < fechaInicioMinima || fechaInicio.value > fechaInicioMaxima) {
+        if (paso >= 4 && !fechaValida()) {
+            mostrarPasoBusqueda(3);
             horarioStatus.textContent = 'Elegí una fecha de inicio válida dentro del calendario disponible.';
             elegirFecha.focus();
             return;
         }
-        mostrarPasoBusqueda(4);
-    });
+        mostrarPasoBusqueda(paso);
+    }
+    // la grilla cambia con el mouse, el dedo o el teclado: después de cada uno se recalcula
+    for (const evento of ['pointerup', 'keyup', 'click']) grillaContainer.addEventListener(evento, actualizarPasosHabilitados);
+    mostrarPasoBusqueda(1);
+    actualizarPasosHabilitados();
+    continuarMateria.addEventListener('click', () => irAPasoBusqueda(2));
+    volverMateria.addEventListener('click', () => mostrarPasoBusqueda(1));
+    continuarInicio.addEventListener('click', () => irAPasoBusqueda(3));
+    volverHorarios.addEventListener('click', () => mostrarPasoBusqueda(2));
+    continuarRepeticion.addEventListener('click', () => irAPasoBusqueda(4));
     volverInicio.addEventListener('click', () => mostrarPasoBusqueda(3));
     function mostrarDetalleDocente(
         docente: DocenteBusqueda,
@@ -1116,6 +1128,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     elegirFecha.setAttribute('aria-label', `Fecha de inicio: ${formatoFechaCompleta(fechaIso)}. Cambiar fecha.`);
                     calendarioDialog.close();
                     invalidarBusquedaHorario();
+                    actualizarPasosHabilitados();
                     elegirFecha.focus();
                 });
                 celda.append(fecha);
@@ -1261,6 +1274,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             grillaContainer.replaceChildren(grilla.elemento);
             if (pasoBusquedaActual === 2 && !horarioSection.hidden) grilla.mostrar();
             accionesHorarios.insertBefore(grilla.limpiar, volverMateria);
+            grilla.limpiar.addEventListener('click', actualizarPasosHabilitados);
             fechaInicio.disabled = false;
             elegirFecha.disabled = false;
             duracion.disabled = false;
@@ -1270,6 +1284,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             buscarHorario.disabled = false;
             continuarInicio.disabled = false;
             horarioStatus.textContent = '';
+            actualizarPasosHabilitados();
         } catch (error) {
             horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las opciones de duración.';
         }
