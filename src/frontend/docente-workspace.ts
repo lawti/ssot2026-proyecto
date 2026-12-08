@@ -1,4 +1,5 @@
 import {element} from './dom.js';
+import {elementoMateria, ordenarMaterias} from './materia-libre.js';
 import {esFechaDelHorario, hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
@@ -627,7 +628,7 @@ export function createDocenteWorkspace(
         for (const clase of filasClases) {
             const fila = element('tr');
             if (esSolicitud && !solicitudesVistas.has(clase.id)) fila.className = 'docente-solicitud-clase-nueva';
-            fila.append(element('td', clase.materia));
+            fila.append(elementoMateria('td', clase.materia));
 
             const participantes = element('td');
             participantes.append(renderizarParticipantes(clase));
@@ -1156,7 +1157,7 @@ export function createDocenteWorkspace(
             const lista = element('ul');
             lista.className = 'docente-materias-lista';
             lista.setAttribute('aria-label', 'Materias que ofrecés');
-            for (const materia of materiasActuales) {
+            for (const materia of ordenarMaterias(materiasActuales)) {
                 const item = element('li');
                 if (seleccionandoMaterias) {
                     const opcion = element('label');
@@ -1171,10 +1172,10 @@ export function createDocenteWorkspace(
                             botonConfirmarEliminacion.disabled = !materiasSeleccionadas.size || eliminacionMateriasEnCurso;
                         }
                     });
-                    opcion.append(checkbox, element('span', materia));
+                    opcion.append(checkbox, elementoMateria('span', materia));
                     item.append(opcion);
                 } else {
-                    item.append(element('span', materia));
+                    item.append(elementoMateria('span', materia));
                 }
                 lista.append(item);
             }

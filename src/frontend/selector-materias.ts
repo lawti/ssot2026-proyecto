@@ -4,6 +4,7 @@
 
 import type {RegistroMaterias} from '../backend/browser-contract.js';
 import {element} from './dom.js';
+import {elementoMateria, esMateriaLibre, nombreMateria, ordenarMaterias} from './materia-libre.js';
 import {textoBuscable} from './texto.js';
 
 export function crearSelectorMaterias(
@@ -38,11 +39,11 @@ export function crearSelectorMaterias(
 
     function dibujar(): void {
         chips.replaceChildren(...[...elegidas].map(materia => {
-            const chip = element('span', materia);
-            chip.className = 'materia-chip';
+            const chip = elementoMateria('span', materia);
+            chip.classList.add('materia-chip');
             const quitar = element('button', '×');
             quitar.type = 'button';
-            quitar.setAttribute('aria-label', `Quitar ${materia}`);
+            quitar.setAttribute('aria-label', `Quitar ${nombreMateria(materia)}`);
             quitar.onclick = () => { elegidas.delete(materia); dibujar(); alCambiar(); };
             chip.append(quitar);
             return chip;
@@ -51,7 +52,7 @@ export function crearSelectorMaterias(
         // el tope lo manda el servidor con el catálogo (RegistroMaterias.maximo)
         const maximo = catalogo?.maximo;
         const lleno = maximo !== undefined && elegidas.size >= maximo;
-        lista.replaceChildren(...resultados.map(materia => {
+        lista.replaceChildren(...ordenarMaterias(resultados).map(materia => {
             const casilla = element('input');
             casilla.type = 'checkbox';
             casilla.checked = elegidas.has(materia);
@@ -63,7 +64,8 @@ export function crearSelectorMaterias(
                 alCambiar();
             };
             const label = element('label');
-            label.append(casilla, document.createTextNode(` ${materia}`));
+            if (esMateriaLibre(materia)) label.classList.add('materia-libre');
+            label.append(casilla, document.createTextNode(` ${nombreMateria(materia)}`));
             return label;
         }));
         lista.hidden = !resultados.length;

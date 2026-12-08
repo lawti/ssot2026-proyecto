@@ -1,6 +1,6 @@
 import type {Pool} from 'pg';
 import {completeEntity} from 'system-definition';
-import {authenticationEntity, myContext, myEntities} from './system.js';
+import {authenticationEntity, materiaLibre, myContext, myEntities} from './system.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {createRecoveryCodes} from './credentials.js';
 import type {EntityCreate, StoredRow} from './api-contract.js';
@@ -42,6 +42,13 @@ export async function initializeUsers(pool: Pool, credentials: BootstrapCredenti
     } finally {
         client.release();
     }
+}
+
+/** La materia especial "Libre" (system.ts) está siempre en el catálogo: si falta, se crea. */
+export async function asegurarMateriaLibre(pool: Pick<Pool, 'query'>): Promise<void> {
+    const materias = completeEntity(myContext, myEntities.materias);
+    const row = await prepareEntityWrite(materias, {materia: materiaLibre}, 'create');
+    await pool.query(`INSERT INTO ${entityTable(materias.name)} (materia) VALUES ($1) ON CONFLICT DO NOTHING`, [row['materia']]);
 }
 
 export function reportInitialization(result: BootstrapResult): void {

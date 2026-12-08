@@ -4,7 +4,7 @@ import {Pool} from 'pg';
 import {databaseConfig} from './database.js';
 import {registerEntityApi} from './api.js';
 import {createAuthentication, registerAuthApi} from './auth.js';
-import {initializeUsers, reportInitialization} from './bootstrap.js';
+import {asegurarMateriaLibre, initializeUsers, reportInitialization} from './bootstrap.js';
 import {registerEntityEvents} from './entity-events.js';
 import {registerLandingApi} from './landing.js';
 import {registerRegistroApi} from './registro.js';
@@ -45,6 +45,7 @@ app.use(express.static(fileURLToPath(new URL('../../src/frontend/public', import
 const port = Number(process.env['PORT'] ?? 3001);
 try {
     reportInitialization(await initializeUsers(pool));
+    await asegurarMateriaLibre(pool);
     const server = app.listen(port, () => {
         const address = server.address();
         if (address && typeof address !== 'string') console.log(`SSOT2026 escuchando en http://localhost:${address.port}`);

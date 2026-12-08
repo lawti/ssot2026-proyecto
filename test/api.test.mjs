@@ -94,6 +94,20 @@ test('empty entities still return their columns', async t => {
     assert.equal(body.columns[2].type, 'boolean');
 });
 
+test('system rows (the Libre materia) cannot be deleted or renamed, before touching the database', async t => {
+    const base = await startApi(t, () => { throw new Error('Unexpected database query'); });
+    const libre = {materia: 'Libre'};
+    for (const [method, path, body] of [
+        ['DELETE', 'materias', libre],
+        ['POST', 'materias/bulk-delete', {keys: [{materia: 'Otra'}, libre]}],
+        ['PUT', 'materias', {key: libre, row: {materia: 'Libre 2'}, version: '1'}],
+    ]) {
+        const response = await send(base, path, method, body);
+        assert.equal(response.status, 409, `${method} ${path}`);
+        assert.match((await response.json()).error, /la define el sistema/);
+    }
+});
+
 test('administrator can edit the class cancellation reason through entity CRUD', async t => {
     let updateSql;
     let updateValues;

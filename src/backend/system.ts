@@ -88,6 +88,12 @@ const usuario = defineRecord(myTypes, {
 });
 
 // catálogo descriptivo, administrado por el admin: sirve para categorizar y buscar docentes
+/* "Libre" es la materia especial: una clase con tema a convenir. Es una fila más del catálogo, así
+   sirven igual las fks de dictados y clases. Pero la crea el arranque (asegurarMateriaLibre), nadie
+   la borra ni la renombra (filasDelSistema) y la app la muestra aparte. La ofrece el docente que la
+   elige; quien se registra sin materias la recibe, así se lo puede reservar desde el primer día. */
+export const materiaLibre = 'Libre';
+
 const materia = defineRecord(myTypes, {
     // nullable:false acá y no solo por ser pk: quien la herede con extractPk (dictados → clases)
     // tiene que recibirla obligatoria
@@ -417,6 +423,12 @@ export const entityLabels = {
     cancelaciones: 'Repeticiones canceladas',
     ausencias: 'Ausencias a repeticiones',
 } satisfies Record<keyof typeof myEntities, string>;
+
+/* Filas que define el sistema, no los datos: el CRUD genérico no deja borrarlas ni cambiarles la
+   clave (api.ts). Se nombran por su clave primaria. */
+export const filasDelSistema: Partial<Record<keyof typeof myEntities, readonly Readonly<Record<string, unknown>>[]>> = {
+    materias: [{materia: materiaLibre}],
+};
 
 const snapshot = captureSystemSnapshot(myContext, {
     systemId: 'ssot2026',

@@ -7,7 +7,7 @@
 import express, {type Express} from 'express';
 import type {Pool} from 'pg';
 import {completeEntity, isPlainObject, type EntityInfo} from 'system-definition';
-import {authenticationEntity, myContext, myEntities} from './system.js';
+import {authenticationEntity, myContext, myEntities, materiaLibre} from './system.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {authenticationLimit, type Authentication} from './auth.js';
 import {entityInputs} from './column-security.js';
@@ -80,7 +80,9 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
         const rol = body['rol'];
         if (!esRolRegistrable(rol)) throw new ApiFailure(400, 'Elegí si te registrás como alumno o como docente.');
         const subtipo = subtipos[rol];
-        const elegidas = leerOfertas(body['materias'], rol);
+        // un docente que no elige materias ofrece "Libre" (system.ts), así se lo puede reservar igual
+        const leidas = leerOfertas(body['materias'], rol);
+        const elegidas = ofertas[rol] && !leidas.length ? [materiaLibre] : leidas;
         // se prepara todo antes de abrir la transacción: un dato inválido no llega a la base
         const usuario = await prepareEntityWrite(usuarios, {...leerParte(body['usuario'], 'usuario'), rol}, 'create');
         const perfil = await prepareEntityWrite(subtipo, {...leerParte(body['perfil'], 'perfil'), id: usuario['id'], rol}, 'create');

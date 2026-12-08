@@ -104,13 +104,15 @@ test('an alumno registers with the user and the subtype row in one transaction, 
 });
 
 test('a docente can register without availability, description or address yet', async t => {
-    const {request, inserted} = await start(t);
+    const {request, inserted, insertedAll} = await start(t);
     const response = await request('/api/registro', 'POST', docente);
     assert.equal(response.status, 201);
     assert.deepEqual(inserted('docentes'), {
         id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null,
     });
     assert.equal(inserted('alumnos'), undefined);
+    // sin materias elegidas ofrece "Libre" (system.ts), así se lo puede reservar igual (issue #39)
+    assert.deepEqual(insertedAll('dictados'), [{docente: inserted('usuarios').id, materia: 'Libre'}]);
 });
 
 test('the subject catalog is public and comes complete while it fits the client limit', async t => {
