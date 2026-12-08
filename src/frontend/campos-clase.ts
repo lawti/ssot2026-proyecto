@@ -45,15 +45,25 @@ export function crearEncabezadoPaso(titulo: string): HTMLElement {
     return encabezado;
 }
 
-/** La lista numerada de pasos; `marcar(n)` deja completos los anteriores y actual el n (desde 1). */
-export function crearIndicadorPasos(titulos: readonly string[], etiqueta: string): {
-    elemento: HTMLOListElement; marcar(paso: number): void;
+/** La lista numerada de pasos; `marcar(n)` deja completos los anteriores y actual el n (desde 1).
+    Con `ir`, cada título es un botón (#62): `habilitar(hasta)` prende los pasos a los que ya se puede
+    ir, del 1 al `hasta`, y apaga los demás. */
+export function crearIndicadorPasos(titulos: readonly string[], etiqueta: string, ir?: (paso: number) => void): {
+    elemento: HTMLOListElement; marcar(paso: number): void; habilitar(hasta: number): void;
 } {
     const elemento = element('ol');
     elemento.className = 'busqueda-docentes-pasos';
     elemento.setAttribute('aria-label', etiqueta);
-    const pasos = titulos.map(titulo => {
-        const paso = element('li', titulo);
+    const botones: HTMLButtonElement[] = [];
+    const pasos = titulos.map((titulo, indice) => {
+        const paso = element('li', ir ? '' : titulo);
+        if (ir) {
+            const boton = element('button', titulo);
+            boton.type = 'button';
+            boton.onclick = () => ir(indice + 1);
+            paso.append(boton);
+            botones.push(boton);
+        }
         elemento.append(paso);
         return paso;
     });
@@ -64,6 +74,12 @@ export function crearIndicadorPasos(titulos: readonly string[], etiqueta: string
                 item.classList.toggle('completado', indice < paso - 1);
                 if (indice === paso - 1) item.setAttribute('aria-current', 'step');
                 else item.removeAttribute('aria-current');
+            });
+        },
+        habilitar(hasta) {
+            botones.forEach((boton, indice) => {
+                boton.disabled = indice >= hasta;
+                pasos[indice]!.classList.toggle('habilitado', indice < hasta);
             });
         },
     };
