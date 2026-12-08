@@ -71,9 +71,11 @@ function crearLeyendaHorarios(): HTMLElement {
     return leyenda;
 }
 
+/** Devuelve cómo abrir sus pantallas desde afuera (la campanita): las solicitudes de materias
+    aprobadas en Configuración y las clases. */
 export function createDocenteWorkspace(
     content: HTMLElement, navigation: DocenteNavigation, onAprobacionesPendientes: (hay: boolean) => void = () => {},
-): () => Promise<void> {
+): {abrirSolicitudesAprobadas: () => Promise<void>; abrirClases: () => void} {
     const clases = element('section');
     clases.className = 'docente-view';
     clases.append(element('h2', 'Clases'));
@@ -1653,14 +1655,17 @@ export function createDocenteWorkspace(
 
     navigation.sections('Menú docente', sections, name => { void showSection(name); });
     void showSection('clases');
-    return async () => {
-        await showSection('configuracion');
-        if (seccionActual === 'configuracion') await seleccionarPestanaConfiguracion('materias');
+    return {
+        async abrirSolicitudesAprobadas() {
+            await showSection('configuracion');
+            if (seccionActual === 'configuracion') await seleccionarPestanaConfiguracion('materias');
+        },
+        abrirClases: () => { void showSection('clases'); },
     };
 }
 
 /** Las notificaciones del docente: avisa que tiene solicitudes de materias aprobadas para confirmar.
-    "Ver" lo lleva a Configuración, donde se confirman o rechazan. */
+    Tocarla lleva a Configuración, donde se confirman o rechazan. */
 export function notificacionesDocente(campanita: Campanita, abrirSolicitudesAprobadas: () => Promise<void>) {
     let hayAprobadas = false;
     const fuente: FuenteNotificaciones = {
@@ -1673,14 +1678,7 @@ export function notificacionesDocente(campanita: Campanita, abrirSolicitudesApro
             if (!hayAprobadas) return [];
             const notificacion = element('div');
             notificacion.className = 'notification-item';
-            notificacion.append(element('span', 'Tenes solicitudes de materias aprobadas'));
-            const ver = element('button', 'Ver');
-            ver.type = 'button';
-            ver.onclick = () => {
-                campanita.cerrar();
-                void abrirSolicitudesAprobadas();
-            };
-            notificacion.append(ver);
+            notificacion.append(campanita.enlace('Tenés solicitudes de materias aprobadas', () => { void abrirSolicitudesAprobadas(); }));
             return [notificacion];
         },
     };
