@@ -1,8 +1,8 @@
 import {element} from './dom.js';
-import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
+import {hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerDuracionClaseConfig, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
@@ -111,6 +111,8 @@ export function createDocenteWorkspace(
     panelFinalizadas.setAttribute('role', 'tabpanel');
     panelFinalizadas.append(clasesFinalizadas);
     panelFinalizadas.hidden = true;
+    let pestanaClasesElegida = false;
+    let tabSolicitudesClases: HTMLButtonElement | undefined;
     [{label: 'Clases aceptadas', panel: panelAceptadas}, {label: 'Solicitudes', panel: panelSolicitudes}, {label: 'Finalizadas', panel: panelFinalizadas}]
         .forEach(({label, panel}, index) => {
             const tab = element('button', label);
@@ -120,6 +122,7 @@ export function createDocenteWorkspace(
             tab.setAttribute('aria-controls', panel.id);
             tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
             tab.onclick = () => {
+                pestanaClasesElegida = true;
                 clasesTablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
                 tab.setAttribute('aria-selected', 'true');
                 panelAceptadas.hidden = panel !== panelAceptadas;
@@ -128,6 +131,7 @@ export function createDocenteWorkspace(
                 if (panel === panelSolicitudes) marcarSolicitudesVistas();
             };
             clasesTablist.append(tab);
+            if (panel === panelSolicitudes) tabSolicitudesClases = tab;
         });
     clases.append(clasesTablist, panelAceptadas, panelSolicitudes, panelFinalizadas);
 
@@ -297,33 +301,154 @@ export function createDocenteWorkspace(
             horarioSelect.append(opcion);
         }
         horarioLabel.append(horarioSelect);
-        const fechaLabel = element('label', 'Fecha a cancelar');
+        const fechaLabel = element('div');
         fechaLabel.className = 'field';
-        const fechaSelect = element('select');
-        fechaSelect.required = true;
-        fechaLabel.append(fechaSelect);
-        const actualizarFechas = (fechaHoy: string, semanasVisibles: number): void => {
-            fechaSelect.replaceChildren();
+        const fechaLabelTexto = element('span', 'Fecha a cancelar');
+        const fechaSelect = element('input');
+        fechaSelect.type = 'hidden';
+        fechaSelect.name = 'fecha';
+        const elegirFecha = element('button', 'Elegir fecha');
+        elegirFecha.type = 'button';
+        elegirFecha.setAttribute('aria-label', 'Elegir fecha a cancelar');
+        const calendarioEstado = element('p');
+        calendarioEstado.setAttribute('role', 'status');
+        calendarioEstado.setAttribute('aria-live', 'polite');
+        const calendarioDialog = element('dialog');
+        calendarioDialog.className = 'fecha-calendario-dialog';
+        const encabezadoCalendario = element('div');
+        encabezadoCalendario.className = 'fecha-calendario-encabezado';
+        const mesAnterior = element('button', '‹');
+        mesAnterior.type = 'button';
+        mesAnterior.setAttribute('aria-label', 'Mes anterior');
+        const tituloMes = element('h2');
+        tituloMes.id = `docente-cancelacion-mes-${clase.id}`;
+        const mesSiguiente = element('button', '›');
+        mesSiguiente.type = 'button';
+        mesSiguiente.setAttribute('aria-label', 'Mes siguiente');
+        encabezadoCalendario.append(mesAnterior, tituloMes, mesSiguiente);
+        const tablaCalendario = element('table');
+        tablaCalendario.className = 'fecha-calendario-grilla';
+        tablaCalendario.setAttribute('role', 'grid');
+        const encabezadoTabla = tablaCalendario.createTHead().insertRow();
+        for (const dia of ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']) {
+            const celda = element('th', dia);
+            celda.scope = 'col';
+            encabezadoTabla.append(celda);
+        }
+        const cuerpoCalendario = tablaCalendario.createTBody();
+        const cerrarCalendario = element('button', 'Cerrar calendario');
+        cerrarCalendario.type = 'button';
+        cerrarCalendario.className = 'fecha-calendario-cerrar';
+        calendarioDialog.id = `docente-cancelacion-calendario-${clase.id}`;
+        calendarioDialog.setAttribute('aria-labelledby', tituloMes.id);
+        calendarioDialog.append(encabezadoCalendario, tablaCalendario, cerrarCalendario);
+        elegirFecha.setAttribute('aria-haspopup', 'dialog');
+        elegirFecha.setAttribute('aria-controls', calendarioDialog.id);
+        fechaLabel.append(fechaLabelTexto, elegirFecha, fechaSelect, calendarioDialog);
+        const fechaHoy = hoy();
+        const mesConDesplazamiento = (mes: string, desplazamiento: number): string => {
+            const [yearText, monthText] = mes.split('-');
+            const fecha = new Date(Date.UTC(Number(yearText), Number(monthText) - 1 + desplazamiento, 1));
+            return `${fecha.getUTCFullYear()}-${String(fecha.getUTCMonth() + 1).padStart(2, '0')}`;
+        };
+        const formatoFechaCompleta = (fecha: string): string => new Intl.DateTimeFormat('es-AR', {
+            dateStyle: 'full', timeZone: 'UTC',
+        }).format(new Date(`${fecha}T00:00:00.000Z`));
+        const fechaDePrimeraOcurrencia = (horario: DocenteClaseHorario | undefined): string | null =>
+            horario
+                ? proximaFecha(horario, sumarDias(fechaHoy, 1), new Set(horario.cancelaciones.map(cancelacion => cancelacion.fecha)))
+                : null;
+        const ocurrenciaValida = (fecha: string, horario: DocenteClaseHorario): boolean => {
+            if (fecha <= fechaHoy || fecha < horario.fechaInicio ||
+                horario.cancelaciones.some(cancelacion => cancelacion.fecha === fecha)) return false;
+            const diasDesdeInicio = (Date.parse(`${fecha}T00:00:00Z`) -
+                Date.parse(`${horario.fechaInicio}T00:00:00Z`)) / 86_400_000;
+            const semanasDesdeInicio = diasDesdeInicio / 7;
+            if (!Number.isInteger(semanasDesdeInicio) || semanasDesdeInicio % horario.intervalo !== 0) return false;
+            const indice = semanasDesdeInicio / horario.intervalo;
+            return horario.repeticiones === null || indice < horario.repeticiones;
+        };
+        const horarioSeleccionado = (): DocenteClaseHorario | undefined => {
             const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
-            const horario = clase.horarios.find(item => item.fechaInicio === fechaInicio && item.horaInicio.slice(0, 5) === horaInicio?.slice(0, 5));
+            return clase.horarios.find(item =>
+                item.fechaInicio === fechaInicio && item.horaInicio.slice(0, 5) === horaInicio?.slice(0, 5));
+        };
+        let mesCalendario = (fechaDePrimeraOcurrencia(horarioSeleccionado()) ?? fechaHoy).slice(0, 7);
+        const actualizarCalendario = (): void => {
+            const horario = horarioSeleccionado();
             if (!horario) return;
-            // las fechas que se dan en las próximas semanas: a lo sumo una por semana
-            const limite = sumarDias(fechaHoy, semanasVisibles * 7);
-            const canceladas = new Set(horario.cancelaciones.map(cancelacion => cancelacion.fecha));
-            for (const fecha of proximasFechas(horario, fechaHoy, semanasVisibles + 1)) {
-                if (fecha > limite || canceladas.has(fecha)) continue;
-                const opcion = element('option', fechaLegible(fecha));
-                opcion.value = fecha;
-                fechaSelect.append(opcion);
+            const [yearText, monthText] = mesCalendario.split('-');
+            const year = Number(yearText);
+            const month = Number(monthText);
+            const primerDiaMes = new Date(Date.UTC(year, month - 1, 1));
+            tituloMes.textContent = new Intl.DateTimeFormat('es-AR', {
+                month: 'long', year: 'numeric', timeZone: 'UTC',
+            }).format(primerDiaMes);
+            mesAnterior.disabled = mesCalendario <= fechaHoy.slice(0, 7);
+            mesSiguiente.disabled = false;
+            cuerpoCalendario.replaceChildren();
+            const desplazamiento = (primerDiaMes.getUTCDay() + 6) % 7;
+            const diasDelMes = new Date(Date.UTC(year, month, 0)).getUTCDate();
+            const filas = Math.ceil((desplazamiento + diasDelMes) / 7);
+            for (let fila = 0; fila < filas; fila++) {
+                const tr = cuerpoCalendario.insertRow();
+                for (let columna = 0; columna < 7; columna++) {
+                    const dia = fila * 7 + columna - desplazamiento + 1;
+                    const celda = tr.insertCell();
+                    celda.setAttribute('role', 'gridcell');
+                    if (dia < 1 || dia > diasDelMes) {
+                        celda.setAttribute('aria-hidden', 'true');
+                        continue;
+                    }
+                    const fecha = `${mesCalendario}-${String(dia).padStart(2, '0')}`;
+                    const botonFecha = element('button', String(dia));
+                    botonFecha.type = 'button';
+                    botonFecha.dataset['fecha'] = fecha;
+                    botonFecha.disabled = !ocurrenciaValida(fecha, horario);
+                    botonFecha.setAttribute('aria-label', formatoFechaCompleta(fecha));
+                    botonFecha.setAttribute('aria-pressed', String(fecha === fechaSelect.value));
+                    botonFecha.addEventListener('click', () => {
+                        fechaSelect.value = fecha;
+                        elegirFecha.textContent = formatoFechaCompleta(fecha);
+                        elegirFecha.setAttribute('aria-label', `Fecha a cancelar: ${formatoFechaCompleta(fecha)}. Cambiar fecha.`);
+                        calendarioDialog.close();
+                        elegirFecha.focus();
+                    });
+                    celda.append(botonFecha);
+                }
             }
         };
-        void obtenerDuracionClaseConfig().then(config => {
-            const actualizar = () => actualizarFechas(config.fechaHoy, config.semanasVisibles);
-            horarioSelect.onchange = actualizar;
-            actualizar();
-        }).catch(() => {
-            estado.textContent = 'No se pudo cargar el calendario disponible.';
+        elegirFecha.addEventListener('click', () => {
+            actualizarCalendario();
+            calendarioDialog.showModal();
+            (calendarioDialog.querySelector<HTMLButtonElement>(`button[data-fecha="${fechaSelect.value}"]:not(:disabled)`) ??
+                calendarioDialog.querySelector<HTMLButtonElement>('button[data-fecha]:not(:disabled)'))?.focus();
         });
+        mesAnterior.addEventListener('click', () => {
+            mesCalendario = mesConDesplazamiento(mesCalendario, -1);
+            actualizarCalendario();
+        });
+        mesSiguiente.addEventListener('click', () => {
+            mesCalendario = mesConDesplazamiento(mesCalendario, 1);
+            actualizarCalendario();
+        });
+        cerrarCalendario.addEventListener('click', () => calendarioDialog.close());
+        calendarioDialog.addEventListener('close', () => elegirFecha.focus());
+        const actualizarHorarioSeleccionado = (): void => {
+            const primeraOcurrencia = fechaDePrimeraOcurrencia(horarioSeleccionado());
+            fechaSelect.value = primeraOcurrencia ?? '';
+            elegirFecha.textContent = primeraOcurrencia ? formatoFechaCompleta(primeraOcurrencia) : 'Elegir fecha';
+            elegirFecha.setAttribute('aria-label', primeraOcurrencia
+                ? `Fecha a cancelar: ${formatoFechaCompleta(primeraOcurrencia)}. Cambiar fecha.`
+                : 'Elegir fecha a cancelar');
+            calendarioEstado.textContent = primeraOcurrencia
+                ? ''
+                : 'No hay ocurrencias futuras sin cancelar para este horario.';
+            mesCalendario = (primeraOcurrencia ?? fechaHoy).slice(0, 7);
+            actualizarCalendario();
+        };
+        horarioSelect.onchange = actualizarHorarioSeleccionado;
+        actualizarHorarioSeleccionado();
         const motivoLabel = element('label', 'Motivo');
         motivoLabel.className = 'field';
         const motivoInput = element('input');
@@ -340,12 +465,16 @@ export function createDocenteWorkspace(
         cancelar.type = 'button';
         cancelar.onclick = () => dialog.close();
         acciones.append(cancelar, guardar);
-        formulario.append(horarioLabel, fechaLabel, motivoLabel, acciones);
+        formulario.append(horarioLabel, fechaLabel, calendarioEstado, motivoLabel, acciones);
         formulario.onsubmit = event => {
             event.preventDefault();
             if (!formulario.reportValidity()) return;
             const [fechaInicio, horaInicio] = horarioSelect.value.split('|');
-            if (!fechaInicio || !horaInicio) return;
+            const horario = horarioSeleccionado();
+            if (!fechaInicio || !horaInicio || !horario || !ocurrenciaValida(fechaSelect.value, horario)) {
+                calendarioEstado.textContent = 'Elegí una fecha futura válida dentro de este horario.';
+                return;
+            }
             guardar.disabled = true;
             cancelar.disabled = true;
             estado.textContent = 'Guardando cancelación…';
@@ -656,6 +785,7 @@ export function createDocenteWorkspace(
             solicitudesClasesActuales = solicitudes;
             clasesFinalizadasActuales = finalizadas;
             clasesCargadas = true;
+            if (solicitudes.length && !pestanaClasesElegida) tabSolicitudesClases?.click();
             renderizarClases();
             renderizarSolicitudesClases();
             renderizarClasesFinalizadas();
