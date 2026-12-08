@@ -67,17 +67,28 @@ export function crearCampanita(button: HTMLButtonElement): Campanita {
         dialog.close();
         fuente?.alCerrar?.();
     }
+    dialog.addEventListener('close', () => button.setAttribute('aria-expanded', 'false'));
 
     dialog.querySelector<HTMLButtonElement>('.close-btn')!.onclick = cerrarDesdeUsuario;
     dialog.oncancel = event => {
         event.preventDefault();
         cerrarDesdeUsuario();
     };
+    /* Un clic fuera del recuadro cierra (#63): el diálogo es modal y tapa la campanita, así que volver
+       a tocarla es tocar afuera. Los clics de adentro (también en los bordes) no cuentan. */
+    dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const caja = dialog.getBoundingClientRect();
+        const adentro = event.clientX >= caja.left && event.clientX <= caja.right && event.clientY >= caja.top && event.clientY <= caja.bottom;
+        if (!adentro) cerrarDesdeUsuario();
+    });
     button.onclick = () => {
-        if (button.hidden || dialog.open) return;
+        if (button.hidden) return;
+        if (dialog.open) return cerrarDesdeUsuario();
         contenido.replaceChildren();
         dialogStatus.textContent = 'Cargando notificaciones…';
         dialog.showModal();
+        button.setAttribute('aria-expanded', 'true');
         void actualizar().then(() => { dialogStatus.textContent = ''; }).catch((error: unknown) => {
             dialogStatus.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las notificaciones.';
         });
