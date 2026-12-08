@@ -303,7 +303,6 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
 #workspace.docked { grid-template-columns: max-content minmax(0, 1fr); }
 .docked #tables-panel { position: static; height: 100%; max-height: none; max-width: none; box-shadow: none; }
-.docked #close-tables { display: none; }
 .roomy-actions .action-label { display: inline; }
 .selection-col input[type=checkbox] { width: 24px; height: 24px; }
 .column-heading { display: flex; align-items: center; gap: 2px; }
