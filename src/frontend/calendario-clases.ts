@@ -2,7 +2,7 @@
    las clases aceptadas y las solicitudes pendientes; de cada fecha, si se canceló o si el alumno va
    a faltar. Las fechas salen de los horarios con fechas.ts, como en el resto del front. */
 
-import type {AlumnoClase} from '../backend/browser-contract.js';
+import type {AlumnoClase, AlumnoClaseCompanero} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {hoy, proximasFechas, sumarDias} from './fechas.js';
 import {elementoMateria} from './materia-libre.js';
@@ -17,12 +17,19 @@ export type EventoCalendario = {
     inicioMinutos: number;
     finMinutos: number;
     tipo: 'aceptada' | 'pendiente';
+    /** una solicitud compartida que espera a amigos invitados: el docente todavía no la ve (#56) */
+    esperandoAmigos: boolean;
     /** cancelada: esa fecha no se da; falta: el alumno avisó que no va */
     fechaEstado: 'normal' | 'cancelada' | 'falta';
     /** columna dentro del día, para los eventos que se pisan, y cuántas hay */
     carril: number;
     carriles: number;
 };
+
+/* Los amigos invitados a una solicitud que todavía no respondieron. Mientras haya alguno, el docente no
+   la ve (grupoArmado en clases-docentes.ts): no se puede mandar sin ellos y la invitación no vence. */
+export const invitadosSinResponder = (clase: AlumnoClase): AlumnoClaseCompanero[] =>
+    clase.estado === 'pendiente' ? clase.companeros.filter(companero => companero.estado === 'pendiente') : [];
 
 const minutos = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
 
@@ -51,6 +58,7 @@ export function eventosDeLaSemana(clases: readonly AlumnoClase[], lunes: string)
                 inicioMinutos: minutos(horario.horaInicio),
                 finMinutos: minutos(horario.horaFin),
                 tipo: clase.estado,
+                esperandoAmigos: invitadosSinResponder(clase).length > 0,
                 fechaEstado: horario.cancelaciones.includes(fecha) ? 'cancelada'
                     : horario.ausencias.includes(fecha) ? 'falta' : 'normal',
             });
@@ -87,8 +95,9 @@ const fechaUtc = (fecha: string): Date => new Date(`${fecha}T00:00:00Z`);
 const hora = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const pixelesPorHora = 48;
 
-/** El calendario: una semana con navegación. `mostrar` lo redibuja con las clases que se cargaron. */
-export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases: readonly AlumnoClase[]): void} {
+/** El calendario: una semana con navegación. `mostrar` lo redibuja con las clases que se cargaron;
+    `semana` arranca en la semana de esa fecha (por ejemplo, la de una clase recién pedida, #68). */
+export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; mostrar(clases: readonly AlumnoClase[]): void} {
     const elemento = element('section');
     elemento.className = 'calendario-clases';
     const navegacion = element('div');
@@ -108,7 +117,7 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
     grilla.className = 'calendario-grilla';
     elemento.append(titulo, navegacion, leyenda, grilla);
 
-    let lunes = lunesDe(hoy());
+    let lunes = lunesDe(semana ?? hoy());
     let ultimas: readonly AlumnoClase[] = [];
 
     function dibujar(): void {
@@ -135,12 +144,15 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
             for (const evento of eventos.filter(otro => otro.dia === indice)) {
                 const item = element('li');
                 item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado}`;
+                item.dataset['clase'] = evento.clase; // para resaltarla junto con la lista (#64)
+                item.tabIndex = 0;
                 item.style.top = `${(evento.inicioMinutos - desde) / 60 * pixelesPorHora}px`;
                 item.style.height = `${(evento.finMinutos - evento.inicioMinutos) / 60 * pixelesPorHora}px`;
                 item.style.left = `${evento.carril / evento.carriles * 100}%`;
                 item.style.width = `${100 / evento.carriles}%`;
                 const nota = evento.fechaEstado === 'cancelada' ? ' · cancelada'
-                    : evento.fechaEstado === 'falta' ? ' · faltás' : evento.tipo === 'pendiente' ? ' · pendiente' : '';
+                    : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
+                    : evento.tipo === 'pendiente' ? ' · pendiente' : '';
                 item.append(elementoMateria('strong', evento.materia),
                     element('span', `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}${nota}`),
                     element('span', evento.docente));

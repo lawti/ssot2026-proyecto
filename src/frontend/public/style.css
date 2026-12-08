@@ -82,6 +82,15 @@ h3 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text); }
 #authentication .actions { flex-wrap: wrap; }
 #login-identity { overflow-wrap: anywhere; }
 .registro-roles { display: flex; gap: 16px; margin-top: 4px; }
+/* Registro (#57): primero se elige el rol, una tarjeta por rol; después, el formulario de ese rol */
+.registro-eleccion h2, .registro-encabezado h2 { margin: 0 0 12px; font-size: 1.15rem; }
+.registro-eleccion-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 12px; margin-bottom: 16px; }
+.registro-eleccion-rol { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 120px; padding: 18px; text-align: left; font-weight: normal; background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 10px; transition: border-color .15s, box-shadow .15s; }
+.registro-eleccion-rol strong { font-size: 1.15rem; }
+.registro-eleccion-rol span { color: var(--text-muted); }
+.registro-eleccion-rol:hover { background: var(--surface); border-color: var(--accent-border); border-top-color: var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .1); }
+.registro-encabezado { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.registro-encabezado h2 { margin: 0; }
 /* pasos del registro: pestañas arriba; el paso de horarios ensancha el panel para la grilla */
 #authentication:has(.registro-ancho:not([hidden])) { width: min(100%, 560px); }
 .registro-pasos, .docente-pasos { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
@@ -178,6 +187,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .docente-detalle-perfil { display: flex; align-items: center; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface-alt); }
 .docente-detalle-perfil h1 { margin: 0; }
 .docente-detalle-perfil p { margin: 3px 0 0; color: var(--text-muted); }
+.docente-detalle-perfil > div { flex: 1; min-width: 0; }
+.docente-detalle-reservar { flex: none; min-height: 48px; padding-inline: 24px; font-size: 1.05rem; }
+.docente-detalle-estado-reserva { margin: 0; }
+.docente-detalle-estado-reserva:empty { display: none; }
+@media (max-width: 520px) { .docente-detalle-perfil { flex-wrap: wrap; } .docente-detalle-reservar { width: 100%; } }
 .docente-detalle-volver { margin-bottom: 8px; }
 .docente-detalle-materias ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
 .docente-detalle-materias ul li { padding: 5px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-alt); }
@@ -308,7 +322,6 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
 #workspace.docked { grid-template-columns: max-content minmax(0, 1fr); }
 .docked #tables-panel { position: static; height: 100%; max-height: none; max-width: none; box-shadow: none; }
-.docked #close-tables { display: none; }
 .roomy-actions .action-label { display: inline; }
 .selection-col input[type=checkbox] { width: 24px; height: 24px; }
 .column-heading { display: flex; align-items: center; gap: 2px; }
@@ -350,6 +363,9 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla td.pendiente, .disponibilidad-grilla.solo-lectura td.pendiente { background: var(--class-pending); }
 .disponibilidad-grilla td.confirmada, .disponibilidad-grilla.solo-lectura td.confirmada { background: var(--class-confirmed); }
 .disponibilidad-grilla td.previsualizacion { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-text); }
+/* un bloque marcado sigue pintado bajo el mouse (#66); al arrastrar para borrar, se ve claro lo que se borra */
+.disponibilidad-grilla td.marcada.previsualizacion { background: var(--accent); }
+.disponibilidad-grilla.borrando td.previsualizacion { background: var(--accent-soft); }
 .disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .docente-datos-personales { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(22vw, 320px); min-width: 0; margin-inline: auto; }
 .docente-datos-personales .field > label { display: block; font-weight: 600; text-align: left; }
@@ -449,6 +465,13 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .busqueda-docentes-pasos > li[aria-current=step] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
 .busqueda-docentes-pasos > li[aria-current=step]::before { border-color: var(--accent); color: var(--on-accent); background: var(--accent); }
 .busqueda-docentes-pasos > li.completado { border-bottom-color: var(--accent); color: var(--accent-text); }
+/* los títulos como botones (#62): prendidos los pasos a los que ya se puede ir, apagados los demás */
+.busqueda-docentes-pasos > li > button { all: unset; box-sizing: border-box; flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; color: inherit; font: inherit; cursor: pointer; border-radius: 4px; }
+.busqueda-docentes-pasos > li > button:disabled { cursor: not-allowed; opacity: .55; }
+.busqueda-docentes-pasos > li > button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.busqueda-docentes-pasos > li.habilitado:not([aria-current]) { color: var(--accent-text); }
+.busqueda-docentes-pasos > li.habilitado:not([aria-current])::before { border-color: var(--accent); color: var(--accent-text); }
+.busqueda-docentes-pasos > li.habilitado:not([aria-current]) > button:hover { text-decoration: underline; }
 .busqueda-docentes-paso { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
 .busqueda-docentes-paso > h3 { margin: 0; }
 .busqueda-docentes-paso .field { min-width: 0; margin: 0; }
@@ -464,20 +487,31 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .busqueda-docentes-resultados-pantalla > [role=status] { margin: 0; }
 .busqueda-docentes-horarios > [role=status] { margin: 8px 0; }
 .busqueda-docentes-horarios > [role=status]:empty { display: none; }
-.busqueda-docentes-resultados { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
-.busqueda-docentes-resultado { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto; align-items: center; gap: 12px 16px; min-height: 72px; padding: 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--surface-alt); }
-.busqueda-docentes-resultado-principal h3 { margin: 0; }
-.busqueda-docentes-usuario { margin: 2px 0 0; color: var(--text-muted); }
-.busqueda-docentes-resultado .duracion-disponibilidad { margin: 0; }
-@media (max-width: 900px) {
-    .busqueda-docentes-resultados-pantalla .busqueda-docentes-resultado { grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) auto; }
-}
+/* Una búsqueda sin resultados (#61): un estado vacío centrado y atenuado, no una línea más. */
+.sin-resultados { text-align: center; color: var(--text-muted); padding-block: 2rem; justify-self: stretch; }
+
+/* Resultados de búsqueda de personas como tarjetas (#60, tarjeta-persona.ts) */
+.tarjetas-personas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; }
+.tarjetas-personas > li { display: flex; }
+.tarjetas-personas > li.sin-resultados { display: block; grid-column: 1 / -1; }
+.tarjeta-persona { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; padding: 14px 16px; text-align: left; font: inherit; font-weight: normal; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; }
+.tarjeta-persona.clickeable { cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.tarjeta-persona.clickeable:hover { background: var(--surface); border-color: var(--accent-border); border-left-color: var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .1); transform: translateY(-1px); }
+.tarjeta-persona.clickeable:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.tarjeta-persona-encabezado { display: flex; flex-direction: column; gap: 2px; }
+.tarjeta-persona-nombre { font-size: 1.05rem; }
+.tarjeta-persona-usuario, .tarjeta-persona-detalle { margin: 0; color: var(--text-muted); font-size: .9rem; }
+.tarjeta-persona-descripcion { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tarjeta-persona-materias { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.tarjeta-persona-materias .materia-chip { padding: 2px 10px; }
+.tarjeta-persona-ir { margin-top: auto; align-self: flex-end; color: var(--accent-text); font-weight: 600; }
+.tarjeta-persona-acciones { margin-top: auto; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) { .tarjeta-persona.clickeable { transition: none; } .tarjeta-persona.clickeable:hover { transform: none; } }
 @media (max-width: 620px) {
     .busqueda-docentes-pasos { gap: 4px; }
     .busqueda-docentes-pasos > li { flex-direction: column; gap: 4px; padding-bottom: 6px; font-size: .72rem; text-align: center; }
     .busqueda-docentes-paso { padding: 12px; }
     .busqueda-docentes-repeticion { grid-template-columns: minmax(0, 1fr); }
-    .busqueda-docentes-resultados-pantalla .busqueda-docentes-resultado { grid-template-columns: 1fr; }
 }
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
@@ -530,3 +564,19 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .calendario-evento.pendiente { color: var(--accent-text); background: var(--accent-soft); border-style: dashed; }
 .calendario-evento.cancelada { text-decoration: line-through; opacity: .55; }
 .calendario-evento.falta { opacity: .45; }
+
+/* Mis clases (#64): el calendario y la lista lado a lado; una clase se resalta en los dos a la vez */
+.mis-clases-columnas { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.mis-clases-columnas[hidden] { display: none; }
+.mis-clases-columnas > section { min-width: 0; }
+/* en su columna, el calendario entra entero (los 7 días) y queda a la vista mientras se recorre la lista */
+.mis-clases-calendario { position: sticky; top: 0; }
+.mis-clases-columnas .calendario-grilla { grid-template-columns: 2.8rem repeat(7, minmax(58px, 1fr)); }
+.mis-clases-columnas .calendario-dia h4 { font-size: .8rem; }
+.mis-clases-columnas .calendario-evento { font-size: .75rem; }
+.mis-clases-columnas h2 { margin-top: 0; }
+.mis-clases-lista h2 + ul + h2 { margin-top: 20px; }
+.calendario-evento.resaltada { outline: 3px solid var(--accent-text); outline-offset: 1px; z-index: 2; box-shadow: 0 4px 12px rgb(0 0 0 / .2); }
+.mis-clases-lista li.resaltada { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.mis-clases-lista li { transition: background .15s; }
+@media (max-width: 900px) { .mis-clases-columnas { grid-template-columns: minmax(0, 1fr); } }

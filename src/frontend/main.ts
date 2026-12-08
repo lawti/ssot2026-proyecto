@@ -52,17 +52,22 @@ let canLeaveView = async () => true;
 let viewGeneration = 0;
 let currentEntity: EntityName | null = null;
 // las pantallas del alumno, en el mismo menú lateral que las del docente (navigation.sections)
-const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement) => void}>> = {
-    docentes: {label: 'Buscar docentes', crear: crearBuscadorDocentes},
+// Mis clases es la principal (#64): la primera del menú y la que se abre al entrar
+type OpcionesVistaAlumno = {semana?: string};
+const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement, opciones: OpcionesVistaAlumno) => void}>> = {
+    clases: {label: 'Mis clases', crear: crearClasesAlumno},
+    // después de pedir una clase, Mis clases en la semana de esa clase (#68)
+    docentes: {label: 'Buscar docentes', crear: container => crearBuscadorDocentes(container, {
+        alReservar: fecha => mostrarVistaAlumno('clases', {semana: fecha}),
+    })},
     amigos: {label: 'Amigos', crear: crearAmistades},
     invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
-    clases: {label: 'Mis clases', crear: crearClasesAlumno},
 };
 let esAlumno = false;
-function mostrarVistaAlumno(name: string): void {
+function mostrarVistaAlumno(name: string, opciones: OpcionesVistaAlumno = {}): void {
     const vista = vistasAlumno[name];
     if (!vista) return;
-    vista.crear(content);
+    vista.crear(content, opciones);
     navigation.activate(name);
 }
 const navigation = createTableNavigation(name => {
@@ -605,7 +610,7 @@ initializeAuthentication(user => {
         workspace.disabled = false;
         if (esAlumno) {
             navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
-            mostrarVistaAlumno('docentes');
+            mostrarVistaAlumno('clases');
             // cada notificación lleva a la pantalla donde se atiende (#67)
             campanita.usar(combinarFuentes(
                 notificacionesAmistad(campanita, status, () => mostrarVistaAlumno('amigos')),

@@ -1,7 +1,8 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
 import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDatosReservaDocente, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
-import {element} from './dom.js';
+import {element, mostrarEstado} from './dom.js';
+import {crearTarjetaPersona, lineaTarjeta} from './tarjeta-persona.js';
 import {elementoMateria, nombreMateria, ordenarMaterias} from './materia-libre.js';
 import {crearGrilla, diasPorSemana, formatoHora, largoDisponibilidad, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
@@ -24,19 +25,20 @@ const fechaPrimeraOcurrencia = (fechaInicio: string, dia: number): string => {
     return sumarDiasIso(fechaInicio, (dia - diaInicio + 7) % 7);
 };
 
-export function crearBuscadorDocentes(container: HTMLElement): void {
+/** alReservar: qué hacer después de pedir una clase (con la fecha de inicio); si no se pasa, se vuelve
+    al perfil del docente. */
+export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alReservar?: (fechaInicio: string) => void} = {}): void {
     const heading = element('h1', 'Buscar docentes');
     const buscador = crearBuscadorPorNombre({
         id: 'docente',
         etiqueta: 'Nombre o usuario del docente',
         buscar: async (q, limite) => (await buscarDocentes(q, limite)).docentes,
         nombreVisible,
-        acciones: docente => {
-            const verDocente = element('button', 'Ver docente');
-            verDocente.type = 'button';
-            verDocente.onclick = () => mostrarDetalleDocente(docente);
-            return [verDocente];
-        },
+        tarjeta: docente => ({
+            detalle: detalleDocente(docente),
+            abrir: () => mostrarDetalleDocente(docente),
+            etiquetaAbrir: 'Ver perfil',
+        }),
         mensajes: {
             vacio: 'Escribí el nombre de un docente para buscar.',
             buscando: 'Buscando docentes…',
@@ -150,10 +152,12 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             generacionBusquedaHorario++;
             horarioResults.replaceChildren();
             horarioStatus.textContent = '';
-            resultadosStatus.textContent = '';
+            mostrarEstado(resultadosStatus, '');
         },
     );
-    const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario');
+    // los títulos de los pasos también llevan a ellos, con las mismas validaciones que Continuar (#62)
+    const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario',
+        paso => irAPasoBusqueda(paso));
     const encabezadoMateria = crearEncabezadoPaso('1. Elegí la materia');
     const encabezadoHorarios = crearEncabezadoPaso('2. Elegí los días y horarios');
     const encabezadoInicio = crearEncabezadoPaso('3. Elegí el día de inicio');
@@ -216,7 +220,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     pantallaResultados.append(volverFiltros, horarioResultsTitle, resultadosStatus, horarioResults);
     horarioSection.append(horarioTitle, horarioForm, horarioStatus);
     horarioSection.className = 'busqueda-docentes-panel busqueda-docentes-horarios';
-    horarioResults.className = 'busqueda-docentes-resultados';
+    horarioResults.className = 'tarjetas-personas';
     let pasoBusquedaActual = 1;
     const mostrarPasoBusqueda = (paso: number): void => {
         pasoBusquedaActual = paso;
@@ -226,26 +230,36 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         if (horarioForm.isConnected) encabezadosPasos[paso - 1]?.focus();
         if (paso === 2 && !horarioSection.hidden) grilla?.mostrar();
     };
-    mostrarPasoBusqueda(1);
-    continuarMateria.addEventListener('click', () => mostrarPasoBusqueda(2));
-    volverMateria.addEventListener('click', () => mostrarPasoBusqueda(1));
-    continuarInicio.addEventListener('click', () => {
-        if (!grilla || grilla.vacia()) {
+    const hayHorarios = (): boolean => !!grilla && !grilla.vacia();
+    const fechaValida = (): boolean =>
+        !!fechaInicio.value && fechaInicio.value >= fechaInicioMinima && fechaInicio.value <= fechaInicioMaxima;
+    // hasta qué paso se puede llegar: las materias son opcionales; después, horarios y una fecha válida
+    const pasoAlcanzable = (): number => !hayHorarios() ? 2 : !fechaValida() ? 3 : 4;
+    const actualizarPasosHabilitados = (): void => indicadorPasos.habilitar(pasoAlcanzable());
+    function irAPasoBusqueda(paso: number): void {
+        if (paso >= 3 && !hayHorarios()) {
+            mostrarPasoBusqueda(2);
             horarioStatus.textContent = 'Marcá al menos un horario para continuar.';
             grillaContainer.querySelector<HTMLInputElement>('input')?.focus();
             return;
         }
-        mostrarPasoBusqueda(3);
-    });
-    volverHorarios.addEventListener('click', () => mostrarPasoBusqueda(2));
-    continuarRepeticion.addEventListener('click', () => {
-        if (!fechaInicio.value || fechaInicio.value < fechaInicioMinima || fechaInicio.value > fechaInicioMaxima) {
+        if (paso >= 4 && !fechaValida()) {
+            mostrarPasoBusqueda(3);
             horarioStatus.textContent = 'Elegí una fecha de inicio válida dentro del calendario disponible.';
             elegirFecha.focus();
             return;
         }
-        mostrarPasoBusqueda(4);
-    });
+        mostrarPasoBusqueda(paso);
+    }
+    // la grilla cambia con el mouse, el dedo o el teclado: después de cada uno se recalcula
+    for (const evento of ['pointerup', 'keyup', 'click']) grillaContainer.addEventListener(evento, actualizarPasosHabilitados);
+    mostrarPasoBusqueda(1);
+    actualizarPasosHabilitados();
+    continuarMateria.addEventListener('click', () => irAPasoBusqueda(2));
+    volverMateria.addEventListener('click', () => mostrarPasoBusqueda(1));
+    continuarInicio.addEventListener('click', () => irAPasoBusqueda(3));
+    volverHorarios.addEventListener('click', () => mostrarPasoBusqueda(2));
+    continuarRepeticion.addEventListener('click', () => irAPasoBusqueda(4));
     volverInicio.addEventListener('click', () => mostrarPasoBusqueda(3));
     function mostrarDetalleDocente(
         docente: DocenteBusqueda,
@@ -261,8 +275,17 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         encabezadoPerfil.className = 'docente-detalle-perfil';
         const identidad = element('div');
         identidad.append(element('h1', `${docente.nombre} ${docente.apellido}`), element('p', `@${docente.usuario}`));
-        encabezadoPerfil.append(identidad);
-        detalle.append(volver, encabezadoPerfil);
+        // lo primero que se ve: reservar, al lado del nombre y con el color de la acción principal (#59)
+        const solicitar = element('button', 'Reservar clase');
+        solicitar.type = 'button';
+        solicitar.className = 'primary docente-detalle-reservar';
+        if (contextoReserva === undefined) solicitar.title = 'Elegí la fecha y el horario de este docente para reservar.';
+        encabezadoPerfil.append(identidad, solicitar);
+        const estadoReserva = element('p');
+        estadoReserva.setAttribute('role', 'status');
+        estadoReserva.setAttribute('aria-live', 'polite');
+        estadoReserva.className = 'docente-detalle-estado-reserva';
+        detalle.append(volver, encabezadoPerfil, estadoReserva);
 
         const descripcion = element('section');
         descripcion.append(element('h2', 'Descripción'));
@@ -285,22 +308,29 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 ? {soloLectura: true}
                 : {soloLectura: true, disponibilidadPendiente});
             detalle.append(grilla.elemento);
+        } else {
+            // desde la búsqueda por nombre: en qué horarios suele dar clases (#58)
+            const seccionDisponibilidad = element('section');
+            seccionDisponibilidad.className = 'docente-detalle-disponibilidad';
+            const estadoDisponibilidad = element('p', 'Cargando su disponibilidad…');
+            estadoDisponibilidad.className = 'muted';
+            seccionDisponibilidad.append(element('h2', 'Disponibilidad semanal'), estadoDisponibilidad);
+            detalle.append(seccionDisponibilidad);
+            void obtenerDatosReservaDocente(docente.usuario).then(({disponibilidad}) => {
+                if (!seccionDisponibilidad.isConnected) return;
+                if (!disponibilidad || !disponibilidad.includes('1')) {
+                    estadoDisponibilidad.textContent = 'Este docente todavía no cargó sus horarios.';
+                    return;
+                }
+                const grillaDisponibilidad = crearGrilla(disponibilidad, {soloLectura: true,
+                    mensajeAyuda: 'En verde, los horarios en los que da clases. Al reservar elegís uno que esté libre en tus fechas.'});
+                estadoDisponibilidad.replaceWith(grillaDisponibilidad.elemento);
+                grillaDisponibilidad.mostrar();
+            }).catch((error: unknown) => {
+                estadoDisponibilidad.textContent = error instanceof Error ? error.message : 'No se pudo cargar su disponibilidad.';
+            });
         }
 
-        const acciones = element('div');
-        acciones.className = 'actions';
-        const solicitar = element('button', 'Solicitar clase');
-        solicitar.type = 'button';
-        if (contextoReserva === undefined) solicitar.title = 'Elegí la fecha y el horario de este docente para reservar.';
-        acciones.append(solicitar);
-        detalle.append(acciones);
-        const estadoReserva = element('p');
-        estadoReserva.setAttribute('role', 'status');
-        estadoReserva.setAttribute('aria-live', 'polite');
-        if (contextoReserva === undefined) {
-            estadoReserva.textContent = 'Desde acá también podés elegir un horario y solicitar una clase.';
-        }
-        detalle.append(estadoReserva);
 
         container.replaceChildren(detalle);
         grilla?.mostrar();
@@ -657,9 +687,9 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             cantidadDiasDisponibles++;
                         }
                     }
-                    estadoResultados.textContent = cantidadOpciones
+                    mostrarEstado(estadoResultados, cantidadOpciones
                         ? `Hay ${cantidadOpciones} horarios disponibles en ${cantidadDiasDisponibles} días. Abrí un día para elegir.`
-                        : 'No hay horarios libres para esa selección.';
+                        : 'No hay horarios libres para esa selección.', !cantidadOpciones);
                 };
                 const invalidarDisponibilidad = (): void => {
                     generacionDisponibilidad++;
@@ -669,7 +699,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     resumen.hidden = true;
                     opciones.replaceChildren();
                     botonesReserva.length = 0;
-                    estadoResultados.textContent = '';
+                    mostrarEstado(estadoResultados, '');
                     mostrarEstadoReserva('');
                 };
                 const consultarDisponibilidad = async (): Promise<void> => {
@@ -699,7 +729,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     buscarHorarios.disabled = true;
                     mostrarEstadoReserva('Buscando horarios libres…');
                     mostrarResultadosReserva();
-                    estadoResultados.textContent = 'Buscando horarios disponibles…';
+                    mostrarEstado(estadoResultados, 'Buscando horarios disponibles…');
                     try {
                         const resultado = await buscarDocentesPorHorario(
                             disponibilidad, contexto.duracionMinutos, [materiaSelect.value],
@@ -712,7 +742,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                             contextoSeleccionado = contexto;
                             actualizarResumen(contexto);
                             opciones.replaceChildren();
-                            estadoResultados.textContent = 'No hay horarios libres para esa selección.';
+                            mostrarEstado(estadoResultados, 'No hay horarios libres para esa selección.', true);
                         } else {
                             renderizarOpciones(
                                 horariosDocente.disponibilidadCoincidente,
@@ -725,7 +755,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                         if (panel.isConnected && generacion === generacionDisponibilidad) {
                             const mensaje = error instanceof Error
                                 ? error.message : 'No se pudieron buscar horarios libres.';
-                            estadoResultados.textContent = mensaje;
+                            mostrarEstado(estadoResultados, mensaje);
                             mostrarEstadoReserva(mensaje);
                         }
                     } finally {
@@ -991,7 +1021,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                                 solicitar.disabled = true;
                                 progreso.close();
                                 progreso.remove();
-                                container.replaceChildren(...vistaAnterior);
+                                if (alReservar) alReservar(reserva.fechaInicio);
+                                else container.replaceChildren(...vistaAnterior);
                             } catch (error) {
                                 if (progreso.open) progreso.close();
                                 progreso.remove();
@@ -1031,26 +1062,20 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
     ): void {
         horarioResults.replaceChildren(...docentes.map(docente => {
             const item = element('li');
-            item.className = 'busqueda-docentes-resultado';
-            const principal = element('div');
-            principal.className = 'busqueda-docentes-resultado-principal';
-            const encabezado = element('h3', nombreVisible(docente));
-            const usuario = element('p', `@${docente.usuario}`);
-            usuario.className = 'busqueda-docentes-usuario';
-            principal.append(encabezado, usuario);
             const alcanzaDuracion = docente.duracionDisponibleMinutos >= contextoReserva.duracionMinutos;
-            const detalleDuracion = element('p', alcanzaDuracion
+            const detalleDuracion = lineaTarjeta(alcanzaDuracion
                 ? `Hasta ${formatoDuracion(docente.duracionDisponibleMinutos)} · Coincide con tu búsqueda`
-                : `Máximo ${formatoDuracion(docente.duracionDisponibleMinutos)} · Menor que la duración elegida`);
-            detalleDuracion.className = `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`;
-            const verDocente = element('button', 'Ver horarios');
-            verDocente.type = 'button';
-            verDocente.className = 'primary';
-            verDocente.onclick = () => mostrarDetalleDocente(
-                docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
-                contextoReserva,
-            );
-            item.append(principal, detalleDuracion, verDocente);
+                : `Máximo ${formatoDuracion(docente.duracionDisponibleMinutos)} · Menor que la duración elegida`,
+            `duracion-disponibilidad ${alcanzaDuracion ? 'alcanza' : 'menor'}`);
+            item.append(crearTarjetaPersona({
+                ...docente,
+                detalle: [...detalleDocente(docente), detalleDuracion],
+                abrir: () => mostrarDetalleDocente(
+                    docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
+                    contextoReserva,
+                ),
+                etiquetaAbrir: 'Ver horarios',
+            }));
             return item;
         }));
     }
@@ -1067,7 +1092,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         generacionBusquedaHorario++;
         horarioResults.replaceChildren();
         horarioStatus.textContent = '';
-        resultadosStatus.textContent = '';
+        mostrarEstado(resultadosStatus, '');
     };
     const formatoFechaCompleta = (fechaIso: string): string =>
         new Intl.DateTimeFormat('es-AR', {dateStyle: 'full', timeZone: 'UTC'})
@@ -1116,6 +1141,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                     elegirFecha.setAttribute('aria-label', `Fecha de inicio: ${formatoFechaCompleta(fechaIso)}. Cambiar fecha.`);
                     calendarioDialog.close();
                     invalidarBusquedaHorario();
+                    actualizarPasosHabilitados();
                     elegirFecha.focus();
                 });
                 celda.append(fecha);
@@ -1152,7 +1178,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         const intervaloElegido = Number(frecuenciaSemanas.value);
         const repeticionesElegidas = sinFin.checked ? null : Number(repeticiones.value);
         horarioResults.replaceChildren();
-        resultadosStatus.textContent = '';
+        mostrarEstado(resultadosStatus, '');
         if (!fechaInicioElegida || fechaInicioElegida < fechaInicioMinima || fechaInicioElegida > fechaInicioMaxima) {
             horarioStatus.textContent = 'Elegí una fecha de inicio válida dentro del calendario disponible.';
             elegirFecha.focus();
@@ -1179,7 +1205,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         buscarHorario.disabled = true;
         mostrarVistaBusqueda(pantallaResultados);
         horarioStatus.textContent = '';
-        resultadosStatus.textContent = 'Buscando docentes con esos horarios…';
+        mostrarEstado(resultadosStatus, 'Buscando docentes con esos horarios…');
         horarioResultsTitle.focus();
         try {
             const response = await buscarDocentesPorHorario(
@@ -1190,17 +1216,17 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 Number(frecuenciaSemanas.value) !== intervaloElegido ||
                 (sinFin.checked ? null : Number(repeticiones.value)) !== repeticionesElegidas) return;
             if (!response.docentes.length) {
-                resultadosStatus.textContent = 'No hay docentes disponibles en los horarios marcados.';
+                mostrarEstado(resultadosStatus, 'No hay docentes disponibles en los horarios marcados.', true);
                 return;
             }
-            resultadosStatus.textContent = `Se encontraron ${response.docentes.length} docentes compatibles.`;
+            mostrarEstado(resultadosStatus, `Se encontraron ${response.docentes.length} docentes compatibles.`);
             renderHorarioResults(response.docentes, {
                 fechaInicio: fechaInicioElegida,
                 duracionMinutos,
                 periodicidad,
             });
         } catch (error) {
-            resultadosStatus.textContent = error instanceof Error ? error.message : 'No se pudo completar la búsqueda por horario.';
+            mostrarEstado(resultadosStatus, error instanceof Error ? error.message : 'No se pudo completar la búsqueda por horario.');
         } finally {
             if (generation === generacionBusquedaHorario) buscarHorario.disabled = false;
         }
@@ -1233,7 +1259,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         generacionBusquedaHorario++;
         buscarHorario.disabled = false;
         horarioResults.replaceChildren();
-        resultadosStatus.textContent = '';
+        mostrarEstado(resultadosStatus, '');
         mostrarVistaBusqueda(paginaPrincipalBusqueda);
         mostrarPasoBusqueda(4);
     };
@@ -1261,6 +1287,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             grillaContainer.replaceChildren(grilla.elemento);
             if (pasoBusquedaActual === 2 && !horarioSection.hidden) grilla.mostrar();
             accionesHorarios.insertBefore(grilla.limpiar, volverMateria);
+            grilla.limpiar.addEventListener('click', actualizarPasosHabilitados);
             fechaInicio.disabled = false;
             elegirFecha.disabled = false;
             duracion.disabled = false;
@@ -1270,8 +1297,26 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
             buscarHorario.disabled = false;
             continuarInicio.disabled = false;
             horarioStatus.textContent = '';
+            actualizarPasosHabilitados();
         } catch (error) {
             horarioStatus.textContent = error instanceof Error ? error.message : 'No se pudieron cargar las opciones de duración.';
         }
     }
+}
+
+/** Lo que la tarjeta de un docente dice de él: sus materias (Libre al final) y el comienzo de su descripción. */
+function detalleDocente(docente: {materias: readonly string[]; descripcion: string | null}): HTMLElement[] {
+    const detalle: HTMLElement[] = [];
+    if (docente.materias.length) {
+        const materias = element('ul');
+        materias.className = 'tarjeta-persona-materias';
+        materias.append(...ordenarMaterias(docente.materias).map(materia => {
+            const chip = elementoMateria('li', materia);
+            chip.classList.add('materia-chip');
+            return chip;
+        }));
+        detalle.push(materias);
+    }
+    if (docente.descripcion?.trim()) detalle.push(lineaTarjeta(docente.descripcion.trim(), 'tarjeta-persona-descripcion'));
+    return detalle;
 }

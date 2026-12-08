@@ -1,7 +1,7 @@
 /* El calendario de "Mis clases" (issue #34): qué cae en cada semana. src/frontend/calendario-clases.ts */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {eventosDeLaSemana, lunesDe} from '../dist/frontend/calendario-clases.js';
+import {eventosDeLaSemana, invitadosSinResponder, lunesDe} from '../dist/frontend/calendario-clases.js';
 
 const clase = (id, estado, horarios) => ({
     id, estado, materia: `Materia ${id}`, docenteUsuario: 'pia', docenteNombre: 'Pía', docenteApellido: 'Ríos',
@@ -39,6 +39,19 @@ test('frequency, repetitions, cancelled dates and absences shape each week', () 
     assert.deepEqual(semana('2026-12-07'), ['martes:cancelada']);
     assert.deepEqual(semana('2026-12-14'), ['cada2:normal', 'martes:falta']);
     assert.deepEqual(semana('2026-11-30'), ['cada2:normal', 'dos:normal', 'martes:normal']);
+});
+
+test('a shared request waits for the invited friends who have not answered', () => {
+    const amigo = (usuario, estado) => ({usuario, nombre: usuario, apellido: 'X', estado});
+    const horario = [{fechaInicio: '2026-12-08', horaInicio: '18:00:00'}];
+    const esperando = {...clase('e', 'pendiente', horario), companeros: [amigo('ana', 'aceptado'), amigo('beto', 'pendiente')]};
+    const armada = {...clase('g', 'pendiente', horario), companeros: [amigo('ana', 'aceptado')]};
+    const aceptada = {...clase('k', 'aceptada', horario), companeros: [amigo('beto', 'pendiente')]};
+    assert.deepEqual(invitadosSinResponder(esperando).map(companero => companero.usuario), ['beto']);
+    assert.deepEqual(invitadosSinResponder(armada), []);
+    assert.deepEqual(invitadosSinResponder(aceptada), []); // una clase aceptada ya no espera a nadie
+    assert.deepEqual(eventosDeLaSemana([esperando, armada, aceptada], '2026-12-07')
+        .map(({clase, esperandoAmigos}) => [clase, esperandoAmigos]).sort(), [['e', true], ['g', false], ['k', false]]);
 });
 
 test('overlapping events on the same day go side by side', () => {

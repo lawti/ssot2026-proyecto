@@ -7,7 +7,7 @@ import type {AlumnoClase, AvisoClase, EstadoClase} from '../backend/browser-cont
 import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, marcarAvisosClaseVistos, obtenerDuracionClaseConfig, volverAClase} from './api.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
-import {crearCalendarioClases} from './calendario-clases.js';
+import {crearCalendarioClases, invitadosSinResponder} from './calendario-clases.js';
 import {nombreMateria} from './materia-libre.js';
 import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
@@ -36,7 +36,8 @@ function resumenCompaneros(clase: AlumnoClase): string {
 }
 
 
-export function crearClasesAlumno(container: HTMLElement): void {
+/** Mis clases. `semana`: la fecha cuya semana muestra el calendario al entrar (#68). */
+export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: string} = {}): void {
     const status = element('p');
     status.setAttribute('role', 'status');
     status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
@@ -63,6 +64,14 @@ export function crearClasesAlumno(container: HTMLElement): void {
     function crearSolicitud(clase: AlumnoClase): HTMLLIElement {
         const fila = element('li');
         fila.append(...datosDeClase(clase));
+        // a quién espera: a los amigos que no respondieron o, con el grupo armado, al docente
+        const faltan = invitadosSinResponder(clase);
+        const espera = element('p', faltan.length
+            ? `Esperando que ${faltan.length === 1 ? 'responda' : 'respondan'} ${faltan.map(nombre).join(', ')}. ` +
+                'El docente la va a ver cuando respondan todos los invitados.'
+            : 'Esperando que el docente la acepte.');
+        espera.className = 'muted';
+        fila.append(espera);
         const acciones = element('div');
         acciones.className = 'actions';
         const bajarme = element('button', 'Bajarme');
@@ -162,9 +171,15 @@ export function crearClasesAlumno(container: HTMLElement): void {
             semanasVisibles = config.semanasVisibles;
             calendario.mostrar(clases);
             const deEstado = (estado: AlumnoClase['estado']) => clases.filter(clase => clase.estado === estado);
-            aceptadas.replaceChildren(...(deEstado('aceptada').length ? deEstado('aceptada').map(crearAceptada)
+            // cada fila sabe de qué clase es, para resaltarla junto con el calendario (#64)
+            const conClase = (crear: (clase: AlumnoClase) => HTMLLIElement) => (clase: AlumnoClase): HTMLLIElement => {
+                const fila = crear(clase);
+                fila.dataset['clase'] = clase.id;
+                return fila;
+            };
+            aceptadas.replaceChildren(...(deEstado('aceptada').length ? deEstado('aceptada').map(conClase(crearAceptada))
                 : [element('li', 'No tenés clases aceptadas.')]));
-            solicitudes.replaceChildren(...(deEstado('pendiente').length ? deEstado('pendiente').map(crearSolicitud)
+            solicitudes.replaceChildren(...(deEstado('pendiente').length ? deEstado('pendiente').map(conClase(crearSolicitud))
                 : [element('li', 'No tenés solicitudes de clase pendientes.')]));
             const finalizadas = clases.filter(clase => clase.estado === 'cerrada' || clase.estado === 'cancelada');
             const finalizadasOrdenadas = [...finalizadas].sort((a, b) => {
@@ -256,17 +271,12 @@ export function crearClasesAlumno(container: HTMLElement): void {
     tablist.setAttribute('role', 'tablist');
     tablist.setAttribute('aria-label', 'Mis clases');
     const panelClases = element('div');
-    const panelSolicitudes = element('div');
     const panelHistorial = element('div');
-    const panelCalendario = element('div');
-    const calendario = crearCalendarioClases();
-    panelSolicitudes.hidden = true;
+    const calendario = crearCalendarioClases(opciones.semana);
     panelHistorial.hidden = true;
-    panelCalendario.hidden = true;
+    // el calendario y la lista son una sola pestaña, en dos columnas (#64)
     const tabs = [
         {label: 'Clases', panel: panelClases, id: 'alumno-clases-panel'},
-        {label: 'Calendario', panel: panelCalendario, id: 'alumno-calendario-panel'},
-        {label: 'Solicitudes pendientes', panel: panelSolicitudes, id: 'alumno-solicitudes-panel'},
         {label: 'Historial', panel: panelHistorial, id: 'alumno-historial-panel'},
     ];
     tabs.forEach(({label, panel, id}, index) => {
@@ -279,22 +289,34 @@ export function crearClasesAlumno(container: HTMLElement): void {
             tablist.querySelectorAll('[role=tab]').forEach(control => control.setAttribute('aria-selected', 'false'));
             tab.setAttribute('aria-selected', 'true');
             panelClases.hidden = panel !== panelClases;
-            panelSolicitudes.hidden = panel !== panelSolicitudes;
             panelHistorial.hidden = panel !== panelHistorial;
-            panelCalendario.hidden = panel !== panelCalendario;
         };
         tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
         tablist.append(tab);
     });
     panelClases.id = 'alumno-clases-panel';
     panelClases.setAttribute('role', 'tabpanel');
-    panelClases.append(element('h2', 'Clases aceptadas'), aceptadas);
-    panelCalendario.id = 'alumno-calendario-panel';
-    panelCalendario.setAttribute('role', 'tabpanel');
-    panelCalendario.append(element('h2', 'Calendario'), calendario.elemento);
-    panelSolicitudes.id = 'alumno-solicitudes-panel';
-    panelSolicitudes.setAttribute('role', 'tabpanel');
-    panelSolicitudes.append(element('h2', 'Solicitudes pendientes'), solicitudes);
+    panelClases.className = 'mis-clases-columnas';
+    const columnaCalendario = element('section');
+    columnaCalendario.className = 'mis-clases-calendario';
+    columnaCalendario.append(element('h2', 'Calendario'), calendario.elemento);
+    const columnaLista = element('section');
+    columnaLista.className = 'mis-clases-lista';
+    columnaLista.append(element('h2', 'Clases aceptadas'), aceptadas, element('h2', 'Solicitudes pendientes'), solicitudes);
+    panelClases.append(columnaCalendario, columnaLista);
+    /* Resaltado cruzado: al pasar el mouse o el foco por una clase, en el calendario o en la lista, se
+       marca también su contraparte (data-clase en los dos lados). */
+    const resaltar = (objetivo: EventTarget | null): void => {
+        const id = objetivo instanceof Element ? objetivo.closest<HTMLElement>('[data-clase]')?.dataset['clase'] : undefined;
+        panelClases.querySelectorAll('.resaltada').forEach(otro => {
+            if ((otro as HTMLElement).dataset['clase'] !== id) otro.classList.remove('resaltada');
+        });
+        if (id) panelClases.querySelectorAll(`[data-clase="${CSS.escape(id)}"]`).forEach(otro => otro.classList.add('resaltada'));
+    };
+    panelClases.addEventListener('pointerover', event => resaltar(event.target));
+    panelClases.addEventListener('pointerleave', () => resaltar(null));
+    panelClases.addEventListener('focusin', event => resaltar(event.target));
+    panelClases.addEventListener('focusout', event => { if (!panelClases.contains(event.relatedTarget as Node | null)) resaltar(null); });
     panelHistorial.id = 'alumno-historial-panel';
     panelHistorial.setAttribute('role', 'tabpanel');
     const filtroLabel = element('label', 'Mostrar ');
@@ -310,7 +332,7 @@ export function crearClasesAlumno(container: HTMLElement): void {
     };
     filtroLabel.append(filtro);
     panelHistorial.append(element('h2', 'Historial de clases'), filtroLabel, cerradas);
-    container.replaceChildren(element('h1', 'Mis clases'), status, tablist, panelClases, panelCalendario, panelSolicitudes, panelHistorial);
+    container.replaceChildren(element('h1', 'Mis clases'), status, tablist, panelClases, panelHistorial);
     void cargar();
 }
 
