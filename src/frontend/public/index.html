@@ -44,9 +44,11 @@
                 </div>
             </form>
             <form id="registro-form" hidden novalidate>
+                <div id="registro-eleccion" class="registro-eleccion"></div>
+                <div id="registro-encabezado" class="registro-encabezado" hidden></div>
                 <div id="registro-pasos" class="registro-pasos" role="tablist" aria-label="Pasos del registro" hidden></div>
                 <div id="registro-datos" role="tabpanel">
-                    <fieldset class="field">
+                    <fieldset id="registro-rol" class="field" hidden>
                         <legend>Me registro como</legend>
                         <div id="registro-roles" class="registro-roles"></div>
                     </fieldset>
@@ -57,7 +59,7 @@
                 <div id="registro-materias" role="tabpanel" hidden></div>
                 <div class="actions">
                     <button id="registro-siguiente" type="button" class="primary" hidden>Siguiente</button>
-                    <button type="submit" class="primary">Crear cuenta</button>
+                    <button id="registro-crear" type="submit" class="primary">Crear cuenta</button>
                     <button id="registro-volver" type="button">Ya tengo cuenta</button>
                 </div>
             </form>
