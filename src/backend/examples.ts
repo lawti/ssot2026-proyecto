@@ -88,7 +88,7 @@ export async function loadExamples(pool: Pool): Promise<number> {
 
         // Álgebra con Pía, presencial, lunes y jueves durante 8 semanas
         const algebra = id(await create('clases', {docente: pia, materia: 'Álgebra', presencial: true,
-            ubicacion: 'Av. Corrientes 1234, CABA', estado: 'aceptada', motivo_cancelacion: null}));
+            ubicacion: 'Av. Corrientes 1234, CABA', estado: 'aceptada', motivo_cancelacion: null, causa_cierre: null}));
         for (const fecha_inicio of ['2026-11-23', '2026-11-26']) {
             await create('reglas_horarias', {clase: algebra, fecha_inicio, hora_inicio: '18:00', hora_fin: '19:30', intervalo: 1, repeticiones: 8});
         }
@@ -100,7 +100,7 @@ export async function loadExamples(pool: Pool): Promise<number> {
 
         // Inglés con Martín, virtual, martes semana por medio y sin fin; todavía no la aceptó
         const ingles = id(await create('clases', {docente: martin, materia: 'Inglés', presencial: false,
-            ubicacion: 'https://meet.ejemplo.com/ingles', estado: 'pendiente', motivo_cancelacion: null}));
+            ubicacion: 'https://meet.ejemplo.com/ingles', estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null}));
         await create('reglas_horarias', {clase: ingles, fecha_inicio: '2026-11-24', hora_inicio: '17:00', hora_fin: '18:00', intervalo: 2, repeticiones: null});
         await create('participantes', {clase: ingles, alumno: valentina, estado: 'aceptado'});
         await create('participantes', {clase: ingles, alumno: sofia, estado: 'pendiente'});

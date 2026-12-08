@@ -44,7 +44,7 @@ async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<Al
         `usuario.${usuarios.column('nombre')} AS "docenteNombre", ` +
         `usuario.${usuarios.column('apellido')} AS "docenteApellido", ` +
         `clase.${clases.column('presencial')} AS presencial, clase.${clases.column('ubicacion')} AS ubicacion, ` +
-        `clase.${clases.column('motivo_cancelacion')} AS "motivoCancelacion" ` +
+        `clase.${clases.column('motivo_cancelacion')} AS "motivoCancelacion", clase.${clases.column('causa_cierre')} AS "causaCierre" ` +
         `FROM ${participantes.table} AS participante ` +
         `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
         `JOIN ${dictados.table} AS dictado ON ${clases.joinFk('dictado', 'clase', 'dictado')} ` +

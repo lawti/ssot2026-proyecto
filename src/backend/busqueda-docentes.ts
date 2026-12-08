@@ -621,7 +621,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
 
             // la clase la valida el SSOT (tipos y ubicacionSegunModalidad), con problemas por campo
             const clase = await prepareEntityWrite(claseEntity, {
-                ...reserva.clase, docente: docente.id, estado: 'pendiente', motivo_cancelacion: null,
+                ...reserva.clase, docente: docente.id, estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
             }, 'create');
             if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const oferta = await client.query(

@@ -701,8 +701,7 @@ export function createDocenteWorkspace(
                 herramientas.append(puntual, cancelar);
                 fila.append(herramientas);
             } else {
-                const porAusencia = clase.estado === 'cancelada' &&
-                    clase.motivoCancelacion?.toLowerCase().includes('ningún alumno');
+                const porAusencia = clase.causaCierre === 'sin_alumnos';
                 const estado = porAusencia
                     ? 'Ausencia alumnos'
                     : clase.estado === 'cancelada' ? 'Cancelada' : clase.estado === 'cerrada' ? 'Terminada' : 'Historial';

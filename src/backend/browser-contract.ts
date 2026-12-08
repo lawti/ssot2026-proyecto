@@ -115,6 +115,8 @@ export type DocenteClaseHorario = {
 };
 // los estados de una clase, como los define el SSOT (value-types.ts)
 export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
+// por qué terminó una clase rechazada, cancelada o retirada (value-types.ts)
+export type CausaCierre = (typeof appTypeDefs)['causaCierre']['values'][number];
 export type DocenteClase = {
     id: string;
     estado: EstadoClase;
@@ -122,6 +124,7 @@ export type DocenteClase = {
     presencial: boolean;
     ubicacion: string | null;
     motivoCancelacion: string | null;
+    causaCierre: CausaCierre | null;
     participantes: DocenteClaseParticipante[];
     horarios: DocenteClaseHorario[];
 };
@@ -175,6 +178,7 @@ export type AlumnoClase = {
     presencial: boolean;
     ubicacion: string | null;
     motivoCancelacion: string | null;
+    causaCierre: CausaCierre | null;
     horarios: AlumnoClaseHorario[];
     // los demás alumnos que siguen en la clase: aceptados e invitados que todavía no respondieron
     companeros: AlumnoClaseCompanero[];
