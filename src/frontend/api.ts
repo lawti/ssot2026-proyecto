@@ -364,13 +364,13 @@ export async function marcarAvisosVistos(usuarios: string[]): Promise<void> {
     await request(`${amistades}/avisos/vistos`, 'POST', {usuarios} satisfies AvisosVistosRequest);
 }
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
-    return typeof value === 'object' && value !== null && 'direccion' in value &&
-        (typeof value.direccion === 'string' || value.direccion === null) &&
+    return typeof value === 'object' && value !== null && 'tieneDireccion' in value &&
+        typeof value.tieneDireccion === 'boolean' &&
         'disponibilidad' in value &&
         (value.disponibilidad === null ||
             typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad));
 }
-export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
+export async function obtenerDatosReservaDocente(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
         `/api/alumnos/docentes/${encodeURIComponent(usuario)}/reserva`,
     )).json();
