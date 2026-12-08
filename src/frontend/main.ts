@@ -55,7 +55,8 @@ let currentEntity: EntityName | null = null;
 // Mis clases es la principal (#64): la primera del menú y la que se abre al entrar
 type OpcionesVistaAlumno = {semana?: string};
 const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement, opciones: OpcionesVistaAlumno) => void}>> = {
-    clases: {label: 'Mis clases', crear: crearClasesAlumno},
+    clases: {label: 'Mis clases', crear: (container, opciones) =>
+        crearClasesAlumno(container, {...opciones, buscarDocente: () => mostrarVistaAlumno('docentes')})},
     // después de pedir una clase, Mis clases en la semana de esa clase (#68)
     docentes: {label: 'Buscar docentes', crear: container => crearBuscadorDocentes(container, {
         alReservar: fecha => mostrarVistaAlumno('clases', {semana: fecha}),
