@@ -113,6 +113,9 @@ const sqlReglasDeParticipantes =
 const maximoEnteroSql = 2_147_483_647;
 const maximoInvitados = 100;
 const semanasVisibles = 2;
+const maximoFrecuenciaSemanas = 4;
+const frecuenciasSemanas = Array.from({length: maximoFrecuenciaSemanas}, (_, indice) => indice + 1);
+const frecuenciasSemanasPermitidas = new Set(frecuenciasSemanas);
 const duracionClaseConfig = {
     minimoMinutos: 30,
     maximoMinutos: 240,
@@ -159,7 +162,11 @@ function leerEnteroPositivo(value: unknown, mensaje: string): number {
 }
 
 function leerIntervalo(value: unknown): bigint {
-    return BigInt(leerEnteroPositivo(value, 'Intervalo de repetición inválido.'));
+    const intervalo = leerEnteroPositivo(value, 'Frecuencia de repetición inválida.');
+    if (!frecuenciasSemanasPermitidas.has(intervalo)) {
+        throw new ApiFailure(400, 'Frecuencia de repetición inválida.');
+    }
+    return BigInt(intervalo);
 }
 
 function leerRepeticiones(value: unknown): bigint | null {
@@ -201,7 +208,12 @@ function leerReservaClase(value: unknown, fechaHoy: Temporal.PlainDate) {
         throw new ApiFailure(400, 'Duración de clase inválida.');
     }
     const periodicidad = readObject(body['periodicidad'], ['intervaloSemanas', 'repeticiones']);
-    const intervaloSemanas = leerEnteroPositivoJson(periodicidad['intervaloSemanas'], 'Intervalo de repetición inválido.');
+    const intervaloSemanas = leerEnteroPositivoJson(
+        periodicidad['intervaloSemanas'], 'Frecuencia de repetición inválida.',
+    );
+    if (!frecuenciasSemanasPermitidas.has(intervaloSemanas)) {
+        throw new ApiFailure(400, 'Frecuencia de repetición inválida.');
+    }
     const repeticionesValue = periodicidad['repeticiones'];
     const repeticiones = repeticionesValue === null
         ? null : leerEnteroPositivoJson(repeticionesValue, 'Cantidad de repeticiones inválida.');
@@ -590,12 +602,16 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         // el nombre de usuario se lee con la misma regla con que se guarda (transform 'username')
         const usuario = readUsername(req.params['usuario']);
         const {rows} = await pool.query<DocenteReservaRow>(
-            `SELECT docente.${docentes.column('direccion')} AS direccion FROM ${docenteConUsuario} ` +
+            `SELECT docente.${docentes.column('direccion')} AS direccion, ` +
+            `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docenteConUsuario} ` +
             `WHERE usuario.${usuarios.column('usuario')} = $1`,
             [usuario],
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
-        res.json({direccion: rows[0].direccion} satisfies DocenteReservaResponse);
+        res.json({
+            direccion: rows[0].direccion,
+            disponibilidad: rows[0].disponibilidad,
+        } satisfies DocenteReservaResponse);
     });
     router.post('/reservas', async (req, res) => {
         const reserva = leerReservaClase(req.body, hoy());
@@ -753,6 +769,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             ...duracionClaseConfig,
             fechaHoy: hoy().toString(),
             semanasVisibles,
+            frecuenciasSemanas,
             largoBusqueda: browsing.largoBusqueda,
         } satisfies ConfiguracionBusquedaHorario);
     });

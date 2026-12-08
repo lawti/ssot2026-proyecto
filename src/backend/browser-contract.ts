@@ -59,7 +59,8 @@ export type DocenteBusqueda = {
 export type DocentesBusquedaResponse = {docentes: DocenteBusqueda[]};
 export type DuracionClaseConfig = {minimoMinutos: number; maximoMinutos: number; pasoMinutos: number};
 export type CalendarioConfig = {fechaHoy: string; semanasVisibles: number};
-export type ConfiguracionBusquedaHorario = DuracionClaseConfig & CalendarioConfig & Pick<typeof browsing, 'largoBusqueda'>;
+export type ConfiguracionBusquedaHorario = DuracionClaseConfig & CalendarioConfig &
+    Pick<typeof browsing, 'largoBusqueda'> & {frecuenciasSemanas: number[]};
 export type PeriodicidadClase = {intervaloSemanas: number; repeticiones: number | null};
 export type DocentesBusquedaHorarioRequest = {
     fechaInicio: string;
@@ -74,7 +75,7 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
     disponibilidadPendiente: string;
 };
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
-export type DocenteReservaResponse = {direccion: string | null};
+export type DocenteReservaResponse = {direccion: string | null; disponibilidad: string | null};
 export type DocenteMateriasResponse = {materias: string[]};
 export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};

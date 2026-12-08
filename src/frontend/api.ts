@@ -362,7 +362,10 @@ export async function marcarAvisosVistos(usuarios: string[]): Promise<void> {
 }
 function esDocenteReservaResponse(value: unknown): value is DocenteReservaResponse {
     return typeof value === 'object' && value !== null && 'direccion' in value &&
-        (typeof value.direccion === 'string' || value.direccion === null);
+        (typeof value.direccion === 'string' || value.direccion === null) &&
+        'disponibilidad' in value &&
+        (value.disponibilidad === null ||
+            typeof value.disponibilidad === 'string' && /^[01]{336}$/.test(value.disponibilidad));
 }
 export async function obtenerDireccionDocenteReserva(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
@@ -398,15 +401,26 @@ export async function buscarDocentesPorHorario(
 function esDuracionClaseConfig(value: unknown): value is ConfiguracionBusquedaHorario {
     if (typeof value !== 'object' || value === null ||
         !('minimoMinutos' in value) || !('maximoMinutos' in value) || !('pasoMinutos' in value) ||
-        !('fechaHoy' in value) || !('semanasVisibles' in value) || !('largoBusqueda' in value)) return false;
-    const {minimoMinutos, maximoMinutos, pasoMinutos, fechaHoy, semanasVisibles, largoBusqueda} = value;
+        !('fechaHoy' in value) || !('semanasVisibles' in value) || !('largoBusqueda' in value) ||
+        !('frecuenciasSemanas' in value)) return false;
+    const {minimoMinutos, maximoMinutos, pasoMinutos, fechaHoy, semanasVisibles, largoBusqueda, frecuenciasSemanas} = value;
     const esEnteroSeguro = (numero: unknown): numero is number =>
         typeof numero === 'number' && Number.isSafeInteger(numero);
+    const esListaFrecuenciasValida = (frecuencias: unknown): frecuencias is number[] => {
+        if (!Array.isArray(frecuencias) || !frecuencias.length) return false;
+        let anterior = 0;
+        for (const frecuencia of frecuencias) {
+            if (!esEnteroSeguro(frecuencia) || frecuencia <= anterior) return false;
+            anterior = frecuencia;
+        }
+        return true;
+    };
     return esEnteroSeguro(minimoMinutos) && esEnteroSeguro(maximoMinutos) &&
         esEnteroSeguro(pasoMinutos) && minimoMinutos > 0 && maximoMinutos >= minimoMinutos &&
         pasoMinutos > 0 && minimoMinutos % pasoMinutos === 0 && (maximoMinutos - minimoMinutos) % pasoMinutos === 0 &&
         typeof fechaHoy === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaHoy) && !fechaHoy.startsWith('0000') &&
-        esEnteroSeguro(semanasVisibles) && semanasVisibles > 0 && esEnteroSeguro(largoBusqueda) && largoBusqueda > 0;
+        esEnteroSeguro(semanasVisibles) && semanasVisibles > 0 && esEnteroSeguro(largoBusqueda) && largoBusqueda > 0 &&
+        esListaFrecuenciasValida(frecuenciasSemanas);
 }
 export async function obtenerDuracionClaseConfig(): Promise<ConfiguracionBusquedaHorario> {
     const config: unknown = await (await request('/api/alumnos/docentes/horarios/configuracion')).json();
