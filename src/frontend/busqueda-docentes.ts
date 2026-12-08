@@ -273,8 +273,17 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         encabezadoPerfil.className = 'docente-detalle-perfil';
         const identidad = element('div');
         identidad.append(element('h1', `${docente.nombre} ${docente.apellido}`), element('p', `@${docente.usuario}`));
-        encabezadoPerfil.append(identidad);
-        detalle.append(volver, encabezadoPerfil);
+        // lo primero que se ve: reservar, al lado del nombre y con el color de la acción principal (#59)
+        const solicitar = element('button', 'Reservar clase');
+        solicitar.type = 'button';
+        solicitar.className = 'primary docente-detalle-reservar';
+        if (contextoReserva === undefined) solicitar.title = 'Elegí la fecha y el horario de este docente para reservar.';
+        encabezadoPerfil.append(identidad, solicitar);
+        const estadoReserva = element('p');
+        estadoReserva.setAttribute('role', 'status');
+        estadoReserva.setAttribute('aria-live', 'polite');
+        estadoReserva.className = 'docente-detalle-estado-reserva';
+        detalle.append(volver, encabezadoPerfil, estadoReserva);
 
         const descripcion = element('section');
         descripcion.append(element('h2', 'Descripción'));
@@ -297,22 +306,29 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 ? {soloLectura: true}
                 : {soloLectura: true, disponibilidadPendiente});
             detalle.append(grilla.elemento);
+        } else {
+            // desde la búsqueda por nombre: en qué horarios suele dar clases (#58)
+            const seccionDisponibilidad = element('section');
+            seccionDisponibilidad.className = 'docente-detalle-disponibilidad';
+            const estadoDisponibilidad = element('p', 'Cargando su disponibilidad…');
+            estadoDisponibilidad.className = 'muted';
+            seccionDisponibilidad.append(element('h2', 'Disponibilidad semanal'), estadoDisponibilidad);
+            detalle.append(seccionDisponibilidad);
+            void obtenerDatosReservaDocente(docente.usuario).then(({disponibilidad}) => {
+                if (!seccionDisponibilidad.isConnected) return;
+                if (!disponibilidad || !disponibilidad.includes('1')) {
+                    estadoDisponibilidad.textContent = 'Este docente todavía no cargó sus horarios.';
+                    return;
+                }
+                const grillaDisponibilidad = crearGrilla(disponibilidad, {soloLectura: true,
+                    mensajeAyuda: 'En verde, los horarios en los que da clases. Al reservar elegís uno que esté libre en tus fechas.'});
+                estadoDisponibilidad.replaceWith(grillaDisponibilidad.elemento);
+                grillaDisponibilidad.mostrar();
+            }).catch((error: unknown) => {
+                estadoDisponibilidad.textContent = error instanceof Error ? error.message : 'No se pudo cargar su disponibilidad.';
+            });
         }
 
-        const acciones = element('div');
-        acciones.className = 'actions';
-        const solicitar = element('button', 'Solicitar clase');
-        solicitar.type = 'button';
-        if (contextoReserva === undefined) solicitar.title = 'Elegí la fecha y el horario de este docente para reservar.';
-        acciones.append(solicitar);
-        detalle.append(acciones);
-        const estadoReserva = element('p');
-        estadoReserva.setAttribute('role', 'status');
-        estadoReserva.setAttribute('aria-live', 'polite');
-        if (contextoReserva === undefined) {
-            estadoReserva.textContent = 'Desde acá también podés elegir un horario y solicitar una clase.';
-        }
-        detalle.append(estadoReserva);
 
         container.replaceChildren(detalle);
         grilla?.mostrar();

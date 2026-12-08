@@ -178,6 +178,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .docente-detalle-perfil { display: flex; align-items: center; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface-alt); }
 .docente-detalle-perfil h1 { margin: 0; }
 .docente-detalle-perfil p { margin: 3px 0 0; color: var(--text-muted); }
+.docente-detalle-perfil > div { flex: 1; min-width: 0; }
+.docente-detalle-reservar { flex: none; min-height: 48px; padding-inline: 24px; font-size: 1.05rem; }
+.docente-detalle-estado-reserva { margin: 0; }
+.docente-detalle-estado-reserva:empty { display: none; }
+@media (max-width: 520px) { .docente-detalle-perfil { flex-wrap: wrap; } .docente-detalle-reservar { width: 100%; } }
 .docente-detalle-volver { margin-bottom: 8px; }
 .docente-detalle-materias ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
 .docente-detalle-materias ul li { padding: 5px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-alt); }
