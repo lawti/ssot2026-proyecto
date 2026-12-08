@@ -164,14 +164,15 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .sugerencias > li + li { border-top: 1px solid var(--divider); }
 .sugerencias button { width: 100%; border: 0; border-radius: 0; text-align: left; }
 .sugerencias button:hover, .docente-sugerencias button:focus-visible { background: var(--hover); }
-.docente-detalle { min-height: 0; flex: 1; overflow-y: auto; }
+.docente-detalle { display: grid; align-content: start; flex: 1; min-height: 0; gap: 12px; overflow-y: auto; width: 100%; max-width: 920px; margin: 0 auto; padding-bottom: 16px; }
 .docente-detalle > h1 { margin: 12px 0 4px; }
-.docente-detalle section { margin-top: 16px; }
-.docente-detalle section h2 { margin-bottom: 6px; }
+.docente-detalle > section { margin: 0; padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.docente-detalle section h2 { margin: 0 0 8px; }
 .docente-detalle ul { margin: 6px 0; padding-left: 24px; }
-.docente-detalle .actions { margin-top: 14px; }
+.docente-detalle .actions { justify-content: flex-end; margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.docente-detalle .actions button { min-width: 180px; }
 .amistades-lista li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; }
-.docente-detalle-perfil { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.docente-detalle-perfil { display: flex; align-items: center; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface-alt); }
 .docente-detalle-perfil h1 { margin: 0; }
 .docente-detalle-perfil p { margin: 3px 0 0; color: var(--text-muted); }
 .docente-detalle-volver { margin-bottom: 8px; }
@@ -190,9 +191,15 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .reserva-invitaciones label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .reserva-invitaciones input[type=checkbox] { width: auto; margin: 0; }
 .reserva-invitaciones .actions { margin-top: 12px; }
-.reserva-clase-pantalla { width: 100%; max-width: 920px; margin: 0 auto; }
+.reserva-clase-pantalla { display: grid; align-content: start; flex: 1; gap: 12px; width: 100%; max-width: 920px; min-height: 0; margin: 0 auto; overflow-y: auto; }
+.reserva-clase-pantalla > h1 { margin: 0; padding: 14px 16px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface-alt); }
 .reserva-pantalla-estado { min-height: 24px; margin: 8px 0 12px; }
 .reserva-volver-sticky { position: sticky; top: 8px; z-index: 20; margin: 0 0 12px; background: var(--surface); box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 12%, transparent); }
+.busqueda-docentes-volver { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 44px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--text-muted); background: var(--surface); line-height: 1; transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .15s ease; }
+.busqueda-docentes-volver svg { display: block; width: 20px; height: 20px; }
+.busqueda-docentes-volver:hover { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
+.busqueda-docentes-volver:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.busqueda-docentes-volver:active { transform: translateX(-1px); }
 .reserva-horarios { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .reserva-horarios > section { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
 .reserva-horarios h4 { margin: 0 0 10px; text-transform: capitalize; }
@@ -262,7 +269,17 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 #open-tables { min-width: 44px; }
 .notification-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 8px; }
 .notification-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.notification-toggle.has-notifications { background: var(--class-confirmed); border-color: var(--class-confirmed); }
+.notification-toggle.has-notifications { position: relative; color: var(--on-accent); background: var(--danger); border-color: var(--danger-border); transform-origin: 50% 20%; animation: notification-toggle-alert 3.2s ease-in-out infinite; }
+.notification-toggle.has-notifications:hover { background: var(--danger-hover); }
+.notification-toggle.has-notifications:focus-visible { outline-color: var(--danger-text); }
+@keyframes notification-toggle-alert {
+    0%, 88%, 100% { transform: rotate(0); }
+    90% { transform: rotate(-8deg); }
+    92% { transform: rotate(8deg); }
+    94% { transform: rotate(-6deg); }
+    96% { transform: rotate(6deg); }
+    98% { transform: rotate(-2deg); }
+}
 .notification-list { list-style: none; margin: 0; padding: 0; }
 .notification-list > li { padding: 10px 0; }
 .notification-list > li + li { border-top: 1px solid var(--divider); }
@@ -406,27 +423,73 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-clases-dialog .field input, .docente-clases-dialog .field select, .docente-clases-dialog .field textarea { display: block; width: 100%; margin-top: 4px; }
 .docente-clases-dialog .field textarea { font: inherit; }
 .docente-clases-dialog-acciones { margin-top: 16px; }
+.busqueda-docentes-inicio { display: grid; align-content: start; flex: 1; min-height: 0; gap: 12px; overflow-y: auto; }
 .busqueda-docentes-panel { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .busqueda-docentes-panel > h2 { margin: 0 0 12px; font-size: 1.12rem; }
-.busqueda-docentes-horarios > form { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); align-items: end; gap: 12px 16px; }
-.busqueda-docentes-horarios > form > div.field { min-width: 0; }
-.busqueda-docentes-horarios > form > section, .busqueda-docentes-horarios > form > div[role], .busqueda-docentes-horarios > form > .actions { grid-column: 1 / -1; }
-.busqueda-docentes-horarios > form > .actions { display: flex; justify-content: flex-end; }
+.busqueda-docentes-buscador { display: flex; align-items: flex-end; gap: 0; max-width: 620px; margin: 12px 0 0; }
+.busqueda-docentes-buscador > .field { position: relative; flex: 1; min-width: 0; margin: 0; }
+.busqueda-docentes-buscador .field > label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.busqueda-docentes-buscador .field > input { width: 100%; height: 44px; margin: 0; border-radius: 6px 0 0 6px; }
+.busqueda-docentes-buscador .sugerencias { position: absolute; top: calc(100% + 4px); right: 0; left: 0; z-index: 5; margin: 0; }
+.busqueda-docentes-buscador > .actions { flex: none; }
+.busqueda-docentes-buscador button[type=submit] { display: inline-flex; align-items: center; justify-content: center; width: 48px; min-height: 44px; padding: 8px; border-radius: 0 6px 6px 0; font-size: 0; }
+.busqueda-docentes-buscador button[type=submit] svg { flex: none; }
+.busqueda-docentes-formulario { display: grid; gap: 16px; }
+.busqueda-docentes-pasos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: busqueda-paso; }
+.busqueda-docentes-pasos > li { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 0 8px; border-bottom: 3px solid var(--divider); color: var(--text-muted); font-size: .88rem; counter-increment: busqueda-paso; }
+.busqueda-docentes-pasos > li::before { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 50%; color: var(--text-muted); content: counter(busqueda-paso); font-size: .78rem; }
+.busqueda-docentes-pasos > li[aria-current=step] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.busqueda-docentes-pasos > li[aria-current=step]::before { border-color: var(--accent); color: var(--on-accent); background: var(--accent); }
+.busqueda-docentes-pasos > li.completado { border-bottom-color: var(--accent); color: var(--accent-text); }
+.busqueda-docentes-paso { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.busqueda-docentes-paso > h3 { margin: 0; }
+.busqueda-docentes-paso .field { min-width: 0; margin: 0; }
+.busqueda-docentes-paso-acciones { justify-content: space-between; flex-wrap: wrap; margin-top: 4px; }
+.busqueda-docentes-paso:first-of-type .busqueda-docentes-paso-acciones { justify-content: flex-end; }
+.busqueda-docentes-repeticion { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.busqueda-docentes-repeticion .field:last-child { display: flex; align-items: center; gap: 8px; }
+.busqueda-docentes-repeticion .field:last-child input { width: auto; margin: 0; }
+.busqueda-docentes-resultados-pantalla { display: grid; align-content: start; flex: 1; min-height: 0; gap: 12px; overflow-y: auto; }
+.busqueda-docentes-resultados-pantalla > .busqueda-docentes-volver { justify-self: start; }
+.busqueda-docentes-resultados-pantalla > h2, .busqueda-docentes-resultados-pantalla > h3 { margin: 0; }
+.busqueda-docentes-resultados-pantalla > h2 { font-size: 1.2rem; }
+.busqueda-docentes-resultados-pantalla > [role=status] { margin: 0; }
+.busqueda-docentes-horarios > [role=status] { margin: 8px 0; }
+.busqueda-docentes-horarios > [role=status]:empty { display: none; }
 .busqueda-docentes-resultados { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
 .busqueda-docentes-resultado { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto; align-items: center; gap: 12px 16px; min-height: 72px; padding: 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 4px; background: var(--surface-alt); }
 .busqueda-docentes-resultado-principal h3 { margin: 0; }
 .busqueda-docentes-usuario { margin: 2px 0 0; color: var(--text-muted); }
 .busqueda-docentes-resultado .duracion-disponibilidad { margin: 0; }
 @media (max-width: 900px) {
-    .busqueda-docentes-horarios > form { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+    .busqueda-docentes-resultados-pantalla .busqueda-docentes-resultado { grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) auto; }
 }
 @media (max-width: 620px) {
-    .busqueda-docentes-horarios > form { grid-template-columns: minmax(0, 1fr); }
-    .busqueda-docentes-resultado { grid-template-columns: 1fr; }
+    .busqueda-docentes-pasos { gap: 4px; }
+    .busqueda-docentes-pasos > li { flex-direction: column; gap: 4px; padding-bottom: 6px; font-size: .72rem; text-align: center; }
+    .busqueda-docentes-paso { padding: 12px; }
+    .busqueda-docentes-repeticion { grid-template-columns: minmax(0, 1fr); }
+    .busqueda-docentes-resultados-pantalla .busqueda-docentes-resultado { grid-template-columns: 1fr; }
 }
 .duracion-disponibilidad { margin: 4px 0; font-weight: 600; }
 .duracion-disponibilidad.alcanza { color: var(--accent-text); }
 .duracion-disponibilidad.menor { color: var(--danger-text); }
+.reserva-exito-dialog { width: min(360px, calc(100% - 32px)); padding: 28px 24px; text-align: center; }
+.reserva-exito-dialog[open] { animation: reserva-exito-entrada .22s ease-out both; }
+.reserva-exito-dialog h2 { margin: 0 0 8px; font-size: 1.2rem; }
+.reserva-exito-dialog p { margin: 0; color: var(--text-muted); line-height: 1.45; }
+.reserva-exito-icono { display: block; width: 88px; height: 88px; margin: 0 auto 18px; overflow: visible; }
+.reserva-exito-anillo-fondo, .reserva-exito-anillo { fill: none; stroke-width: 2; }
+.reserva-exito-anillo-fondo { stroke: var(--divider); }
+.reserva-exito-anillo { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .65s ease; }
+.reserva-exito-tick { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: stroke-dashoffset .45s ease; }
+.reserva-exito-dialog[data-paso="1"] .reserva-exito-anillo { stroke-dashoffset: 66.67; }
+.reserva-exito-dialog[data-paso="2"] .reserva-exito-anillo { stroke-dashoffset: 33.33; }
+.reserva-exito-dialog[data-paso="3"] .reserva-exito-anillo, .reserva-exito-dialog[data-paso="3"] .reserva-exito-tick { stroke-dashoffset: 0; }
+@keyframes reserva-exito-entrada {
+    from { opacity: 0; transform: translateY(8px) scale(.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
 @media (max-width: 640px) {
     .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
     .docente-materias-bloque { width: min(100%, 480px); }
@@ -437,4 +500,9 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
     .docente-horarios-grilla { flex: 0 1 auto; }
     .docente-horarios-leyenda { grid-template-columns: repeat(2, max-content); }
     .docente-horarios-acciones { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .notification-toggle.has-notifications { animation: none; }
+    .reserva-exito-dialog[open] { animation: none; }
+    .reserva-exito-anillo, .reserva-exito-tick { transition: none; }
 }

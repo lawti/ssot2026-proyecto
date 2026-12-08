@@ -55,6 +55,26 @@ export function crearBuscadorPorNombre<T extends {usuario: string}>(opciones: {
     const submit = element('button', 'Buscar');
     submit.type = 'submit';
     submit.className = 'primary';
+    const iconoBusqueda = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    iconoBusqueda.setAttribute('viewBox', '0 0 24 24');
+    iconoBusqueda.setAttribute('width', '18');
+    iconoBusqueda.setAttribute('height', '18');
+    iconoBusqueda.setAttribute('aria-hidden', 'true');
+    const lente = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    lente.setAttribute('cx', '10');
+    lente.setAttribute('cy', '10');
+    lente.setAttribute('r', '7');
+    lente.setAttribute('fill', 'none');
+    lente.setAttribute('stroke', 'currentColor');
+    lente.setAttribute('stroke-width', '2');
+    const mango = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    mango.setAttribute('d', 'm15 15 6 6');
+    mango.setAttribute('fill', 'none');
+    mango.setAttribute('stroke', 'currentColor');
+    mango.setAttribute('stroke-width', '2');
+    mango.setAttribute('stroke-linecap', 'round');
+    iconoBusqueda.append(lente, mango);
+    submit.prepend(iconoBusqueda, document.createTextNode(' '));
     actions.append(submit);
     form.append(field, actions);
 
