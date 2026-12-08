@@ -209,15 +209,16 @@ const accionesNotificacion = [
 
 /** Las notificaciones del alumno: las solicitudes de amistad que recibió, para responderlas ahí
     mismo, y las respuestas a las que envió, que se marcan como vistas al cerrar el diálogo. */
-export function notificacionesAmistad(campanita: Campanita, status: HTMLElement): FuenteNotificaciones {
+/** irAAmigos: la pantalla de amigos, adonde lleva tocar una notificación (#67). */
+export function notificacionesAmistad(campanita: Campanita, status: HTMLElement, irAAmigos: () => void): FuenteNotificaciones {
     let solicitudes: AlumnoAmistad[] = [];
     let respuestas: AvisoAmistad[] = [];
 
     function renderizarSolicitud(solicitud: AlumnoAmistad): HTMLLIElement {
         const item = element('li');
         item.className = 'notification-request';
-        const name = element('span', nombreVisible(solicitud));
-        name.className = 'notification-name';
+        const name = campanita.enlace(nombreVisible(solicitud), irAAmigos);
+        name.classList.add('notification-name');
         const actions = element('div');
         actions.className = 'notification-actions';
         for (const {estado, icono, clase, texto} of accionesNotificacion) {
@@ -277,7 +278,8 @@ export function notificacionesAmistad(campanita: Campanita, status: HTMLElement)
                 const list = element('ul');
                 list.className = 'notification-list';
                 list.append(...respuestas.map(aviso => {
-                    const item = element('li', `${nombreVisible(aviso)} ${avisos[aviso.estado]}`);
+                    const item = element('li');
+                    item.append(campanita.enlace(`${nombreVisible(aviso)} ${avisos[aviso.estado]}`, irAAmigos));
                     item.className = 'notification-response';
                     return item;
                 }));

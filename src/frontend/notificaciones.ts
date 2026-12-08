@@ -37,6 +37,9 @@ export type Campanita = {
     /** Un mensaje dentro del diálogo, para el resultado de una acción. */
     informar(texto: string): void;
     cerrar(): void;
+    /** Un texto de notificación que lleva a su pantalla (#67): cierra la campanita como la persona
+        (los avisos quedan vistos) y después va. */
+    enlace(texto: string, ir: () => void): HTMLButtonElement;
 };
 
 export function crearCampanita(button: HTMLButtonElement): Campanita {
@@ -95,5 +98,15 @@ export function crearCampanita(button: HTMLButtonElement): Campanita {
         refrescar,
         informar(texto) { dialogStatus.textContent = texto; },
         cerrar() { if (dialog.open) dialog.close(); },
+        enlace(texto, ir) {
+            const enlace = element('button', texto);
+            enlace.type = 'button';
+            enlace.className = 'notification-link';
+            enlace.onclick = () => {
+                cerrarDesdeUsuario();
+                ir();
+            };
+            return enlace;
+        },
     };
 }

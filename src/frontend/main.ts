@@ -606,15 +606,18 @@ initializeAuthentication(user => {
         if (esAlumno) {
             navigation.sections('Menú alumno', Object.entries(vistasAlumno).map(([name, {label}]) => ({name, label})), mostrarVistaAlumno);
             mostrarVistaAlumno('docentes');
-            campanita.usar(combinarFuentes(notificacionesAmistad(campanita, status), notificacionesInvitacionesClase(campanita),
-                notificacionesAvisosClase(campanita, status, false)));
+            // cada notificación lleva a la pantalla donde se atiende (#67)
+            campanita.usar(combinarFuentes(
+                notificacionesAmistad(campanita, status, () => mostrarVistaAlumno('amigos')),
+                notificacionesInvitacionesClase(campanita, () => mostrarVistaAlumno('invitaciones')),
+                notificacionesAvisosClase(campanita, status, false, () => mostrarVistaAlumno('clases'))));
             actualizarNotificaciones();
         } else {
             // "Ver" en la campanita abre las solicitudes aprobadas en Configuración
-            let abrirSolicitudesAprobadas = async (): Promise<void> => {};
-            const docente = notificacionesDocente(campanita, () => abrirSolicitudesAprobadas());
-            abrirSolicitudesAprobadas = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
-            campanita.usar(combinarFuentes(docente.fuente, notificacionesAvisosClase(campanita, status, true)));
+            let abrir = {abrirSolicitudesAprobadas: async (): Promise<void> => {}, abrirClases: (): void => {}};
+            const docente = notificacionesDocente(campanita, () => abrir.abrirSolicitudesAprobadas());
+            abrir = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
+            campanita.usar(combinarFuentes(docente.fuente, notificacionesAvisosClase(campanita, status, true, () => abrir.abrirClases())));
             actualizarNotificaciones();
         }
         return;

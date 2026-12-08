@@ -352,7 +352,8 @@ export function textoAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
 }
 
 /** Los avisos de clases en la campanita; se marcan como vistos al cerrarla. */
-export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElement, esDocente: boolean): FuenteNotificaciones {
+/** irAClases: Mis clases del alumno o las clases del docente, adonde lleva tocar un aviso (#67). */
+export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElement, esDocente: boolean, irAClases: () => void): FuenteNotificaciones {
     let avisos: AvisoClase[] = [];
     return {
         async cargar() { avisos = (await listarAvisosClase()).avisos; },
@@ -364,7 +365,8 @@ export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElem
             const list = element('ul');
             list.className = 'notification-list';
             list.append(...avisos.map(aviso => {
-                const item = element('li', textoAvisoClase(aviso, esDocente));
+                const item = element('li');
+                item.append(campanita.enlace(textoAvisoClase(aviso, esDocente), irAClases));
                 item.className = 'notification-response';
                 return item;
             }));

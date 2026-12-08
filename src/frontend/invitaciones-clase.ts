@@ -16,9 +16,11 @@ function resumen(invitacion: InvitacionClase): string {
 function crearFila(
     invitacion: InvitacionClase,
     responder: (estado: RespuestaInvitacionClase, botones: HTMLButtonElement[]) => void,
+    // en la campanita, el resumen lleva a la pantalla de invitaciones (#67)
+    enlace?: (texto: string) => HTMLElement,
 ): HTMLLIElement {
     const fila = element('li');
-    fila.append(element('p', resumen(invitacion)));
+    fila.append(enlace ? enlace(resumen(invitacion)) : element('p', resumen(invitacion)));
     const acciones = element('div');
     acciones.className = 'actions';
     const aceptar = element('button', 'Aceptar');
@@ -87,7 +89,7 @@ export function crearInvitacionesClase(container: HTMLElement): void {
 }
 
 /** Las invitaciones a clases en la campanita del alumno: aceptarlas o rechazarlas ahí mismo. */
-export function notificacionesInvitacionesClase(campanita: Campanita): FuenteNotificaciones {
+export function notificacionesInvitacionesClase(campanita: Campanita, irAInvitaciones: () => void): FuenteNotificaciones {
     let pendientes: InvitacionClase[] = [];
 
     async function responder(invitacion: InvitacionClase, estado: RespuestaInvitacionClase, botones: HTMLButtonElement[]): Promise<void> {
@@ -115,7 +117,7 @@ export function notificacionesInvitacionesClase(campanita: Campanita): FuenteNot
             list.className = 'notification-list';
             list.append(...pendientes.map(invitacion => crearFila(invitacion, (estado, botones) => {
                 void responder(invitacion, estado, botones);
-            })));
+            }, texto => campanita.enlace(texto, irAInvitaciones))));
             section.append(list);
             return [section];
         },
