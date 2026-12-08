@@ -149,7 +149,7 @@ export async function crearAusencias(
         canceladas.push(fecha);
     }
     // si con eso no le queda ninguna fecha por delante, la clase entera se cancela
-    if (canceladas.length) await cancelarSiNoQuedanFechas(db, clase, motivoSinAlumnos);
+    if (canceladas.length) await cancelarSiNoQuedanFechas(db, clase, motivoSinAlumnos, 'sin_alumnos');
 
     const fechas = nuevas.map(nueva => nueva.fecha).sort();
     await avisar(db, [docente, ...aceptados.filter(otro => otro !== alumno)], clase, alumno, 'ausencia',

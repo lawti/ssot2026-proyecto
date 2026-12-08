@@ -175,8 +175,8 @@ export function crearClasesAlumno(container: HTMLElement): void {
             cerradas.replaceChildren(...(filtradas.length
                 ? filtradas.map(clase => {
                     const fila = element('li');
-                    const porAusencia = clase.estado === 'cancelada' &&
-                        clase.motivoCancelacion?.toLowerCase().includes('ningún alumno');
+                    // la causa es un dato del SSOT (causa_cierre), no una frase del motivo
+                    const porAusencia = clase.causaCierre === 'sin_alumnos';
                     fila.className = porAusencia
                         ? 'clase-historial-ausencia'
                         : clase.estado === 'cancelada' ? 'clase-historial-cancelada' : 'clase-historial-cerrada';
