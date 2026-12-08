@@ -2,7 +2,7 @@ import express, {type Express} from 'express';
 import type {Pool} from 'pg';
 import {completeEntity, instanceProblems, type EntityInfo} from 'system-definition';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
-import {myContext, myEntities, entityLabels} from './system.js';
+import {myContext, myEntities, entityLabels, filasDelSistema} from './system.js';
 import {browsing} from './browsing.js';
 import {inputConstraints} from './value-types.js';
 import {readQuery, queryEntity} from './entity-query.js';
@@ -75,6 +75,14 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
             }
             return parsed;
         };
+        // las filas que define el sistema (system.ts, filasDelSistema) no se borran ni cambian de clave
+        const delSistema = new Set((filasDelSistema[definition.name] ?? [])
+            .map(fila => JSON.stringify(entity.pk.map(name => fila[name]))));
+        const rechazarSiEsDelSistema = (claves: readonly unknown[][]): void => {
+            if (claves.some(clave => delSistema.has(JSON.stringify(clave)))) {
+                throw new ApiFailure(409, 'Esa fila la define el sistema: no se puede borrar ni cambiar su clave.');
+            }
+        };
         const whereKeys = (rows: readonly unknown[][], alias = '') => rows.map((_, rowIndex) =>
             `(${entity.pk.map((name, columnIndex) =>
                 `${alias}${quote(name)} = $${rowIndex * entity.pk.length + columnIndex + 1}`).join(' AND ')})`
@@ -123,6 +131,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
         router.post(`/${entity.name}/delete-check`, checkDependencies);
         router.post(`/${entity.name}/bulk-delete`, async (req, res) => {
             const rows = readKeys(req.body);
+            rechazarSiEsDelSistema(rows);
             const client = await pool.connect();
             let transactionStarted = false;
             try {
@@ -269,6 +278,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                     return;
                 }
                 const row = await prepareEntityWrite(entity, rowInput, 'update');
+                if (entity.pk.some((name, index) => Object.hasOwn(row, name) && row[name] !== key[index])) rechazarSiEsDelSistema([key]);
                 const names = Object.keys(row);
                 const result = await pool.query(`UPDATE ${table} SET ${names.map((name, i) => `${quote(name)} = $${i + 1}`).join(', ')} WHERE ${where(names.length)} AND xmin::text = $${names.length + key.length + 1}`, [...names.map(name => row[name]), ...key, body['version']]).catch((error: unknown) => {
                     const changedKey = entity.pk.some((name, index) => Object.hasOwn(row, name) && row[name] !== key[index]);
@@ -280,6 +290,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
             })
             .delete(async (req, res) => {
                 const key = keyValues(req.body);
+                rechazarSiEsDelSistema([key]);
                 const result = await pool.query(`DELETE FROM ${table} WHERE ${where()}`, key);
                 if (!result.rowCount) throw new ApiFailure(404, 'El registro ya no existe.');
                 publish(definition.name);

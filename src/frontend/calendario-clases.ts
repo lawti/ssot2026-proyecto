@@ -5,6 +5,7 @@
 import type {AlumnoClase} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {hoy, proximasFechas, sumarDias} from './fechas.js';
+import {elementoMateria} from './materia-libre.js';
 
 export type EventoCalendario = {
     clase: string;
@@ -140,7 +141,7 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
                 item.style.width = `${100 / evento.carriles}%`;
                 const nota = evento.fechaEstado === 'cancelada' ? ' · cancelada'
                     : evento.fechaEstado === 'falta' ? ' · faltás' : evento.tipo === 'pendiente' ? ' · pendiente' : '';
-                item.append(element('strong', evento.materia),
+                item.append(elementoMateria('strong', evento.materia),
                     element('span', `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}${nota}`),
                     element('span', evento.docente));
                 lista.append(item);

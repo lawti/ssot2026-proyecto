@@ -2,6 +2,7 @@ import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from 
 import type {PeriodicidadClase} from '../backend/browser-contract.js';
 import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDatosReservaDocente, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element} from './dom.js';
+import {elementoMateria, nombreMateria, ordenarMaterias} from './materia-libre.js';
 import {crearGrilla, diasPorSemana, formatoHora, largoDisponibilidad, minutosPorSlot, slotsPorDia, type Grilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
@@ -272,7 +273,7 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
         seccionMaterias.className = 'docente-detalle-materias';
         seccionMaterias.append(element('h2', 'Materias que puede dar'));
         const listaMaterias = element('ul');
-        listaMaterias.replaceChildren(...docente.materias.map(materia => element('li', materia)));
+        listaMaterias.replaceChildren(...ordenarMaterias(docente.materias).map(materia => elementoMateria('li', materia)));
         if (!docente.materias.length) listaMaterias.append(element('li', 'No tiene materias registradas.'));
         seccionMaterias.append(listaMaterias);
         detalle.append(seccionMaterias);
@@ -369,8 +370,8 @@ export function crearBuscadorDocentes(container: HTMLElement): void {
                 materiaVacia.value = '';
                 materiaVacia.disabled = true;
                 materiaVacia.selected = true;
-                materiaSelect.append(materiaVacia, ...docente.materias.map(materia => {
-                    const opcion = element('option', materia);
+                materiaSelect.append(materiaVacia, ...ordenarMaterias(docente.materias).map(materia => {
+                    const opcion = element('option', nombreMateria(materia));
                     opcion.value = materia;
                     return opcion;
                 }));

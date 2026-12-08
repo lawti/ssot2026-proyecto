@@ -8,6 +8,7 @@ import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, mar
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
 import {crearCalendarioClases} from './calendario-clases.js';
+import {nombreMateria} from './materia-libre.js';
 import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
@@ -51,7 +52,7 @@ export function crearClasesAlumno(container: HTMLElement): void {
 
     function datosDeClase(clase: AlumnoClase): HTMLElement[] {
         return [
-            element('p', `${clase.materia} · ${nombre({nombre: clase.docenteNombre, apellido: clase.docenteApellido})} ` +
+            element('p', `${nombreMateria(clase.materia)} · ${nombre({nombre: clase.docenteNombre, apellido: clase.docenteApellido})} ` +
                 `(@${clase.docenteUsuario}) · ${clase.presencial ? 'presencial' : 'virtual'}` +
                 (clase.estado === 'aceptada' && clase.ubicacion ? ` · ${clase.ubicacion}` : '')),
             element('p', resumenHorarios(clase)),

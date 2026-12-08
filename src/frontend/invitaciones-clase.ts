@@ -1,6 +1,7 @@
 import type {InvitacionClase, RespuestaInvitacionClase} from '../backend/browser-contract.js';
 import {listarInvitacionesClase, responderInvitacionClase} from './api.js';
 import {element} from './dom.js';
+import {nombreMateria} from './materia-libre.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 function resumen(invitacion: InvitacionClase): string {
@@ -9,7 +10,7 @@ function resumen(invitacion: InvitacionClase): string {
     const repeticion = invitacion.repeticiones === null
         ? `cada ${invitacion.intervalo} semana${invitacion.intervalo === 1 ? '' : 's'}, sin fecha de fin`
         : `${invitacion.repeticiones} encuentro${invitacion.repeticiones === 1 ? '' : 's'}, cada ${invitacion.intervalo} semana${invitacion.intervalo === 1 ? '' : 's'}`;
-    return `${invitacion.materia} · ${invitacion.docenteNombre} ${invitacion.docenteApellido} (@${invitacion.docenteUsuario}) · ${fecha}, ${invitacion.horaInicio.slice(0, 5)}–${invitacion.horaFin.slice(0, 5)} · ${repeticion}`;
+    return `${nombreMateria(invitacion.materia)} · ${invitacion.docenteNombre} ${invitacion.docenteApellido} (@${invitacion.docenteUsuario}) · ${fecha}, ${invitacion.horaInicio.slice(0, 5)}–${invitacion.horaFin.slice(0, 5)} · ${repeticion}`;
 }
 
 function crearFila(

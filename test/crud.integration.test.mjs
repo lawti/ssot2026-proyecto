@@ -79,17 +79,19 @@ test('server startup, authenticated CRUD and atomic bulk deletion use the app co
                 assert.equal((await send('reglas_horarias', 'DELETE', {clase, fecha_inicio: '2026-03-09', hora_inicio: '18:00'})).status, 204);
             });
             await t.test('dependency previews and failed batches preserve every selected row', async () => {
-                for (const materia of ['Libre 1', 'Libre 2']) assert.equal((await send('materias', 'POST', {materia})).status, 204);
-                const cuantas = async () => (await pool.query('SELECT count(*)::int AS count FROM ssot.materias')).rows[0].count;
-                const keys = [{materia: 'Libre 1'}, {materia: 'Álgebra'}];
+                // el servidor ya creó la materia especial Libre: se cuentan las demás
+                const otras = async () => (await pool.query("SELECT materia FROM ssot.materias WHERE materia <> 'Libre' ORDER BY materia")).rows;
+                for (const materia of ['Optativa 1', 'Optativa 2']) assert.equal((await send('materias', 'POST', {materia})).status, 204);
+                const cuantas = async () => (await otras()).length;
+                const keys = [{materia: 'Optativa 1'}, {materia: 'Álgebra'}];
                 const preview = await (await send('materias/delete-check', 'POST', {keys})).json();
                 assert.deepEqual(preview.blockers, [{entity: 'dictados', relationship: 'materia', count: 1, keys: [{docente, materia: 'Álgebra'}]}]);
                 assert.equal((await send('materias/bulk-delete', 'POST', {keys})).status, 409);
                 assert.equal(await cuantas(), 3);
-                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Libre 1'}, {materia: 'Inexistente'}]})).status, 404);
+                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Optativa 1'}, {materia: 'Inexistente'}]})).status, 404);
                 assert.equal(await cuantas(), 3);
-                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Libre 1'}, {materia: 'Libre 2'}]})).status, 204);
-                assert.deepEqual((await pool.query('SELECT materia FROM ssot.materias')).rows, [{materia: 'Álgebra'}]);
+                assert.equal((await send('materias/bulk-delete', 'POST', {keys: [{materia: 'Optativa 1'}, {materia: 'Optativa 2'}]})).status, 204);
+                assert.deepEqual(await otras(), [{materia: 'Álgebra'}]);
             });
             await t.test('composite dependency previews and deletes follow the SSOT', async () => {
                 // una cancelación apunta a su regla con una fk de tres columnas
