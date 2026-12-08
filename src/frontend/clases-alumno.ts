@@ -7,7 +7,7 @@ import type {AlumnoClase, AvisoClase, EstadoClase} from '../backend/browser-cont
 import {bajarseDeClase, faltarAClase, listarAvisosClase, listarClasesAlumno, marcarAvisosClaseVistos, obtenerDuracionClaseConfig, volverAClase} from './api.js';
 import {confirmAction} from './confirm.js';
 import {element} from './dom.js';
-import {crearCalendarioClases} from './calendario-clases.js';
+import {crearCalendarioClases, invitadosSinResponder} from './calendario-clases.js';
 import {nombreMateria} from './materia-libre.js';
 import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
@@ -63,6 +63,14 @@ export function crearClasesAlumno(container: HTMLElement): void {
     function crearSolicitud(clase: AlumnoClase): HTMLLIElement {
         const fila = element('li');
         fila.append(...datosDeClase(clase));
+        // a quién espera: a los amigos que no respondieron o, con el grupo armado, al docente
+        const faltan = invitadosSinResponder(clase);
+        const espera = element('p', faltan.length
+            ? `Esperando que ${faltan.length === 1 ? 'responda' : 'respondan'} ${faltan.map(nombre).join(', ')}. ` +
+                'El docente la va a ver cuando respondan todos los invitados.'
+            : 'Esperando que el docente la acepte.');
+        espera.className = 'muted';
+        fila.append(espera);
         const acciones = element('div');
         acciones.className = 'actions';
         const bajarme = element('button', 'Bajarme');

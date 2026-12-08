@@ -2,7 +2,7 @@
    las clases aceptadas y las solicitudes pendientes; de cada fecha, si se canceló o si el alumno va
    a faltar. Las fechas salen de los horarios con fechas.ts, como en el resto del front. */
 
-import type {AlumnoClase} from '../backend/browser-contract.js';
+import type {AlumnoClase, AlumnoClaseCompanero} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {hoy, proximasFechas, sumarDias} from './fechas.js';
 import {elementoMateria} from './materia-libre.js';
@@ -17,12 +17,19 @@ export type EventoCalendario = {
     inicioMinutos: number;
     finMinutos: number;
     tipo: 'aceptada' | 'pendiente';
+    /** una solicitud compartida que espera a amigos invitados: el docente todavía no la ve (#56) */
+    esperandoAmigos: boolean;
     /** cancelada: esa fecha no se da; falta: el alumno avisó que no va */
     fechaEstado: 'normal' | 'cancelada' | 'falta';
     /** columna dentro del día, para los eventos que se pisan, y cuántas hay */
     carril: number;
     carriles: number;
 };
+
+/* Los amigos invitados a una solicitud que todavía no respondieron. Mientras haya alguno, el docente no
+   la ve (grupoArmado en clases-docentes.ts): no se puede mandar sin ellos y la invitación no vence. */
+export const invitadosSinResponder = (clase: AlumnoClase): AlumnoClaseCompanero[] =>
+    clase.estado === 'pendiente' ? clase.companeros.filter(companero => companero.estado === 'pendiente') : [];
 
 const minutos = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
 
@@ -51,6 +58,7 @@ export function eventosDeLaSemana(clases: readonly AlumnoClase[], lunes: string)
                 inicioMinutos: minutos(horario.horaInicio),
                 finMinutos: minutos(horario.horaFin),
                 tipo: clase.estado,
+                esperandoAmigos: invitadosSinResponder(clase).length > 0,
                 fechaEstado: horario.cancelaciones.includes(fecha) ? 'cancelada'
                     : horario.ausencias.includes(fecha) ? 'falta' : 'normal',
             });
@@ -140,7 +148,8 @@ export function crearCalendarioClases(): {elemento: HTMLElement; mostrar(clases:
                 item.style.left = `${evento.carril / evento.carriles * 100}%`;
                 item.style.width = `${100 / evento.carriles}%`;
                 const nota = evento.fechaEstado === 'cancelada' ? ' · cancelada'
-                    : evento.fechaEstado === 'falta' ? ' · faltás' : evento.tipo === 'pendiente' ? ' · pendiente' : '';
+                    : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
+                    : evento.tipo === 'pendiente' ? ' · pendiente' : '';
                 item.append(elementoMateria('strong', evento.materia),
                     element('span', `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}${nota}`),
                     element('span', evento.docente));
