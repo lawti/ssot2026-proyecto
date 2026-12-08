@@ -12,7 +12,7 @@ import {completeEntity} from 'system-definition';
 import {ApiFailure} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {MotivoAvisoClase} from './browser-contract.js';
+import type {CausaCierre, MotivoAvisoClase} from './browser-contract.js';
 import {myContext, myEntities} from './system.js';
 
 type Db = Pick<Pool, 'query'>;
@@ -55,18 +55,19 @@ export async function participantesActivos(db: Db, clase: string): Promise<{alum
 /* Una solicitud que se quedó sin participantes activos se cierra: retirada si se fueron solos,
    rechazada si salieron porque se aceptó otra clase suya. El motivo lo ve el docente. */
 const motivosDeCierre = {
-    retirada: 'Todos los alumnos se bajaron de la solicitud.',
-    rechazada: 'Sus alumnos ya tienen otra clase aceptada en ese horario.',
-} as const;
+    retirada: {motivo: 'Todos los alumnos se bajaron de la solicitud.', causa: 'bajas'},
+    rechazada: {motivo: 'Sus alumnos ya tienen otra clase aceptada en ese horario.', causa: 'choque'},
+} as const satisfies Record<string, {motivo: string; causa: CausaCierre}>;
 export type CierreSinAlumnos = keyof typeof motivosDeCierre;
 
 /** Si la solicitud (bloqueada por quien llama) ya no tiene participantes activos, la cierra. */
 export async function cerrarSiQuedaVacia(db: Db, clase: string, cierre: CierreSinAlumnos): Promise<boolean> {
     if ((await participantesActivos(db, clase)).length) return false;
     await db.query(
-        `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('motivo_cancelacion')} = $2 ` +
+        `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('motivo_cancelacion')} = $2, ` +
+        `${clases.column('causa_cierre')} = $4 ` +
         `WHERE ${clases.column('id')} = $3 AND ${clases.column('estado')} = 'pendiente'`,
-        [cierre, motivosDeCierre[cierre], clase],
+        [cierre, motivosDeCierre[cierre].motivo, clase, motivosDeCierre[cierre].causa],
     );
     return true;
 }

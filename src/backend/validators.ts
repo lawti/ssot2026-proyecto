@@ -62,6 +62,14 @@ export const cierreSegunEstado = (fila: {estado: 'abierta' | 'aceptada' | 'recha
     fila.estado === null || (fila.estado === 'abierta') === (fila.fecha_cierre === null)
         ? [] : [problem('fecha_cierre', 'solicitud.cierreSegunEstado', 'regular')];
 
+/* una clase rechazada, cancelada o retirada dice por qué (causa_cierre); una que sigue, o que
+   terminó sola (cerrada), no tiene causa */
+const estadosConCausa = new Set(['rechazada', 'cancelada', 'retirada']);
+export const causaSegunEstado = (fila: {estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | 'cerrada' | 'retirada' | null,
+    causa_cierre: 'docente' | 'sin_alumnos' | 'bajas' | 'choque' | null}): readonly Problem[] =>
+    fila.estado === null || estadosConCausa.has(fila.estado) === (fila.causa_cierre !== null)
+        ? [] : [problem('causa_cierre', 'clase.causaSegunEstado', 'regular')];
+
 // quien envió la solicitud de amistad es uno de los dos integrantes del par
 export const enviadaPorIntegrante = (fila: {alumno_a: string | null, alumno_b: string | null, enviada_por: string | null}): readonly Problem[] =>
     fila.enviada_por === null || fila.enviada_por === fila.alumno_a || fila.enviada_por === fila.alumno_b
@@ -94,4 +102,4 @@ export const fechasSegunMotivo = (fila: {
 };
 
 export const validadores = {rolAlumno, rolDocente, amistadOrdenada, enviadaPorIntegrante, ubicacionSegunModalidad,
-    horaFinPosterior, cierrePosterior, cierreSegunEstado, fechaEsOcurrencia, fechasSegunMotivo};
+    horaFinPosterior, cierrePosterior, cierreSegunEstado, causaSegunEstado, fechaEsOcurrencia, fechasSegunMotivo};

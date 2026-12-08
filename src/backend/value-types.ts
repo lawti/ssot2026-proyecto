@@ -4,6 +4,10 @@ const rolValues = ['alumno', 'docente', 'administrador'] as const;
 const nivelAcademicoValues = ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro'] as const;
 // retirada: se bajaron todos sus alumnos mientras era una solicitud
 const estadoClaseValues = ['pendiente', 'aceptada', 'rechazada', 'cancelada', 'cerrada', 'retirada'] as const;
+/* por qué terminó una clase que no llegó a su fin natural (cerrada): la rechazó o canceló el docente,
+   nadie iba a ir a lo que quedaba, se bajaron todos sus alumnos, o sus alumnos tienen otra clase
+   aceptada en ese horario */
+const causaCierreValues = ['docente', 'sin_alumnos', 'bajas', 'choque'] as const;
 const estadoSolicitudValues = ['abierta', 'aceptada', 'rechazada', 'retirada'] as const;
 const estadoSolicitanteValues = ['activo', 'retirado'] as const;
 const estadoAmistadValues = ['pendiente', 'aceptada', 'rechazada', 'bloqueada'] as const;
@@ -34,6 +38,7 @@ export const appTypeDefs = {
     rol: {tsType: boxType<typeof rolValues[number]>(), values: rolValues},
     nivelAcademico: {tsType: boxType<typeof nivelAcademicoValues[number]>(), values: nivelAcademicoValues},
     estadoClase: {tsType: boxType<typeof estadoClaseValues[number]>(), values: estadoClaseValues},
+    causaCierre: {tsType: boxType<typeof causaCierreValues[number]>(), values: causaCierreValues},
     estadoSolicitud: {tsType: boxType<typeof estadoSolicitudValues[number]>(), values: estadoSolicitudValues},
     estadoAmistad: {tsType: boxType<typeof estadoAmistadValues[number]>(), values: estadoAmistadValues},
     estadoSolicitante: {tsType: boxType<typeof estadoSolicitanteValues[number]>(), values: estadoSolicitanteValues},
@@ -113,6 +118,7 @@ export const appTypeBehaviours = {
     rol: enumBehaviour(appTypeDefs.rol.values, 'rol'),
     nivelAcademico: enumBehaviour(appTypeDefs.nivelAcademico.values, 'nivelAcademico'),
     estadoClase: enumBehaviour(appTypeDefs.estadoClase.values, 'estadoClase'),
+    causaCierre: enumBehaviour(appTypeDefs.causaCierre.values, 'causaCierre'),
     estadoSolicitud: enumBehaviour(appTypeDefs.estadoSolicitud.values, 'estadoSolicitud'),
     estadoAmistad: enumBehaviour(appTypeDefs.estadoAmistad.values, 'estadoAmistad'),
     estadoSolicitante: enumBehaviour(appTypeDefs.estadoSolicitante.values, 'estadoSolicitante'),
@@ -143,6 +149,7 @@ export const inputConstraints = {
     rol: {minLength: null, maxLength: null, options: appTypeDefs.rol.values},
     nivelAcademico: {minLength: null, maxLength: null, options: appTypeDefs.nivelAcademico.values},
     estadoClase: {minLength: null, maxLength: null, options: appTypeDefs.estadoClase.values},
+    causaCierre: {minLength: null, maxLength: null, options: appTypeDefs.causaCierre.values},
     estadoSolicitud: {minLength: null, maxLength: null, options: appTypeDefs.estadoSolicitud.values},
     estadoAmistad: {minLength: null, maxLength: null, options: appTypeDefs.estadoAmistad.values},
     estadoSolicitante: {minLength: null, maxLength: null, options: appTypeDefs.estadoSolicitante.values},

@@ -17,6 +17,7 @@ const messages: Readonly<Record<string, (details: Problem['details']) => string>
     'field.notOfItsType': ({type}) => `Debe ser ${typeNames[type ?? ''] ?? 'un valor válido'}.`,
     'record.notAnObject': () => 'Los datos enviados no son válidos.',
     'ubicacion.presencialRequiereDireccion': () => 'Indicá una dirección para la clase presencial.',
+    'clase.causaSegunEstado': () => 'Una clase rechazada, cancelada o retirada lleva causa; una que sigue o terminó, no.',
     'ubicacion.virtualRequiereUrl': () => 'El docente debe agregar la URL antes de aceptar una clase virtual.',
 };
 

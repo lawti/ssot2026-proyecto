@@ -48,7 +48,7 @@ async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<Al
         `CASE WHEN clase.${clases.column('estado')} IN ('aceptada', 'cerrada') ` +
         `OR clase.${clases.column('ubicacion')} IS DISTINCT FROM docente.${docentes.column('direccion')} ` +
         `THEN clase.${clases.column('ubicacion')} END AS ubicacion, ` +
-        `clase.${clases.column('motivo_cancelacion')} AS "motivoCancelacion" ` +
+        `clase.${clases.column('motivo_cancelacion')} AS "motivoCancelacion", clase.${clases.column('causa_cierre')} AS "causaCierre" ` +
         `FROM ${participantes.table} AS participante ` +
         `JOIN ${clases.table} AS clase ON ${participantes.joinFk('clase', 'participante', 'clase')} ` +
         `JOIN ${dictados.table} AS dictado ON ${clases.joinFk('dictado', 'clase', 'dictado')} ` +

@@ -128,7 +128,7 @@ async function aceptarSolicitud(t, guardada, cuerpo, {
                 return {rows: [], rowCount: 1};
             }
             if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "motivo_cancelacion"')) {
-                cerradas.push({estado: values[0], motivo: values[1], clase: values[2]});
+                cerradas.push({estado: values[0], motivo: values[1], clase: values[2], causa: values[3]});
                 return {rows: [], rowCount: 1};
             }
             if (sql.startsWith('INSERT INTO "ssot"."avisos"')) {
@@ -216,7 +216,7 @@ test('an overlapping request left without students is rejected, and a pending in
     assert.equal(response.status, 204);
     // era un invitado sin responder: su invitación queda rechazada
     assert.deepEqual(operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')).values, ['rechazado', 'b', 'juan']);
-    assert.deepEqual(cerradas, [{estado: 'rechazada', motivo: 'Sus alumnos ya tienen otra clase aceptada en ese horario.', clase: 'b'}]);
+    assert.deepEqual(cerradas, [{estado: 'rechazada', motivo: 'Sus alumnos ya tienen otra clase aceptada en ese horario.', clase: 'b', causa: 'choque'}]);
     assert.deepEqual(avisos.map(({usuario}) => usuario).sort(), ['docente-b', 'juan', 'juan']);
 });
 
@@ -452,7 +452,8 @@ test('the class is cancelled once no date is left without cancelling', async t =
     assert.ok(cierre);
     assert.match(cierre.sql, /SET "estado" = 'cancelada'/);
     assert.match(cierre.sql, /"estado" = 'aceptada'$/);
-    assert.deepEqual(cierre.values, ['Viaje', 'c1']);
+    // la causa queda como dato: la canceló el docente
+    assert.deepEqual(cierre.values, ['Viaje', 'c1', 'docente']);
 });
 
 test('listing closes only the accepted classes with no dates ahead in any of their schedules', async t => {

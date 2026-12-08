@@ -73,6 +73,7 @@ const editors = {
     rol: enumEditor,
     nivelAcademico: enumEditor,
     estadoClase: enumEditor,
+    causaCierre: enumEditor,
     estadoSolicitud: enumEditor,
     estadoAmistad: enumEditor,
     estadoSolicitante: enumEditor,

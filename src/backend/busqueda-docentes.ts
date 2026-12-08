@@ -634,7 +634,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             const clase = await prepareEntityWrite(claseEntity, {
                 ...reserva.clase,
                 ...(reserva.enLugarDelDocente ? {ubicacion: direccionDocente} : {}),
-                docente: docente.id, estado: 'pendiente', motivo_cancelacion: null,
+                docente: docente.id, estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
             }, 'create');
             if (typeof clase['id'] !== 'string') throw new Error('La clase no recibió su id generado.');
             const oferta = await client.query(

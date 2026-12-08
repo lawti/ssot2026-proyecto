@@ -6,7 +6,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
+import type {CausaCierre, DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
 import {hoy, prepararRegla, reglasChocan, sqlFechasLibresDelAlumno, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
@@ -23,7 +23,7 @@ const ausencias = entitySql('ausencias');
 const cancelacionEntity = completeEntity(myContext, myEntities.cancelaciones);
 const claseEntity = completeEntity(myContext, myEntities.clases);
 
-type ClaseRow = Pick<DocenteClase, 'id' | 'estado' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion'>;
+type ClaseRow = Pick<DocenteClase, 'id' | 'estado' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion' | 'causaCierre'>;
 type ParticipanteRow = DocenteClaseParticipante & {clase: string};
 type ReglaRow = Omit<DocenteClaseHorario, 'cancelaciones' | 'ausencias'> & {clase: string};
 type CancelacionRow = {clase: string; fechaInicio: string; horaInicio: string; fecha: string; motivo: string};
@@ -85,7 +85,8 @@ async function listarClases(
         `SELECT ${clases.column('id')} AS id, ${clases.column('estado')} AS estado, ` +
         `${clases.column('materia')} AS materia, ` +
         `${clases.column('presencial')} AS presencial, ${clases.column('ubicacion')} AS ubicacion, ` +
-        `${clases.column('motivo_cancelacion')} AS "motivoCancelacion" FROM ${clases.table} ` +
+        `${clases.column('motivo_cancelacion')} AS "motivoCancelacion", ${clases.column('causa_cierre')} AS "causaCierre" ` +
+        `FROM ${clases.table} ` +
         `WHERE ${clases.column('docente')} = $1 AND ${clases.column('estado')} = $2 ` +
         // las solicitudes se muestran recién con el grupo armado
         (estado === 'pendiente' ? `AND ${grupoArmado} ` : '') +
@@ -245,14 +246,15 @@ async function resolverChoques(db: Pick<Pool, 'query'>, clase: string, alumnosDe
     ya bloqueó, no le queda ninguna fecha sin cancelar desde hoy en ninguno de sus horarios, se
     cancela entera con ese motivo. Devuelve si la canceló. */
 export async function cancelarSiNoQuedanFechas(
-    db: Pick<Pool, 'query'>, clase: string, motivo: string,
+    db: Pick<Pool, 'query'>, clase: string, motivo: string, causa: CausaCierre,
 ): Promise<boolean> {
     const {rows} = await db.query<ReglaClaseRow>(sqlReglasDeClases(`clase.${clases.column('id')} = $1`), [clase]);
     if (quedanFechasDesde(rows, hoy())) return false;
     const {rowCount} = await db.query(
-        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ${clases.column('motivo_cancelacion')} = $1 ` +
+        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ${clases.column('motivo_cancelacion')} = $1, ` +
+        `${clases.column('causa_cierre')} = $3 ` +
         `WHERE ${clases.column('id')} = $2 AND ${clases.column('estado')} = 'aceptada'`,
-        [motivo, clase],
+        [motivo, clase, causa],
     );
     return rowCount === 1;
 }
@@ -360,11 +362,13 @@ export function registerDocenteClassesApi(
                     ...guardada,
                     estado: decision,
                     motivo_cancelacion: null,
+                    causa_cierre: null,
                     ...(body['ubicacion'] === undefined ? {} : {ubicacion: body['ubicacion']}),
                 }, 'update');
                 await client.query(
                     `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('ubicacion')} = $2, ` +
-                    `${clases.column('motivo_cancelacion')} = NULL WHERE ${clases.column('id')} = $3`,
+                    `${clases.column('motivo_cancelacion')} = NULL, ${clases.column('causa_cierre')} = NULL ` +
+                    `WHERE ${clases.column('id')} = $3`,
                     [aceptada['estado'], aceptada['ubicacion'], clase],
                 );
                 // la primera que se acepta gana: sus alumnos salen de sus otras solicitudes en ese horario
@@ -375,7 +379,7 @@ export function registerDocenteClassesApi(
             } else {
                 const result = await client.query(
                     `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
-                    `${clases.column('motivo_cancelacion')} = $2 ` +
+                    `${clases.column('motivo_cancelacion')} = $2, ${clases.column('causa_cierre')} = 'docente' ` +
                     `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
                     `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado}`,
                     [decision, motivo, clase, docente],
@@ -444,7 +448,7 @@ export function registerDocenteClassesApi(
                 cancelada_por: docente,
             }, 'create');
             await insertPreparedRow(client, cancelacionEntity, cancelacion);
-            claseCancelada = await cancelarSiNoQuedanFechas(client, clase, motivo);
+            claseCancelada = await cancelarSiNoQuedanFechas(client, clase, motivo, 'docente');
             const aceptados = (await participantesActivos(client, clase)).filter(participante => participante.estado === 'aceptado');
             for (const participante of aceptados) {
                 await avisar(client, [participante.alumno], clase, participante.alumno, 'cancelacion_puntual',
@@ -484,7 +488,8 @@ export function registerDocenteClassesApi(
             const aceptados = (await participantesActivos(client, clase)).filter(participante => participante.estado === 'aceptado');
             await client.query(
                 `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ` +
-                `${clases.column('motivo_cancelacion')} = $1 WHERE ${clases.column('id')} = $2`,
+                `${clases.column('motivo_cancelacion')} = $1, ${clases.column('causa_cierre')} = 'docente' ` +
+                `WHERE ${clases.column('id')} = $2`,
                 [motivo, clase],
             );
             for (const participante of aceptados) {
