@@ -140,6 +140,10 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                     {text: 'rechazar', className: 'admin-notification-action reject'},
                 ]);
                 assert.equal(await evaluate("return document.querySelector('#notifications-dialog .admin-notification-more')?.textContent"), 'Más información');
+                await evaluate("document.querySelector('#notifications-dialog .admin-notification-more').click()");
+                await until(() => evaluate("return !document.querySelector('#notifications-dialog').open && document.querySelector('.sheet-heading h2')?.textContent === 'Solicitudes de materia'"));
+                await evaluate("document.querySelector('#notifications').click()");
+                await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('Astronomía de prueba')"));
                 await evaluate("document.querySelector('.admin-notification-action.accept').click()");
                 await until(async () => (await pool.query("SELECT materia FROM ssot.materias WHERE materia = 'Astronomía de prueba'")).rowCount === 1);
                 await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('Robótica de prueba') && !document.querySelector('#notifications-dialog').textContent.includes('Astronomía de prueba')"));
@@ -151,8 +155,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 });
                 await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('No tienes notificaciones')"));
                 assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
-                await evaluate("document.querySelector('#notifications-dialog .admin-notification-more').click()");
-                await until(() => evaluate("return !document.querySelector('#notifications-dialog').open && document.querySelector('.sheet-heading h2')?.textContent === 'Solicitudes de materia'"));
+                assert.equal(await evaluate("return document.querySelector('#notifications-dialog .admin-notification-more') === null"), true);
                 assert.equal(await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));
                     return row?.querySelector('.row-actions')?.lastElementChild.classList.contains('view-requesters') === true`), true);
                 await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));

@@ -72,20 +72,20 @@ export function notificacionesAdministrador(campanita: Campanita, abrirSolicitud
                 list.className = 'notification-list';
                 list.append(...solicitudes.map(renderizarSolicitud));
                 section.append(list);
+                const footer = element('div');
+                footer.className = 'admin-notification-footer';
+                const more = element('button', 'Más información');
+                more.type = 'button';
+                more.className = 'admin-notification-more';
+                more.onclick = () => {
+                    campanita.cerrar();
+                    void abrirSolicitudesMaterias();
+                };
+                footer.append(more);
+                section.append(footer);
             } else {
                 section.append(element('p', 'No tienes notificaciones'));
             }
-            const footer = element('div');
-            footer.className = 'admin-notification-footer';
-            const more = element('button', 'Más información');
-            more.type = 'button';
-            more.className = 'admin-notification-more';
-            more.onclick = () => {
-                campanita.cerrar();
-                void abrirSolicitudesMaterias();
-            };
-            footer.append(more);
-            section.append(footer);
             return [section];
         },
     };
