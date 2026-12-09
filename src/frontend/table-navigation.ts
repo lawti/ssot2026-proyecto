@@ -1,26 +1,35 @@
 import {element} from './dom.js';
 import {observeSheetLayout} from './sheet-layout.js';
 
-export function createTableNavigation(select: (name: string) => void) {
+export function createTableNavigation(select: (name: string) => void, notificationsButton: HTMLButtonElement) {
     const toggle = document.querySelector<HTMLButtonElement>('#open-tables')!;
     const panel = document.querySelector<HTMLDialogElement>('#tables-panel')!;
     const search = document.querySelector<HTMLInputElement>('#table-search')!;
     const list = document.querySelector<HTMLElement>('#table-list')!;
     const workspace = document.querySelector<HTMLElement>('#workspace')!;
     const title = document.querySelector<HTMLElement>('#tables-title')!;
+    const header = panel.querySelector<HTMLElement>('.dialog-header')!;
     const close = document.querySelector<HTMLButtonElement>('#close-tables')!;
-    const {schedule: layout, setHidden} = observeSheetLayout(panel, toggle);
-    const fijo = () => workspace.classList.contains('docked');
-    // fijo al costado: se esconde; escondido: vuelve (fijo si entra, si no encima de la planilla)
+    const notificationsParent = notificationsButton.parentElement!;
+    const notificationsNextSibling = notificationsButton.nextSibling;
+    let fixedNavigation = false;
+    const {schedule: layout, setHidden} = observeSheetLayout(panel, toggle, () => fixedNavigation);
     toggle.onclick = () => {
-        if (fijo()) return setHidden(true);
+        if (fixedNavigation) return;
+        if (workspace.classList.contains('docked')) return setHidden(true);
         setHidden(false);
-        if (fijo()) return;
+        if (workspace.classList.contains('docked')) return;
         panel.showModal();
         toggle.setAttribute('aria-expanded', 'true');
     };
-    close.onclick = () => { if (fijo()) setHidden(true); else panel.close(); };
-    panel.addEventListener('close', () => { if (!fijo()) toggle.setAttribute('aria-expanded', 'false'); });
+    close.onclick = () => {
+        if (fixedNavigation) return;
+        if (workspace.classList.contains('docked')) setHidden(true);
+        else panel.close();
+    };
+    panel.addEventListener('close', () => {
+        if (!workspace.classList.contains('docked')) toggle.setAttribute('aria-expanded', 'false');
+    });
     search.oninput = () => {
         const filter = search.value.trim().toLocaleLowerCase();
         for (const item of list.children) {
@@ -40,8 +49,12 @@ export function createTableNavigation(select: (name: string) => void) {
     return {
         // las planillas del admin
         catalog(entries: readonly {name: string; label: string}[]) {
-            toggle.hidden = entries.length === 0;
+            fixedNavigation = true;
+            toggle.hidden = true;
+            notificationsButton.hidden = entries.length === 0;
+            header.insertBefore(notificationsButton, close);
             panel.hidden = entries.length === 0;
+            close.hidden = true;
             toggle.setAttribute('aria-label', 'Abrir planillas');
             toggle.title = 'Abrir planillas';
             toggle.textContent = '☰';
@@ -57,8 +70,11 @@ export function createTableNavigation(select: (name: string) => void) {
         },
         // las pantallas de un rol (alumno, docente), con el título de su menú
         sections(titulo: string, entries: readonly {name: string; label: string}[], select: (name: string) => void) {
+            fixedNavigation = false;
+            notificationsParent.insertBefore(notificationsButton, notificationsNextSibling);
             toggle.hidden = entries.length === 0;
             panel.hidden = entries.length === 0;
+            close.hidden = false;
             toggle.setAttribute('aria-label', `Abrir ${titulo.toLocaleLowerCase()}`);
             toggle.title = `Abrir ${titulo.toLocaleLowerCase()}`;
             toggle.textContent = 'Menú';

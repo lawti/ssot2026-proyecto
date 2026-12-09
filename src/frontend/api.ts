@@ -1,6 +1,6 @@
 import type {AlumnoClasesResponse, AusenciaRequest, CausaCierre, EstadoClase, AusenciaResponse, AvisosClaseResponse, AvisosClaseVistosRequest} from '../backend/browser-contract.js';
 import type {AlumnosBusquedaResponse, AmistadesDisponiblesResponse, AmistadesResponse, AvisosAmistadResponse, AvisosVistosRequest, InvitacionesClaseResponse, RespuestaAmistad, RespuestaAmistadRequest, RespuestaInvitacionClase, RespuestaInvitacionClaseRequest, SolicitudAmistadRequest} from '../backend/browser-contract.js';
-import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PerfilRequest, PerfilResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse} from '../backend/browser-contract.js';
+import type {ApiError, AuthenticatedUser, ConfiguracionBusquedaHorario, DeleteDependencyCheck, DocenteClase, DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DocentesBusquedaResponse, DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, EntityCreate, EntityKey, EntityName, EntityNamesResponse, EntityResponse, EntityUpdate, LoginResponse, PerfilRequest, PerfilResponse, PeriodicidadClase, RecoveryCodesResponse, RegistroCampos, RegistroMaterias, RegistroRequest, RegistroResponse, ReservaClaseRequest, ReservaClaseResponse, SolicitudSolicitantesResponse} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
@@ -216,6 +216,23 @@ export async function solicitarMateriasDocente(
     })).json();
     if (!esDocenteSolicitudesPendientesResponse(response)) {
         throw new Error('El servidor devolvió una confirmación de solicitud inválida.');
+    }
+    return response;
+}
+function esSolicitudSolicitantesResponse(value: unknown): value is SolicitudSolicitantesResponse {
+    return typeof value === 'object' && value !== null && 'solicitantes' in value &&
+        Array.isArray(value.solicitantes) && value.solicitantes.every(solicitante =>
+            typeof solicitante === 'object' && solicitante !== null &&
+            'nombre' in solicitante && typeof solicitante.nombre === 'string' &&
+            'apellido' in solicitante && typeof solicitante.apellido === 'string' &&
+            'usuario' in solicitante && typeof solicitante.usuario === 'string');
+}
+export async function obtenerSolicitantesSolicitud(id: string): Promise<SolicitudSolicitantesResponse> {
+    const response: unknown = await (await request(
+        `/api/admin/solicitudes/${encodeURIComponent(id)}/solicitantes`,
+    )).json();
+    if (!esSolicitudSolicitantesResponse(response)) {
+        throw new Error('El servidor devolvió una lista de docentes solicitantes inválida.');
     }
     return response;
 }

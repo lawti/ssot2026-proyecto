@@ -1,6 +1,5 @@
-/* Las solicitudes de materias nuevas del docente (/api/docentes/solicitudes): pedir una materia
-   que no está en el catálogo o sumarse a una ya pedida, retirarse, y confirmar o rechazar las que
-   el administrador aprobó. Las solicitudes y sus solicitantes no se borran: quedan como historial. */
+/* Las solicitudes de materias: los docentes pueden pedirlas, sumarse y retirarse; el administrador
+   puede consultar quiénes siguen adheridos. Las solicitudes y sus solicitantes quedan como historial. */
 
 import express, {type Express} from 'express';
 import type {Pool} from 'pg';
@@ -13,7 +12,7 @@ import {textoBuscable} from './entity-query.js';
 import {leerBusqueda} from './busqueda-nombre.js';
 import {leerTexto} from './perfil-docente.js';
 import {maximoMaterias} from './materias.js';
-import type {DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse} from './browser-contract.js';
+import type {DocenteSolicitudesDisponiblesResponse, DocenteSolicitudesPendientesResponse, SolicitudSolicitantesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
 import {myContext, myEntities} from './system.js';
 
@@ -22,6 +21,7 @@ const dictados = entitySql('dictados');
 const catalogoMaterias = entitySql('materias');
 const solicitudes = entitySql('solicitudes');
 const solicitantes = entitySql('solicitantes');
+const usuarios = entitySql('usuarios');
 const solicitudEntity = completeEntity(myContext, myEntities.solicitudes);
 const solicitanteEntity = completeEntity(myContext, myEntities.solicitantes);
 const dictadoEntity = completeEntity(myContext, myEntities.dictados);
@@ -45,6 +45,30 @@ export function registerSolicitudesMateriasApi(
     auth: Authentication,
     publish: (name: EntityName) => void = () => {},
 ): void {
+    const adminRouter = express.Router();
+    adminRouter.use(auth.requireUser, auth.requireRol('administrador'));
+    adminRouter.get('/:id/solicitantes', async (req, res) => {
+        const id = req.params['id'];
+        if (!id || id.trim() !== id || id.length > 100) {
+            throw new ApiFailure(400, 'La solicitud indicada no es válida.');
+        }
+        const {rows} = await pool.query<{nombre: string; apellido: string; usuario: string}>(
+            `SELECT usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido, ` +
+            `usuario.${usuarios.column('usuario')} AS usuario ` +
+            `FROM ${solicitantes.table} AS solicitante ` +
+            `JOIN ${docentes.table} AS docente ON ${solicitantes.joinFk('docente', 'solicitante', 'docente')} ` +
+            `JOIN ${usuarios.table} AS usuario ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
+            `WHERE solicitante.${solicitantes.column('solicitud')} = $1 ` +
+            `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+            `ORDER BY usuario.${usuarios.column('apellido')} COLLATE "C", usuario.${usuarios.column('nombre')} COLLATE "C", ` +
+            `usuario.${usuarios.column('usuario')} COLLATE "C"`,
+            [id],
+        );
+        res.json({solicitantes: rows} satisfies SolicitudSolicitantesResponse);
+    });
+    adminRouter.use(apiErrorHandler);
+    app.use('/api/admin/solicitudes', adminRouter);
+
     const router = express.Router();
     router.use(auth.requireUser, auth.requireRol('docente'));
     router.use(express.json({limit: '8kb'}));

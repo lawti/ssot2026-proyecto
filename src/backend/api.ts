@@ -225,7 +225,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                 if (typeof body['version'] !== 'string' || !/^\d+$/.test(body['version'])) throw new ApiFailure(400, 'Falta la versión del registro.');
                 const key = keyValues(body['key']);
                 const rowInput = readObject(body['row'], [], Object.values(writable).map(field => field.inputName));
-                if (entity.name === 'solicitudes' && rowInput['estado'] === 'aceptada') {
+                if (entity.name === 'solicitudes' && (rowInput['estado'] === 'aceptada' || rowInput['estado'] === 'rechazada')) {
                     const client = await pool.connect();
                     let transactionStarted = false;
                     let addedToCatalog = false;
@@ -241,8 +241,9 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                         if (actual.version !== body['version']) {
                             throw new ApiFailure(409, 'Otra persona cambió o eliminó este registro. Tu borrador se conservó; revisá los datos actuales antes de volver a guardar.');
                         }
-                        const aprobacionNueva = actual.estado !== 'aceptada';
-                        if (aprobacionNueva) {
+                        const cierreNuevo = actual.estado !== rowInput['estado'];
+                        const aprobacionNueva = rowInput['estado'] === 'aceptada' && cierreNuevo;
+                        if (cierreNuevo) {
                             const {rows: currentTime} = await client.query<{fecha_cierre: string}>(
                                 `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS fecha_cierre`,
                             );

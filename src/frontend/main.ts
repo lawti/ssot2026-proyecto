@@ -21,6 +21,8 @@ import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitac
 import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
 import {crearMisDatos} from './mis-datos.js';
 import {iniciarMensajesTemporales} from './mensajes-temporales.js';
+import {notificacionesAdministrador} from './notificaciones-admin.js';
+import {mostrarSolicitantesSolicitud} from './solicitantes-solicitud.js';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -77,7 +79,7 @@ const navigation = createTableNavigation(name => {
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
-});
+}, notificationsButton);
 
 async function run(work: () => Promise<void>): Promise<void> {
     workspace.disabled = true;
@@ -546,6 +548,16 @@ async function show(name: EntityName): Promise<void> {
                 const current = entityPage(await load(name, query), query).rows[0];
                 reviewRow(entity, original.row, editor.read(), current);
             })));
+            if (entity.name === 'solicitudes') {
+                const id = row['id'];
+                const materia = row['materia'];
+                if (typeof id !== 'string' || typeof materia !== 'string') {
+                    throw new Error('El servidor devolvió una solicitud de materia inválida.');
+                }
+                const viewRequesters = actionButton('Ver solicitantes', 'review',
+                    () => { void mostrarSolicitantesSolicitud(id, materia); }, 'view-requesters');
+                actions.append(viewRequesters);
+            }
         });
         for (const row of table.rows) {
             const pinned = [...row.cells].find(cell => cell.dataset['column'] === pinnedColumn);
@@ -635,8 +647,14 @@ initializeAuthentication(user => {
         if (!isAuthenticated()) return;
         labels = Object.fromEntries(catalog.map(entity => [entity.name, entity.label]));
         navigation.catalog(catalog);
+        campanita.usar(notificacionesAdministrador(campanita, () => run(() => selectTab('solicitudes'))));
         if (catalog[0]) await selectTab(catalog[0].name);
         else content.textContent = 'No hay planillas disponibles.';
-        stopWatching = watchEntities(name => { cache.invalidate(name); invalidateView(name); });
+        stopWatching = watchEntities(name => {
+            cache.invalidate(name);
+            invalidateView(name);
+            if ((name === null || name === 'solicitudes') && !notificationsButton.hidden) actualizarNotificaciones();
+        });
+        actualizarNotificaciones();
     });
 });

@@ -28,6 +28,7 @@
     --warning-soft: #fff4ce;
     --class-pending: #fcf593;
     --class-confirmed: #f7a619;
+    --class-confirmed-light: #ffd88c;
     --error: #d83b01;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
@@ -63,6 +64,7 @@
         --warning-soft: #4a3b13;
         --class-pending: #fcf593;
         --class-confirmed: #f7630c;
+        --class-confirmed-light: #ff9a4f;
         --error: #f7894a;
 }
 * { box-sizing: border-box; }
@@ -272,6 +274,7 @@ td input[type=checkbox] { width: auto; height: auto; }
 .icon-action svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .action-label { display: none; }
 .save-action .action-label { display: inline; }
+.view-requesters .action-label { display: inline; }
 .row-actions { white-space: nowrap; }
 
 #status:empty { display: none; }
@@ -309,6 +312,15 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .notification-name { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
 .notification-actions { display: flex; flex: none; gap: 4px; }
 .notification-action { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 6px; font-size: 1.2rem; }
+.admin-notification-actions { display: flex; flex: none; gap: 6px; }
+.admin-notification-action { min-height: 40px; padding: 6px 12px; }
+.admin-notification-action.accept { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
+.admin-notification-action.accept:hover { background: var(--accent); color: var(--on-accent); }
+.admin-notification-action.reject { color: var(--danger-text); background: var(--danger-soft); border-color: var(--danger-soft-border); }
+.admin-notification-action.reject:hover { background: var(--danger); color: var(--on-accent); }
+.admin-notification-footer { display: flex; justify-content: flex-end; margin-top: 16px; }
+.admin-notification-more { background: var(--class-confirmed-light); color: var(--text); border-color: var(--class-confirmed-light); }
+.admin-notification-more:hover { background: var(--class-confirmed); color: var(--on-accent); border-color: var(--class-confirmed); }
 .notification-action.accept:hover, .notification-action.accept:focus-visible { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
 .notification-action.reject:hover, .notification-action.reject:focus-visible { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-soft-border); }
 .notification-action.block { color: var(--danger); border-color: var(--danger-soft-border); }
@@ -317,6 +329,13 @@ thead .row-actions, thead .selection-col { z-index: 3; background: var(--surface
 .notification-dialog { width: min(600px, calc(100% - 32px)); }
 .notification-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .notification-item > span { text-align: left; }
+.solicitantes-dialog { width: min(480px, calc(100% - 32px)); }
+.solicitantes-dialog .dialog-header h2 { margin: 0; }
+.solicitantes-materia { font-style: italic; font-weight: 400; }
+.solicitantes-list { max-height: min(55vh, 480px); overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.solicitantes-list > li { padding: 10px 0; }
+.solicitantes-list > li + li { border-top: 1px solid var(--divider); }
+.solicitantes-dialog [role=status]:empty { display: none; }
 .user-badge { display: none; }
 
 #workspace { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }

@@ -88,6 +88,8 @@ export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
 export type DocenteSolicitudPendiente = {id: string; materia: string; aprobada: boolean};
 export type DocenteSolicitudesPendientesResponse = {solicitudes: DocenteSolicitudPendiente[]};
+export type SolicitudDocenteSolicitante = {nombre: string; apellido: string; usuario: string};
+export type SolicitudSolicitantesResponse = {solicitantes: SolicitudDocenteSolicitante[]};
 export type DocenteDatosPersonalesResponse = {
     nombre: string;
     apellido: string;
