@@ -10,7 +10,7 @@ import type {AuthenticatedUser, LoginResponse, RecoveryCodesResponse, StoredRow}
 
 const users = entitySql(authenticationEntity);
 const column = users.column;
-const session = users.select('id', 'usuario', 'rol', 'version_sesion');
+const session = users.select('id', 'usuario', 'rol', 'version_sesion', 'eliminada');
 const credentials = users.select(...session.fields, 'contrasena_hash');
 const passwordHash = users.select('contrasena_hash');
 type UserSession = Pick<StoredRow<typeof authenticationEntity>, typeof session.fields[number]>;
@@ -48,7 +48,7 @@ export function createAuthentication(pool: Pick<Pool, 'query'>, secret = process
         }
         const {rows} = await session.query(pool, `WHERE ${column('id')} = $1`, [identity.id]);
         const user = rows[0];
-        if (!user || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.');
+        if (!user || user.eliminada || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.');
         res.locals['user'] = publicUser(user);
         res.locals['rol'] = user.rol;
         res.setHeader('Cache-Control', 'no-store');
@@ -100,7 +100,7 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
         const {rows} = await credentials.query(pool, `WHERE ${column('usuario')} = $1`, [usuario]);
         const user = rows[0];
         const verified = await verifyPassword(password, user?.contrasena_hash);
-        if (!verified || !user) throw new ApiFailure(401, invalidCredentials);
+        if (!verified || !user || user.eliminada) throw new ApiFailure(401, invalidCredentials);
         res.json(await auth.issueToken(user));
     });
     router.post('/recover', limit, async (req, res) => {
@@ -113,7 +113,7 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
         const recovery = createRecoveryCodes();
         // One atomic update consumes the previous set and revokes every existing JWT.
         const result = await pool.query(`UPDATE ${users.table} SET ${column('contrasena_hash')} = $1, ${column('recuperacion_hashes')} = $2, ${column('version_sesion')} = $3
-            WHERE ${column('usuario')} = $4 AND ${column('recuperacion_hashes')}::jsonb ? $5 RETURNING ${column('id')}`,
+            WHERE ${column('usuario')} = $4 AND ${column('recuperacion_hashes')}::jsonb ? $5 AND ${column('eliminada')} IS NOT TRUE RETURNING ${column('id')}`,
         [password, recovery.hashes, randomUUID(), usuario, hashRecoveryCode(body['codigo'])]);
         if (!result.rowCount) throw new ApiFailure(401, 'Usuario o código de recuperación incorrectos.');
         res.json({codes: recovery.codes} satisfies RecoveryCodesResponse);

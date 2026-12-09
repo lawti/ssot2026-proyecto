@@ -31,9 +31,10 @@ const respuestas = appTypeDefs.estadoAmistad.values.filter((estado): estado is R
 const aceptada: RespuestaAmistad = 'aceptada';
 const bloqueada: RespuestaAmistad = 'bloqueada';
 
-// los alumnos (alias alumno) con su usuario (alias usuario), por la fk del SSOT
+// los alumnos (alias alumno) con su usuario activo (alias usuario), por la fk del SSOT
 const alumnoConUsuario = `${alumnos.table} AS alumno JOIN ${usuarios.table} AS usuario ` +
-    `ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')}`;
+    `ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
+    `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE`;
 const datosDelUsuario = `usuario.${usuarios.column('usuario')} AS usuario, ` +
     `usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido`;
 // la condición sobre el par (alias amistad) guardado en orden: $1 y $2 son parDeAmistad

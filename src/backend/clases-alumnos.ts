@@ -86,6 +86,7 @@ async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<Al
             `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
             `AND participante.${participantes.column('alumno')} <> $2 ` +
             `AND participante.${participantes.column('estado')} = ANY($3::text[]) ` +
+            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
             `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids, alumno, estadosActivos],
         ),

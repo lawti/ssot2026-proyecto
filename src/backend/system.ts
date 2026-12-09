@@ -85,6 +85,8 @@ const usuario = defineRecord(myTypes, {
         onCreate: 'empty-array' as const, onPasswordChange: 'empty-array' as const},
     version_sesion: {type: 'text', nullable: false, readable: false as const, writable: false as const,
         onCreate: 'uuid' as const, onUpdate: 'uuid' as const},
+    eliminada: {type: 'boolean', label: 'Cuenta eliminada', nullable: true as const, readable: false as const, visible: false as const,
+        writable: false as const},
 });
 
 // catálogo descriptivo, administrado por el admin: sirve para categorizar y buscar docentes

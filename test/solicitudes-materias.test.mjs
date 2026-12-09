@@ -89,6 +89,7 @@ test('only admins can list active teachers attached to a subject request', async
     const query = calls.at(-1);
     assert.deepEqual(query.values, ['solicitud-1']);
     assert.match(query.sql, /solicitante\."estado" = 'activo'/);
+    assert.match(query.sql, /usuario\."eliminada" IS NOT TRUE/);
     assert.match(query.sql, /JOIN "ssot"\."docentes" AS docente/);
     assert.match(query.sql, /JOIN "ssot"\."usuarios" AS usuario/);
 });

@@ -1,4 +1,4 @@
-import {ApiRequestError, changePassword, clearSession, generateRecoveryCodes, isAuthenticated, login, logout, recover, register, registroCampos, restoreSession} from './api.js';
+import {ApiRequestError, changePassword, clearSession, eliminarCuenta, generateRecoveryCodes, isAuthenticated, login, logout, recover, register, registroCampos, restoreSession} from './api.js';
 import type {AuthenticatedUser, RegistroCampos} from '../backend/browser-contract.js';
 import {confirmAction} from './confirm.js';
 import {createRegistroForm, type RegistroForm} from './registro-form.js';
@@ -19,6 +19,13 @@ export function initializeAuthentication(onSession: (user: AuthenticatedUser | u
     const accountManagement = document.querySelector<HTMLElement>('#account-management');
     const accountTitle = document.querySelector<HTMLElement>('#account-dialog-title');
     const closeAccountDialog = document.querySelector<HTMLButtonElement>('#close-account-dialog');
+    const deleteAccountDialog = document.querySelector<HTMLDialogElement>('#delete-account-dialog')!;
+    const deleteAccountForm = document.querySelector<HTMLFormElement>('#delete-account-form')!;
+    const deleteAccountConfirmation = document.querySelector<HTMLInputElement>('#delete-account-confirmation')!;
+    const deleteAccountPassword = document.querySelector<HTMLInputElement>('#delete-account-password')!;
+    const deleteAccountButton = document.querySelector<HTMLButtonElement>('#confirm-delete-account')!;
+    const deleteAccountStatus = document.querySelector<HTMLElement>('#delete-account-status')!;
+    const requiredDeletionConfirmation = 'Deseo eliminar mi cuenta y entiendo que esta acción es irreversible';
 
     const registroForm = document.querySelector<HTMLFormElement>('#registro-form')!;
     let campos: RegistroCampos | undefined;
@@ -192,6 +199,40 @@ export function initializeAuthentication(onSession: (user: AuthenticatedUser | u
     };
 
     document.querySelector<HTMLButtonElement>('#close-account')!.onclick = () => account.close();
+
+    document.querySelector<HTMLButtonElement>('#open-delete-account')!.onclick = () => {
+        deleteAccountForm.reset();
+        deleteAccountButton.disabled = true;
+        deleteAccountStatus.textContent = '';
+        deleteAccountDialog.showModal();
+        deleteAccountConfirmation.focus();
+    };
+    document.querySelector<HTMLButtonElement>('#cancel-delete-account')!.onclick = () => deleteAccountDialog.close();
+    deleteAccountDialog.addEventListener('close', () => {
+        deleteAccountForm.reset();
+        deleteAccountButton.disabled = true;
+        deleteAccountStatus.textContent = '';
+    });
+    deleteAccountConfirmation.addEventListener('input', () => {
+        deleteAccountButton.disabled = deleteAccountConfirmation.value !== requiredDeletionConfirmation;
+    });
+    deleteAccountForm.onsubmit = event => {
+        event.preventDefault();
+        if (deleteAccountConfirmation.value !== requiredDeletionConfirmation) return;
+        const confirmation = deleteAccountConfirmation.value;
+        const currentPassword = deleteAccountPassword.value;
+        deleteAccountButton.disabled = true;
+        deleteAccountStatus.textContent = '';
+        void eliminarCuenta(confirmation, currentPassword).then(() => {
+            deleteAccountDialog.close();
+            account.close();
+            signedOut();
+        }).catch(failure => {
+            deleteAccountPassword.value = '';
+            deleteAccountStatus.textContent = failure instanceof Error ? failure.message : 'No se pudo eliminar la cuenta.';
+            deleteAccountButton.disabled = deleteAccountConfirmation.value !== requiredDeletionConfirmation;
+        });
+    };
 
     accountForm.onsubmit = event => {
         event.preventDefault();

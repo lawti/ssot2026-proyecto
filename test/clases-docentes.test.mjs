@@ -35,8 +35,10 @@ test('teacher class listing joins active participants, recurring schedules, canc
             return {rows: []};
         }
         if (sql.includes('FROM "ssot"."ausencias"')) {
-            // solo las de hoy en adelante, con el nombre del alumno
+            // solo las de hoy en adelante, de participantes aceptados y con usuario activo
             assert.match(sql, /ausencia\."fecha" >= \$2/);
+            assert.match(sql, /participante\."estado" = 'aceptado'/);
+            assert.match(sql, /usuario\."eliminada" IS NOT TRUE/);
             assert.deepEqual(values[0], ['c1']);
             return {rows: [
                 {clase: 'c1', fechaInicio: '2026-03-02', horaInicio: '18:00:00', fecha: '2026-03-30', alumno: 'a1', nombre: 'Ana', apellido: 'Pérez', motivo: 'Viaje'},

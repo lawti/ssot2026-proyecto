@@ -132,6 +132,9 @@ button.danger { color: var(--danger-text); border-color: transparent; background
 button.danger:hover { background: var(--danger-soft); border-color: var(--danger-soft-border); }
 button.danger.primary { background: var(--danger); color: var(--on-accent); border-color: var(--danger-border); }
 button.danger.primary:hover { background: var(--danger-hover); }
+button.danger.primary:disabled { background: #8a8886; border-color: #8a8886; color: white; }
+.account-delete-action { margin-top: 16px; }
+.delete-account-actions { justify-content: flex-end; }
 .table-scroll { --field-width: 130px; overflow: auto; flex: 1; min-height: 0; min-width: 0; border: 1px solid var(--border); background: var(--surface); isolation: isolate; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: .85rem; }
 th, td { padding: 4px 8px; border: 0; border-right: 1px solid var(--grid-line); border-bottom: 1px solid var(--grid-line); height: 44px; }

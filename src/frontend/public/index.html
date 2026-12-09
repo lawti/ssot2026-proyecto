@@ -133,7 +133,31 @@
                     <button id="close-account" type="button">Cancelar</button>
                 </div>
             </form>
+            <div class="actions account-delete-action">
+                <button id="open-delete-account" type="button" class="danger primary">Eliminar cuenta</button>
+            </div>
         </section>
+    </dialog>
+
+    <dialog id="delete-account-dialog" aria-labelledby="delete-account-title">
+        <h2 id="delete-account-title">¿Esta seguro que desea eliminar la cuenta?</h2>
+        <p>Esta acción no es reversible. Se eliminara su cuenta y todos sus datos personales asociados de forma definitiva</p>
+        <p>Para confirmar la eliminación escriba el siguiente texto: 'Deseo eliminar mi cuenta y entiendo que esta acción es irreversible'</p>
+        <form id="delete-account-form">
+            <div class="field">
+                <label for="delete-account-confirmation">Frase de confirmación</label>
+                <input id="delete-account-confirmation" name="confirmacion" type="text" autocomplete="off" required>
+            </div>
+            <div class="field">
+                <label for="delete-account-password">Contraseña actual</label>
+                <input id="delete-account-password" name="contrasena" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
+            </div>
+            <p id="delete-account-status" role="alert"></p>
+            <div class="actions delete-account-actions">
+                <button id="cancel-delete-account" type="button">Cancelar</button>
+                <button id="confirm-delete-account" type="submit" class="danger primary" disabled>Eliminar cuenta</button>
+            </div>
+        </form>
     </dialog>
 
     <dialog id="recovery-codes" aria-labelledby="codes-title">
