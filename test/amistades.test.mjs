@@ -56,6 +56,7 @@ test('the student search excludes oneself and blocked pairs and tells the friend
     const [{sql, values}] = calls;
     assert.deepEqual(values, ['a', 'm-id', 'bloqueada', 3]);
     assert.match(sql, /alumno\."id" <> \$2 AND amistad\."estado" IS DISTINCT FROM \$3/);
+    assert.match(sql, /AND usuario\."eliminada" IS NOT TRUE/);
     assert.match(sql, /ORDER BY usuario\."apellido", usuario\."nombre", usuario\."id" LIMIT \$4$/);
 
     // sin texto no se consulta; con más sugerencias de las permitidas, tampoco

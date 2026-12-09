@@ -96,6 +96,7 @@ export function registerSolicitudesMateriasApi(
             `JOIN ${usuarios.table} AS usuario ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
             `WHERE solicitante.${solicitantes.column('solicitud')} = $1 ` +
             `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
             `ORDER BY usuario.${usuarios.column('apellido')} COLLATE "C", usuario.${usuarios.column('nombre')} COLLATE "C", ` +
             `usuario.${usuarios.column('usuario')} COLLATE "C"`,
             [id],

@@ -106,6 +106,7 @@ async function listarClases(
             `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
             `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
             `AND participante.${participantes.column('estado')} IN ('aceptado', 'pendiente') ` +
+            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
             `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids],
         ),
@@ -139,6 +140,8 @@ async function listarClases(
             `JOIN ${alumnos.table} AS alumno ON ${participantes.joinFk('alumno', 'participante', 'alumno')} ` +
             `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
             `WHERE ausencia.${ausencias.column('clase')} = ANY($1::text[]) AND ausencia.${ausencias.column('fecha')} >= $2 ` +
+            `AND participante.${participantes.column('estado')} = 'aceptado' ` +
+            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
             `ORDER BY ausencia.${ausencias.column('fecha')}, usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids, hoy().toString()],
         ),
