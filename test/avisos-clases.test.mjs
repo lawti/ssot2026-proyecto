@@ -52,13 +52,15 @@ const avisoBase = {
     hasta: null,
 };
 
-test('class notices select the class cancellation reason only for cancellation notices', async t => {
+test('class notices select the cancellation reason for full and punctual cancellations', async t => {
     const {calls, request} = await start(t, () => ({rows: [avisoBase], rowCount: 1}));
     const response = await request();
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {avisos: [avisoBase]});
     const [{sql, values}] = calls;
-    assert.match(sql, /CASE WHEN aviso\."motivo" = 'cancelacion' THEN clase\."motivo_cancelacion" END AS "motivoCancelacion"/);
+    assert.match(sql, /WHEN aviso\."motivo" = 'cancelacion' THEN clase\."motivo_cancelacion"/);
+    assert.match(sql, /WHEN aviso\."motivo" = 'cancelacion_puntual' THEN \(SELECT cancelacion\."motivo" FROM "ssot"\."cancelaciones"/);
+    assert.match(sql, /AS "motivoCancelacion"/);
     assert.deepEqual(values, ['alumno-1', 200]);
 });
 
@@ -66,6 +68,17 @@ test('cancellation notice text includes the cancellation reason when present', (
     assert.equal(
         textoAvisoClase(avisoBase, false),
         'Pía Ríos canceló la clase de Álgebra con Pía Ríos.\nMotivo: Viaje imprevisto',
+    );
+    assert.equal(
+        textoAvisoClase({
+            ...avisoBase,
+            motivo: 'cancelacion_puntual',
+            estadoClase: 'aceptada',
+            motivoCancelacion: 'Feriado nacional',
+            desde: '2026-12-16',
+            hasta: '2026-12-16',
+        }, false),
+        'Se canceló una fecha de la clase de Álgebra con Pía Ríos el miércoles, 16 de diciembre de 2026.\nMotivo: Feriado nacional',
     );
     assert.equal(
         textoAvisoClase({...avisoBase, motivoCancelacion: null}, false),
@@ -89,6 +102,20 @@ test('cancellation notice renders the reason on a new line with bold label and i
             {tagName: 'STRONG', textContent: 'Motivo'},
             ': ',
             {tagName: 'EM', textContent: 'Viaje imprevisto'},
+        ]);
+        assert.deepEqual(contenidoAvisoClase({
+            ...avisoBase,
+            motivo: 'cancelacion_puntual',
+            estadoClase: 'aceptada',
+            motivoCancelacion: 'Feriado nacional',
+            desde: '2026-12-16',
+            hasta: '2026-12-16',
+        }, false), [
+            'Se canceló una fecha de la clase de Álgebra con Pía Ríos el miércoles, 16 de diciembre de 2026.',
+            {tagName: 'BR', textContent: ''},
+            {tagName: 'STRONG', textContent: 'Motivo'},
+            ': ',
+            {tagName: 'EM', textContent: 'Feriado nacional'},
         ]);
         assert.deepEqual(contenidoAvisoClase({...avisoBase, motivoCancelacion: null}, false), [
             'Pía Ríos canceló la clase de Álgebra con Pía Ríos.',

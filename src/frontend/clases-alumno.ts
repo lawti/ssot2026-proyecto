@@ -384,7 +384,7 @@ function textoPrincipalAvisoClase(aviso: AvisoClase, esDocente: boolean): string
 }
 
 function motivoCancelacionAviso(aviso: AvisoClase): string | null {
-    if (aviso.motivo !== 'cancelacion') return null;
+    if (aviso.motivo !== 'cancelacion' && aviso.motivo !== 'cancelacion_puntual') return null;
     const motivo = aviso.motivoCancelacion?.trim();
     return motivo || null;
 }
