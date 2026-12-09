@@ -15,6 +15,7 @@ const alumnos = entitySql('alumnos');
 const docentes = entitySql('docentes');
 const dictados = entitySql('dictados');
 const clases = entitySql('clases');
+const cancelaciones = entitySql('cancelaciones');
 const avisos = entitySql('avisos');
 
 // los ids de los avisos ya mostrados: sin repetir y hasta browsing.clientRows
@@ -34,10 +35,20 @@ export function registerAvisosClasesApi(app: Express, pool: Pick<Pool, 'query'>,
     router.use(express.json({limit: '8kb'}));
 
     router.get('/', async (_req, res) => {
-        const columna = (campo: 'id' | 'usuario' | 'alumno' | 'motivo' | 'desde' | 'hasta' | 'creado' | 'visto') => `aviso.${avisos.column(campo)}`;
+        const columna = (campo: 'id' | 'usuario' | 'clase' | 'alumno' | 'motivo' | 'desde' | 'hasta' | 'creado' | 'visto') =>
+            `aviso.${avisos.column(campo)}`;
         const {rows} = await pool.query<AvisoClase>(
             `SELECT ${columna('id')} AS id, ${columna('motivo')} AS motivo, clase.${clases.column('id')} AS clase, ` +
             `clase.${clases.column('materia')} AS materia, clase.${clases.column('estado')} AS "estadoClase", ` +
+            `CASE ` +
+            `WHEN ${columna('motivo')} = 'cancelacion' THEN clase.${clases.column('motivo_cancelacion')} ` +
+            `WHEN ${columna('motivo')} = 'cancelacion_puntual' THEN (` +
+            `SELECT cancelacion.${cancelaciones.column('motivo')} FROM ${cancelaciones.table} AS cancelacion ` +
+            `WHERE cancelacion.${cancelaciones.column('clase')} = ${columna('clase')} ` +
+            `AND cancelacion.${cancelaciones.column('fecha')} = ${columna('desde')} ` +
+            `ORDER BY cancelacion.${cancelaciones.column('creada')} DESC, ` +
+            `cancelacion.${cancelaciones.column('hora_inicio')} DESC LIMIT 1) ` +
+            `END AS "motivoCancelacion", ` +
             `profe.${usuarios.column('nombre')} AS "docenteNombre", profe.${usuarios.column('apellido')} AS "docenteApellido", ` +
             `quien.${usuarios.column('usuario')} AS "alumnoUsuario", quien.${usuarios.column('nombre')} AS "alumnoNombre", ` +
             `quien.${usuarios.column('apellido')} AS "alumnoApellido", ${columna('alumno')} = ${columna('usuario')} AS "paraMi", ` +
