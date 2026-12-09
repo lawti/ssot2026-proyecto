@@ -16,6 +16,7 @@ import {registerSolicitudesMateriasApi} from './solicitudes-materias.js';
 import {registerDocenteClassesApi} from './clases-docentes.js';
 import {registerAlumnoClassesApi} from './clases-alumnos.js';
 import {registerAvisosClasesApi} from './avisos-clases.js';
+import {registerAccountDeletionApi} from './account-deletion.js';
 
 const pool = new Pool(databaseConfig);
 const app = express();
@@ -23,6 +24,7 @@ app.use(express.json());
 const auth = createAuthentication(pool);
 const publish = registerEntityEvents(app, auth);
 registerAuthApi(app, pool, auth);
+registerAccountDeletionApi(app, pool, auth, publish);
 registerRegistroApi(app, pool, auth);
 registerAmistadesApi(app, pool, auth);
 registerAlumnoClassesApi(app, pool, auth, publish);

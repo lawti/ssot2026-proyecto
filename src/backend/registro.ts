@@ -110,7 +110,7 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
         } finally {
             client.release();
         }
-        const sesion = usuario as Pick<StoredRow<typeof authenticationEntity>, 'id' | 'usuario' | 'rol' | 'version_sesion'>;
+        const sesion = usuario as Pick<StoredRow<typeof authenticationEntity>, 'id' | 'usuario' | 'rol' | 'version_sesion' | 'eliminada'>;
         res.status(201).json({...await auth.issueToken(sesion), codes: recovery.codes} satisfies RegistroResponse);
     });
     router.use(apiErrorHandler);

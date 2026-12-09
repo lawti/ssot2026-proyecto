@@ -485,6 +485,10 @@ export async function changePassword(contrasenaActual: string, contrasena: strin
     clearSession();
     return response.json() as Promise<RecoveryCodesResponse>;
 }
+export async function eliminarCuenta(confirmacion: string, contrasena: string): Promise<void> {
+    await request('/api/account', 'DELETE', {confirmacion, contrasena});
+    clearSession();
+}
 
 // las solicitudes de clase del alumno: verlas y bajarse (nadie la retira para todos)
 export async function listarClasesAlumno(): Promise<AlumnoClasesResponse> {

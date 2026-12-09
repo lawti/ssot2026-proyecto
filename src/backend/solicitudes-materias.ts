@@ -26,6 +26,42 @@ const solicitudEntity = completeEntity(myContext, myEntities.solicitudes);
 const solicitanteEntity = completeEntity(myContext, myEntities.solicitantes);
 const dictadoEntity = completeEntity(myContext, myEntities.dictados);
 
+export async function retirarAdhesionesActivas(db: Pick<Pool, 'query'>, idDocente: string): Promise<boolean> {
+    const {rows} = await db.query<{id: string}>(
+        `SELECT solicitud.${solicitudes.column('id')} AS id ` +
+        `FROM ${solicitantes.table} AS solicitante ` +
+        `JOIN ${solicitudes.table} AS solicitud ON ${solicitantes.joinFk('solicitud', 'solicitante', 'solicitud')} ` +
+        `WHERE solicitante.${solicitantes.column('docente')} = $1 ` +
+        `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
+        `ORDER BY solicitud.${solicitudes.column('id')} ` +
+        `FOR UPDATE OF solicitante, solicitud`,
+        [idDocente],
+    );
+    const ids = rows.map(({id}) => id);
+    if (!ids.length) return false;
+    const retired = await db.query(
+        `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
+        `WHERE ${solicitantes.column('docente')} = $1 ` +
+        `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
+        `AND ${solicitantes.column('estado')} = 'activo'`,
+        [idDocente, ids],
+    );
+    if (retired.rowCount !== ids.length) {
+        throw new ApiFailure(409, 'Las solicitudes cambiaron. Volvé a intentar la eliminación.');
+    }
+    await db.query(
+        `UPDATE ${solicitudes.table} AS solicitud ` +
+        `SET ${solicitudes.column('estado')} = 'retirada', ${solicitudes.column('fecha_cierre')} = now() ` +
+        `WHERE solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
+        `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+        `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
+        `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
+        `AND solicitante.${solicitantes.column('estado')} = 'activo')`,
+        [ids],
+    );
+    return true;
+}
+
 function leerIdsSolicitudes(value: unknown, permitirVacio = false): string[] {
     if (!Array.isArray(value)) throw new ApiFailure(400, 'La selección de solicitudes es inválida.');
     if (!permitirVacio && !value.length) throw new ApiFailure(400, 'Seleccioná al menos una solicitud.');

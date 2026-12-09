@@ -70,7 +70,8 @@ const participanteEntity = completeEntity(myContext, myEntities.participantes);
 /* Los joins siguen las fks del SSOT (entitySql().joinFk): el docente con su usuario por (id, rol),
    la regla con su clase, la cancelación con su regla. */
 export const docenteConUsuario = `${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
-    `ON ${docentes.joinFk('usuario', 'docente', 'usuario')}`;
+    `ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
+    `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE`;
 // las materias que ofrece cada docente (alias docente), como subconsulta correlacionada
 const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk('docente', 'dictado', 'docente')}`;
 /* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
