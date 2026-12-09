@@ -352,8 +352,7 @@ const cierres: Partial<Record<EstadoClase, string>> = {
     rechazada: ' La solicitud se quedó sin alumnos y se cerró.',
 };
 
-/** El texto de un aviso, según quién lo lee: el alumno del aviso, otro alumno o el docente. */
-export function textoAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
+function textoPrincipalAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
     const tipo = aviso.estadoClase === 'pendiente' || aviso.motivo === 'baja' || aviso.motivo === 'choque' ? 'la solicitud' : 'la clase';
     const clase = esDocente ? `${tipo} de ${aviso.materia}`
         : `${tipo} de ${aviso.materia} con ${nombre({nombre: aviso.docenteNombre, apellido: aviso.docenteApellido})}`;
@@ -384,6 +383,27 @@ export function textoAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
     }
 }
 
+function motivoCancelacionAviso(aviso: AvisoClase): string | null {
+    if (aviso.motivo !== 'cancelacion') return null;
+    const motivo = aviso.motivoCancelacion?.trim();
+    return motivo || null;
+}
+
+/** El texto de un aviso, según quién lo lee: el alumno del aviso, otro alumno o el docente. */
+export function textoAvisoClase(aviso: AvisoClase, esDocente: boolean): string {
+    const principal = textoPrincipalAvisoClase(aviso, esDocente);
+    const motivo = motivoCancelacionAviso(aviso);
+    return motivo ? `${principal}\nMotivo: ${motivo}` : principal;
+}
+
+/** Los nodos de un aviso para la campanita: el motivo de cancelación va en nueva línea, con "Motivo" en negrita y el detalle en cursiva. */
+export function contenidoAvisoClase(aviso: AvisoClase, esDocente: boolean): (string | Node)[] {
+    const principal = textoPrincipalAvisoClase(aviso, esDocente);
+    const motivo = motivoCancelacionAviso(aviso);
+    if (!motivo) return [principal];
+    return [principal, element('br'), element('strong', 'Motivo'), ': ', element('em', motivo)];
+}
+
 /** Los avisos de clases en la campanita; se marcan como vistos al cerrarla. */
 /** irAClases: Mis clases del alumno o las clases del docente, adonde lleva tocar un aviso (#67). */
 export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElement, esDocente: boolean, irAClases: () => void): FuenteNotificaciones {
@@ -399,7 +419,7 @@ export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElem
             list.className = 'notification-list';
             list.append(...avisos.map(aviso => {
                 const item = element('li');
-                item.append(campanita.enlace(textoAvisoClase(aviso, esDocente), irAClases));
+                item.append(campanita.enlace(contenidoAvisoClase(aviso, esDocente), irAClases));
                 item.className = 'notification-response';
                 return item;
             }));

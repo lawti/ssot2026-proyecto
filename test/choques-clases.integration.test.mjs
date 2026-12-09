@@ -118,7 +118,7 @@ test('PostgreSQL: the first accepted request wins, its student leaves the overla
 
             const [avisoAna] = await avisosDe(ana.usuario);
             assert.deepEqual({...avisoAna, id: undefined}, {
-                id: undefined, motivo: 'choque', clase: b, materia: 'Física', estadoClase: 'pendiente',
+                id: undefined, motivo: 'choque', clase: b, materia: 'Física', estadoClase: 'pendiente', motivoCancelacion: null,
                 docenteNombre: docenteB.nombre, docenteApellido: docenteB.apellido,
                 alumnoUsuario: juan.usuario, alumnoNombre: juan.nombre, alumnoApellido: juan.apellido, paraMi: false,
                 desde: null, hasta: null,

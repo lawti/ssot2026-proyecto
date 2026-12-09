@@ -203,7 +203,8 @@ export type AusenciaResponse = {fechas: string[]; canceladas: string[]};
 /* Avisos de clases en la campanita (/api/clases/avisos), para alumnos y docentes. motivo baja: el
    alumno se bajó; choque: salió porque se aceptó otra clase suya en ese horario; ausencia: va a
    faltar entre desde y hasta; sin_alumnos: nadie va a ir el día desde (= hasta) y esa repetición se
-   canceló. paraMi: el alumno del aviso es quien lo recibe. estadoClase: cómo quedó la clase. */
+   canceló. paraMi: el alumno del aviso es quien lo recibe. estadoClase: cómo quedó la clase;
+   motivoCancelacion: motivo de cancelación de la clase cuando el aviso es por cancelación. */
 export type MotivoAvisoClase = (typeof appTypeDefs)['motivoAviso']['values'][number];
 export type AvisoClase = {
     id: string;
@@ -211,6 +212,7 @@ export type AvisoClase = {
     clase: string;
     materia: string;
     estadoClase: EstadoClase;
+    motivoCancelacion: string | null;
     docenteNombre: string;
     docenteApellido: string;
     alumnoUsuario: string;
