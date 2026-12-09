@@ -67,7 +67,7 @@ test('class notices select the cancellation reason for full and punctual cancell
 test('cancellation notice text includes the cancellation reason when present', () => {
     assert.equal(
         textoAvisoClase(avisoBase, false),
-        'Pía Ríos canceló la clase de Álgebra con Pía Ríos.\nMotivo: Viaje imprevisto',
+        'Pía Ríos canceló la clase de Álgebra.\nMotivo: Viaje imprevisto',
     );
     assert.equal(
         textoAvisoClase({
@@ -82,11 +82,11 @@ test('cancellation notice text includes the cancellation reason when present', (
     );
     assert.equal(
         textoAvisoClase({...avisoBase, motivoCancelacion: null}, false),
-        'Pía Ríos canceló la clase de Álgebra con Pía Ríos.',
+        'Pía Ríos canceló la clase de Álgebra.',
     );
     assert.equal(
         textoAvisoClase({...avisoBase, motivoCancelacion: '   '}, false),
-        'Pía Ríos canceló la clase de Álgebra con Pía Ríos.',
+        'Pía Ríos canceló la clase de Álgebra.',
     );
 });
 
@@ -97,7 +97,7 @@ test('cancellation notice renders the reason on a new line with bold label and i
     };
     try {
         assert.deepEqual(contenidoAvisoClase(avisoBase, false), [
-            'Pía Ríos canceló la clase de Álgebra con Pía Ríos.',
+            'Pía Ríos canceló la clase de Álgebra.',
             {tagName: 'BR', textContent: ''},
             {tagName: 'STRONG', textContent: 'Motivo'},
             ': ',
@@ -118,7 +118,7 @@ test('cancellation notice renders the reason on a new line with bold label and i
             {tagName: 'EM', textContent: 'Feriado nacional'},
         ]);
         assert.deepEqual(contenidoAvisoClase({...avisoBase, motivoCancelacion: null}, false), [
-            'Pía Ríos canceló la clase de Álgebra con Pía Ríos.',
+            'Pía Ríos canceló la clase de Álgebra.',
         ]);
     } finally {
         globalThis.document = previousDocument;

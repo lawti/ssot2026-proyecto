@@ -363,7 +363,7 @@ function textoPrincipalAvisoClase(aviso: AvisoClase, esDocente: boolean): string
     case 'aceptacion':
         return `El docente aceptó ${clase}.`;
     case 'cancelacion':
-        return `${nombre({nombre: aviso.docenteNombre, apellido: aviso.docenteApellido})} canceló ${clase}.`;
+        return `${nombre({nombre: aviso.docenteNombre, apellido: aviso.docenteApellido})} canceló ${tipo} de ${aviso.materia}.`;
     case 'cancelacion_puntual':
         return `Se canceló una fecha de ${clase} ${rango}.`;
     case 'asistencia':
