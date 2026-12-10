@@ -5,77 +5,28 @@
 import express, {type Express} from 'express';
 import {Temporal} from '@js-temporal/polyfill';
 import type {Pool} from 'pg';
-import {completeEntity, instanceProblems} from 'system-definition';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {textoBuscable} from './entity-query.js';
 import {leerBusqueda} from './busqueda-nombre.js';
-import {docenteConUsuario, hoy, minutosDeHora, semanaDe, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
+import {hoy, minutosDeHora, semanaDe, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
 import {appTypeBehaviours, minutosPorSlot, slotsPorDia, slotsPorSemana} from './value-types.js';
-import type {DocenteDatosPersonalesResponse, DocenteHorariosResponse, DocenteMateriasResponse, RegistroMaterias} from './browser-contract.js';
+import type {DocenteHorariosResponse, DocenteMateriasResponse, RegistroMaterias} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
-import {myContext, myEntities} from './system.js';
 
-const usuarios = entitySql('usuarios');
 const docentes = entitySql('docentes');
 const dictados = entitySql('dictados');
 const clases = entitySql('clases');
 const catalogoMaterias = entitySql('materias');
-const usuarioEntity = completeEntity(myContext, myEntities.usuarios);
-const docenteEntity = completeEntity(myContext, myEntities.docentes);
 
-const usuarioDatosPersonalesFields = {
-    nombre: usuarioEntity.fields['nombre']!,
-    apellido: usuarioEntity.fields['apellido']!,
-    email: usuarioEntity.fields['email']!,
-    telefono: usuarioEntity.fields['telefono']!,
-    fecha_nacimiento: usuarioEntity.fields['fecha_nacimiento']!,
-};
-const docenteDatosPersonalesFields = {
-    descripcion: docenteEntity.fields['descripcion']!,
-    direccion: docenteEntity.fields['direccion']!,
-};
-const camposDatosPersonales = [
-    'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
-] as const;
 export function leerTexto(value: unknown, campo: string): string;
 export function leerTexto(value: unknown, campo: string, nullable: true): string | null;
 export function leerTexto(value: unknown, campo: string, nullable = false): string | null {
     if (nullable && value === null) return null;
     if (typeof value !== 'string') throw new ApiFailure(400, `El campo ${campo} es inválido.`);
     return value;
-}
-
-function leerDatosPersonalesDocente(value: unknown): DocenteDatosPersonalesResponse {
-    const body = readObject(value, camposDatosPersonales);
-    const datos = {
-        nombre: leerTexto(body['nombre'], 'nombre'),
-        apellido: leerTexto(body['apellido'], 'apellido'),
-        email: leerTexto(body['email'], 'email', true),
-        telefono: leerTexto(body['telefono'], 'telefono', true),
-        fecha_nacimiento: leerTexto(body['fecha_nacimiento'], 'fecha_nacimiento', true),
-        descripcion: leerTexto(body['descripcion'], 'descripcion', true),
-        direccion: leerTexto(body['direccion'], 'direccion', true),
-    };
-    const problemas = [
-        ...instanceProblems(myContext, usuarioDatosPersonalesFields, {
-            nombre: datos.nombre,
-            apellido: datos.apellido,
-            email: datos.email,
-            telefono: datos.telefono,
-            fecha_nacimiento: datos.fecha_nacimiento,
-        }),
-        ...instanceProblems(myContext, docenteDatosPersonalesFields, {
-            descripcion: datos.descripcion,
-            direccion: datos.direccion,
-        }),
-    ];
-    if (problemas.length) {
-        throw new ApiFailure(400, problemas.map(problem => `${problem.field ?? ''}: ${problem.messageKey}`).join('; '), problemas);
-    }
-    return datos;
 }
 
 function reglaTieneOcurrenciaFutura(row: ReglaClaseRow, fechaHoy: Temporal.PlainDate): boolean {
@@ -236,59 +187,6 @@ export function registerPerfilDocenteApi(
             client.release();
         }
         publish('dictados');
-        res.sendStatus(204);
-    });
-    docenteRouter.get('/perfil', async (_req, res) => {
-        const {rows} = await pool.query<DocenteDatosPersonalesResponse>(
-            `SELECT usuario.${usuarios.column('nombre')} AS nombre, ` +
-            `usuario.${usuarios.column('apellido')} AS apellido, ` +
-            `usuario.${usuarios.column('email')} AS email, ` +
-            `usuario.${usuarios.column('telefono')} AS telefono, ` +
-            `usuario.${usuarios.column('fecha_nacimiento')}::text AS fecha_nacimiento, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion, ` +
-            `docente.${docentes.column('direccion')} AS direccion FROM ${docenteConUsuario} ` +
-            `WHERE usuario.${usuarios.column('id')} = $1`,
-            [principal(res).id],
-        );
-        if (!rows[0]) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
-        res.json(rows[0]);
-    });
-    docenteRouter.put('/perfil', async (req, res) => {
-        const datos = leerDatosPersonalesDocente(req.body);
-        const id = principal(res).id;
-        const client = await pool.connect();
-        let transactionStarted = false;
-        try {
-            await client.query('BEGIN');
-            transactionStarted = true;
-            const selected = await client.query<{id: string}>(
-                `SELECT usuario.${usuarios.column('id')} AS id FROM ${docenteConUsuario} ` +
-                `WHERE usuario.${usuarios.column('id')} = $1 FOR UPDATE OF usuario, docente`,
-                [id],
-            );
-            if (!selected.rows[0]) throw new ApiFailure(404, 'No se encontró el perfil del docente.');
-            await client.query(
-                `UPDATE ${usuarios.table} SET ${usuarios.column('nombre')} = $1, ` +
-                `${usuarios.column('apellido')} = $2, ${usuarios.column('email')} = $3, ` +
-                `${usuarios.column('telefono')} = $4, ${usuarios.column('fecha_nacimiento')} = $5 ` +
-                `WHERE ${usuarios.column('id')} = $6`,
-                [datos.nombre, datos.apellido, datos.email, datos.telefono, datos.fecha_nacimiento, id],
-            );
-            await client.query(
-                `UPDATE ${docentes.table} SET ${docentes.column('descripcion')} = $1, ` +
-                `${docentes.column('direccion')} = $2 WHERE ${docentes.column('id')} = $3`,
-                [datos.descripcion, datos.direccion, id],
-            );
-            await client.query('COMMIT');
-            transactionStarted = false;
-        } catch (error) {
-            if (transactionStarted) await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
-        publish('docentes');
-        publish('usuarios');
         res.sendStatus(204);
     });
     docenteRouter.get('/horarios', async (_req, res) => {

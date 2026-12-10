@@ -122,32 +122,22 @@ test('alumnos cannot read a teacher private schedule', async t => {
     assert.equal(update.status, 403);
     assert.deepEqual(await update.json(), {error: 'No tenés permiso para realizar esta operación.'});
     assert.equal(calls.length, 2);
-    for (const [method, body] of [
-        ['GET', undefined],
-        ['PUT', {nombre: 'Sofía', apellido: 'Pérez', email: null, telefono: null,
-            fecha_nacimiento: null, descripcion: null, direccion: null}],
-    ]) {
-        const profile = await request('/api/docentes/perfil', method, body);
-        assert.equal(profile.status, 403);
-        assert.deepEqual(await profile.json(), {error: 'No tenés permiso para realizar esta operación.'});
-        assert.equal(calls.length, method === 'GET' ? 3 : 4);
-    }
     const materias = await request('/api/docentes/materias');
     assert.equal(materias.status, 403);
     assert.deepEqual(await materias.json(), {error: 'No tenés permiso para realizar esta operación.'});
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 3);
     const eliminar = await request('/api/docentes/materias', 'DELETE', {materias: ['Álgebra']});
     assert.equal(eliminar.status, 403);
     assert.deepEqual(await eliminar.json(), {error: 'No tenés permiso para realizar esta operación.'});
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 4);
     const agregar = await request('/api/docentes/materias', 'POST', {materias: ['Física']});
     assert.equal(agregar.status, 403);
     assert.deepEqual(await agregar.json(), {error: 'No tenés permiso para realizar esta operación.'});
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 5);
     const disponibles = await request('/api/docentes/materias/disponibles');
     assert.equal(disponibles.status, 403);
     assert.deepEqual(await disponibles.json(), {error: 'No tenés permiso para realizar esta operación.'});
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 6);
 });
 
 test('docentes can read their registered subjects in alphabetical order', async t => {
@@ -293,60 +283,6 @@ test('docentes can add only new catalog subjects within the offer limit', async 
     const limite = await request('/api/docentes/materias', 'POST', {materias: ['Extra']});
     assert.equal(limite.status, 400);
     assert.deepEqual(actuales, Array.from({length: 30}, (_, index) => `Materia ${index}`));
-});
-
-test('docentes can read and atomically update their own personal data', async t => {
-    const calls = [];
-    const statements = [];
-    const published = [];
-    let connections = 0;
-    const perfil = {
-        nombre: 'Ada', apellido: 'Lovelace', email: null, telefono: null,
-        fecha_nacimiento: null, descripcion: null, direccion: null,
-    };
-    const {request} = await start(t, async (sql, values) => {
-        calls.push({sql, values});
-        if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
-            return {rows: [docente], rowCount: 1};
-        }
-        if (sql.includes('AS fecha_nacimiento')) return {rows: [perfil], rowCount: 1};
-        throw new Error(`Consulta inesperada en la prueba: ${sql}`);
-    }, async () => {
-        connections++;
-        return {
-            async query(sql, values) {
-                statements.push({sql, values});
-                if (sql.includes('FOR UPDATE OF usuario, docente')) {
-                    return {rows: [{id: docente.id}], rowCount: 1};
-                }
-                return {rows: [], rowCount: 1};
-            },
-            release() {},
-        };
-    }, docente, name => published.push(name));
-
-    const response = await request('/api/docentes/perfil');
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), perfil);
-    assert.deepEqual(calls.at(-1).values, [docente.id]);
-
-    const cambios = {
-        nombre: 'Ada', apellido: 'Lovelace', email: 'ada@example.test', telefono: '+54 11 1234',
-        fecha_nacimiento: '1815-12-10', descripcion: 'Descripción actualizada', direccion: 'Calle 123',
-    };
-    const update = await request('/api/docentes/perfil', 'PUT', cambios);
-    assert.equal(update.status, 204);
-    assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'UPDATE', 'UPDATE', 'COMMIT']);
-    assert.deepEqual(statements[2].values, [
-        cambios.nombre, cambios.apellido, cambios.email, cambios.telefono, cambios.fecha_nacimiento, docente.id,
-    ]);
-    assert.deepEqual(statements[3].values, [cambios.descripcion, cambios.direccion, docente.id]);
-    assert.deepEqual(published, ['docentes', 'usuarios']);
-    assert.equal(connections, 1);
-
-    const invalid = await request('/api/docentes/perfil', 'PUT', {...cambios, fecha_nacimiento: 'fecha inválida'});
-    assert.equal(invalid.status, 400);
-    assert.equal(connections, 1);
 });
 
 test('docentes can update only their own valid availability', async t => {
