@@ -5,6 +5,7 @@ import {completeEntity} from 'system-definition';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
+import {sqlCuentaActiva} from './cuenta-activa.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './busqueda-nombre.js';
 import {browsing} from './browsing.js';
@@ -71,7 +72,7 @@ const participanteEntity = completeEntity(myContext, myEntities.participantes);
    la regla con su clase, la cancelación con su regla. */
 export const docenteConUsuario = `${docentes.table} AS docente JOIN ${usuarios.table} AS usuario ` +
     `ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
-    `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE`;
+    `AND ${sqlCuentaActiva('usuario')}`;
 // las materias que ofrece cada docente (alias docente), como subconsulta correlacionada
 const dictadosDelDocente = `${dictados.table} AS dictado WHERE ${dictados.joinFk('docente', 'dictado', 'docente')}`;
 /* Las reglas horarias de las clases que cumplen `filtro` (sobre el alias clase), con las fechas
@@ -262,7 +263,7 @@ async function buscarAmigosInvitados(
         `(amistad.${amistades.column('alumno_b')} = $1 AND ${amistades.joinFk('alumno_a', 'amistad', 'alumno')})) ` +
         `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
         `WHERE amistad.${amistades.column('estado')} = $3 ` +
-        `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+        `AND ${sqlCuentaActiva('usuario')} ` +
         `AND usuario.${usuarios.column('usuario')} = ANY($2::text[]) FOR SHARE OF amistad`,
         [alumno, usuariosInvitados, 'aceptada'],
     );
@@ -588,7 +589,7 @@ async function buscarAmigosDisponibles(
         `(amistad.${amistades.column('alumno_b')} = $1 AND ${amistades.joinFk('alumno_a', 'amistad', 'amigo')})) ` +
         `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'amigo', 'usuario')} ` +
         `WHERE amistad.${amistades.column('estado')} = $2 ` +
-        `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+        `AND ${sqlCuentaActiva('usuario')} ` +
         `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}, usuario.${usuarios.column('usuario')}`,
         [alumno, 'aceptada'],
     );

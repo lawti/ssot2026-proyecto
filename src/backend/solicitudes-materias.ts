@@ -7,6 +7,7 @@ import {completeEntity} from 'system-definition';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
+import {sqlCuentaActiva} from './cuenta-activa.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {textoBuscable} from './entity-query.js';
 import {leerBusqueda} from './busqueda-nombre.js';
@@ -96,7 +97,7 @@ export function registerSolicitudesMateriasApi(
             `JOIN ${usuarios.table} AS usuario ON ${docentes.joinFk('usuario', 'docente', 'usuario')} ` +
             `WHERE solicitante.${solicitantes.column('solicitud')} = $1 ` +
             `AND solicitante.${solicitantes.column('estado')} = 'activo' ` +
-            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+            `AND ${sqlCuentaActiva('usuario')} ` +
             `ORDER BY usuario.${usuarios.column('apellido')} COLLATE "C", usuario.${usuarios.column('nombre')} COLLATE "C", ` +
             `usuario.${usuarios.column('usuario')} COLLATE "C"`,
             [id],

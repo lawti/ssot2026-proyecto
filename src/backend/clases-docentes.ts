@@ -5,6 +5,7 @@ import {completeEntity} from 'system-definition';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
+import {sqlCuentaActiva} from './cuenta-activa.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import type {CausaCierre, DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
@@ -106,7 +107,7 @@ async function listarClases(
             `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
             `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
             `AND participante.${participantes.column('estado')} IN ('aceptado', 'pendiente') ` +
-            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+            `AND ${sqlCuentaActiva('usuario')} ` +
             `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids],
         ),
@@ -141,7 +142,7 @@ async function listarClases(
             `JOIN ${usuarios.table} AS usuario ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
             `WHERE ausencia.${ausencias.column('clase')} = ANY($1::text[]) AND ausencia.${ausencias.column('fecha')} >= $2 ` +
             `AND participante.${participantes.column('estado')} = 'aceptado' ` +
-            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+            `AND ${sqlCuentaActiva('usuario')} ` +
             `ORDER BY ausencia.${ausencias.column('fecha')}, usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids, hoy().toString()],
         ),

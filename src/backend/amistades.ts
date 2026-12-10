@@ -11,6 +11,7 @@ import {browsing} from './browsing.js';
 import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './busqueda-nombre.js';
 import {readUsername} from './credentials.js';
 import {entitySql} from './entity-sql.js';
+import {sqlCuentaActiva} from './cuenta-activa.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {parDeAmistad} from './validators.js';
 import {appTypeDefs} from './value-types.js';
@@ -34,7 +35,7 @@ const bloqueada: RespuestaAmistad = 'bloqueada';
 // los alumnos (alias alumno) con su usuario activo (alias usuario), por la fk del SSOT
 const alumnoConUsuario = `${alumnos.table} AS alumno JOIN ${usuarios.table} AS usuario ` +
     `ON ${alumnos.joinFk('usuario', 'alumno', 'usuario')} ` +
-    `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE`;
+    `AND ${sqlCuentaActiva('usuario')}`;
 const datosDelUsuario = `usuario.${usuarios.column('usuario')} AS usuario, ` +
     `usuario.${usuarios.column('nombre')} AS nombre, usuario.${usuarios.column('apellido')} AS apellido`;
 // la condición sobre el par (alias amistad) guardado en orden: $1 y $2 son parDeAmistad
