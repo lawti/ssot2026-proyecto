@@ -307,12 +307,14 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
     panelClases.append(columnaCalendario, columnaLista);
     /* Resaltado cruzado: al pasar el mouse o el foco por una clase, en el calendario o en la lista, se
        marca también su contraparte (data-clase en los dos lados). */
+    // un bloque del calendario con varias clases que se pisan las nombra en data-clases
     const resaltar = (objetivo: EventTarget | null): void => {
-        const id = objetivo instanceof Element ? objetivo.closest<HTMLElement>('[data-clase]')?.dataset['clase'] : undefined;
-        panelClases.querySelectorAll('.resaltada').forEach(otro => {
-            if ((otro as HTMLElement).dataset['clase'] !== id) otro.classList.remove('resaltada');
-        });
-        if (id) panelClases.querySelectorAll(`[data-clase="${CSS.escape(id)}"]`).forEach(otro => otro.classList.add('resaltada'));
+        const origen = objetivo instanceof Element ? objetivo.closest<HTMLElement>('[data-clase], [data-clases]') : null;
+        const ids = (origen?.dataset['clases'] ?? origen?.dataset['clase'] ?? '').split(' ').filter(Boolean);
+        const marcar = new Set(ids.flatMap(id => [...panelClases.querySelectorAll(
+            `[data-clase="${CSS.escape(id)}"], [data-clases~="${CSS.escape(id)}"]`)]));
+        panelClases.querySelectorAll('.resaltada').forEach(otro => { if (!marcar.has(otro)) otro.classList.remove('resaltada'); });
+        marcar.forEach(otro => otro.classList.add('resaltada'));
     };
     panelClases.addEventListener('pointerover', event => resaltar(event.target));
     panelClases.addEventListener('pointerleave', () => resaltar(null));
