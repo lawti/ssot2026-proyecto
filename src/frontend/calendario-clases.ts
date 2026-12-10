@@ -5,7 +5,7 @@
 import type {AlumnoClase, AlumnoClaseCompanero} from '../backend/browser-contract.js';
 import {element} from './dom.js';
 import {hoy, proximasFechas, sumarDias} from './fechas.js';
-import {elementoMateria} from './materia-libre.js';
+import {elementoMateria, nombreMateria} from './materia-libre.js';
 
 export type EventoCalendario = {
     clase: string;
@@ -93,7 +93,7 @@ const formatoDia = new Intl.DateTimeFormat('es-AR', {day: 'numeric', month: 'sho
 const formatoSemana = new Intl.DateTimeFormat('es-AR', {day: 'numeric', month: 'long', timeZone: 'UTC'});
 const fechaUtc = (fecha: string): Date => new Date(`${fecha}T00:00:00Z`);
 const hora = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-const pixelesPorHora = 60;
+const pixelesPorHora = 80;
 // cada línea de texto de un evento (font-size .75rem, line-height 1.25) y el relleno de arriba y abajo
 const pixelesPorLinea = 15;
 const rellenoEvento = 8;
@@ -111,6 +111,79 @@ export function franjaVisible(eventos: readonly Pick<EventoCalendario, 'inicioMi
         if (desde === 0 && hasta === 24 * 60) break;
     }
     return {desde, hasta};
+}
+
+/** Los eventos de un día en grupos de los que se pisan (en orden): una clase sola es un grupo de uno.
+    Los que se pisan se dibujan como un solo bloque; uno al lado del otro no se leen en una columna angosta. */
+export function agruparSolapados<T extends Pick<EventoCalendario, 'inicioMinutos' | 'finMinutos'>>(eventos: readonly T[]): T[][] {
+    const grupos: T[][] = [];
+    let finGrupo = -1;
+    for (const evento of [...eventos].sort((a, b) => a.inicioMinutos - b.inicioMinutos || a.finMinutos - b.finMinutos)) {
+        const actual = grupos.at(-1);
+        if (actual && evento.inicioMinutos < finGrupo) actual.push(evento);
+        else grupos.push([evento]);
+        finGrupo = Math.max(actual && evento.inicioMinutos < finGrupo ? finGrupo : -1, evento.finMinutos);
+    }
+    return grupos;
+}
+
+const notaDeEstado = (evento: EventoCalendario): string =>
+    evento.fechaEstado === 'cancelada' ? ' · cancelada'
+        : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
+        : evento.tipo === 'pendiente' ? ' · pendiente' : '';
+const horarioDe = (inicio: number, fin: number): string => `${hora(inicio)}–${hora(fin)}`;
+const ubicar = (item: HTMLElement, inicio: number, fin: number, desde: number): void => {
+    item.style.top = `${(inicio - desde) / 60 * pixelesPorHora}px`;
+    item.style.height = `${(fin - inicio) / 60 * pixelesPorHora}px`;
+};
+// el texto completo de una clase, para el title y los lectores de pantalla
+const descripcion = (evento: EventoCalendario): string =>
+    `${nombreMateria(evento.materia)} · ${horarioDe(evento.inicioMinutos, evento.finMinutos)}${notaDeEstado(evento)} · ${evento.docente}`;
+
+function crearEvento(evento: EventoCalendario, desde: number): HTMLLIElement {
+    const item = element('li');
+    item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado}`;
+    item.dataset['clase'] = evento.clase; // para resaltarla junto con la lista (#64)
+    item.tabIndex = 0;
+    ubicar(item, evento.inicioMinutos, evento.finMinutos, desde);
+    item.title = descripcion(evento);
+    item.setAttribute('aria-label', item.title);
+    const materia = elementoMateria('strong', evento.materia);
+    /* cada línea entra entera o termina en "…"; si no entran las tres, primero se va el docente, y en
+       una clase muy corta queda una sola línea: la hora y la materia */
+    if (lineasQueEntran(evento.finMinutos - evento.inicioMinutos) === 1) {
+        materia.prepend(`${hora(evento.inicioMinutos)} `);
+        item.classList.add('una-linea');
+        item.append(materia);
+    } else {
+        // el estado ya lo dice el estilo (punteado, tachado, atenuado, con su leyenda); el texto, en el title
+        item.append(materia, element('span', horarioDe(evento.inicioMinutos, evento.finMinutos)));
+        if (lineasQueEntran(evento.finMinutos - evento.inicioMinutos) >= 3) item.append(element('span', evento.docente));
+    }
+    return item;
+}
+
+/* Varias clases que se pisan: un bloque con cuántas son, de cuándo a cuándo y qué materias; el detalle
+   de cada una en el title. Se ve lleno si alguna está aceptada. data-clases tiene todas, para que el
+   resaltado con la lista las marque juntas. */
+function crearGrupo(grupo: readonly EventoCalendario[], desde: number): HTMLLIElement {
+    const inicio = Math.min(...grupo.map(evento => evento.inicioMinutos));
+    const fin = Math.max(...grupo.map(evento => evento.finMinutos));
+    const item = element('li');
+    item.className = `calendario-evento grupo ${grupo.some(evento => evento.tipo === 'aceptada') ? 'aceptada' : 'pendiente'}`;
+    item.dataset['clases'] = grupo.map(evento => evento.clase).join(' ');
+    item.tabIndex = 0;
+    ubicar(item, inicio, fin, desde);
+    item.title = `${grupo.length} clases a la vez:\n${grupo.map(descripcion).join('\n')}`;
+    item.setAttribute('aria-label', item.title.replace(/\n/g, '; '));
+    const materias = [...new Set(grupo.map(evento => nombreMateria(evento.materia)))].join(', ');
+    if (lineasQueEntran(fin - inicio) === 1) {
+        item.classList.add('una-linea');
+        item.append(element('strong', `${hora(inicio)} · ${grupo.length} clases`));
+    } else {
+        item.append(element('strong', `${grupo.length} clases a la vez`), element('span', horarioDe(inicio, fin)), element('span', materias));
+    }
+    return item;
 }
 
 /** Cuántas líneas entran en un evento de esa duración: con lo que no entra se arma una versión corta. */
@@ -162,36 +235,8 @@ export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; 
             columna.append(element('h4', `${nombre} ${formatoDia.format(fechaUtc(fecha))}`));
             const lista = element('ol');
             lista.style.height = `${alto}px`;
-            for (const evento of eventos.filter(otro => otro.dia === indice)) {
-                const item = element('li');
-                item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado}`;
-                item.dataset['clase'] = evento.clase; // para resaltarla junto con la lista (#64)
-                item.tabIndex = 0;
-                item.style.top = `${(evento.inicioMinutos - desde) / 60 * pixelesPorHora}px`;
-                item.style.height = `${(evento.finMinutos - evento.inicioMinutos) / 60 * pixelesPorHora}px`;
-                item.style.left = `${evento.carril / evento.carriles * 100}%`;
-                item.style.width = `${100 / evento.carriles}%`;
-                const nota = evento.fechaEstado === 'cancelada' ? ' · cancelada'
-                    : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
-                    : evento.tipo === 'pendiente' ? ' · pendiente' : '';
-                const horario = `${hora(evento.inicioMinutos)}–${hora(evento.finMinutos)}`;
-                const materia = elementoMateria('strong', evento.materia);
-                // el texto completo, al pasar el mouse y para los lectores de pantalla
-                item.title = `${materia.textContent} · ${horario}${nota} · ${evento.docente}`;
-                item.setAttribute('aria-label', item.title);
-                /* cada línea entra entera o termina en "…"; si no entran las tres, primero se va el
-                   docente, y en una clase muy corta queda una sola línea: la hora y la materia */
-                const lineas = lineasQueEntran(evento.finMinutos - evento.inicioMinutos);
-                if (lineas === 1) {
-                    materia.prepend(`${hora(evento.inicioMinutos)} `);
-                    item.classList.add('una-linea');
-                    item.append(materia);
-                } else {
-                    // el estado ya lo dice el estilo (punteado, tachado, atenuado, con su leyenda); el texto, en el title
-                    item.append(materia, element('span', horario));
-                    if (lineas >= 3) item.append(element('span', evento.docente));
-                }
-                lista.append(item);
+            for (const grupo of agruparSolapados(eventos.filter(otro => otro.dia === indice))) {
+                lista.append(grupo.length === 1 ? crearEvento(grupo[0]!, desde) : crearGrupo(grupo, desde));
             }
             if (!lista.childElementCount) lista.setAttribute('aria-label', 'Sin clases');
             columna.append(lista);

@@ -1,7 +1,7 @@
 /* El calendario de "Mis clases" (issue #34): qué cae en cada semana. src/frontend/calendario-clases.ts */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {eventosDeLaSemana, franjaVisible, invitadosSinResponder, lineasQueEntran, lunesDe} from '../dist/frontend/calendario-clases.js';
+import {agruparSolapados, eventosDeLaSemana, franjaVisible, invitadosSinResponder, lineasQueEntran, lunesDe} from '../dist/frontend/calendario-clases.js';
 
 const clase = (id, estado, horarios) => ({
     id, estado, materia: `Materia ${id}`, docenteUsuario: 'pia', docenteNombre: 'Pía', docenteApellido: 'Ríos',
@@ -73,8 +73,18 @@ test('the grid shows an hour of margin and at least six hours, inside the day', 
 });
 
 test('short events keep fewer lines instead of being cut', () => {
-    assert.equal(lineasQueEntran(60), 3);  // materia, horario, docente
-    assert.equal(lineasQueEntran(45), 2);  // sin el docente
-    assert.equal(lineasQueEntran(30), 1);  // "hora materia"
-    assert.equal(lineasQueEntran(15), 1);
+    assert.equal(lineasQueEntran(60), 4);  // materia (hasta dos líneas), horario, docente
+    assert.equal(lineasQueEntran(45), 3);
+    assert.equal(lineasQueEntran(30), 2);  // materia y horario
+    assert.equal(lineasQueEntran(15), 1);  // "hora materia"
+});
+
+test('classes that overlap are grouped into one block; touching ones are not', () => {
+    const ev = (id, inicio, fin) => ({id, inicioMinutos: inicio * 60, finMinutos: fin * 60});
+    const grupos = eventos => agruparSolapados(eventos).map(grupo => grupo.map(evento => evento.id).join('+'));
+    assert.deepEqual(grupos([ev('a', 10, 11), ev('b', 10, 11)]), ['a+b']);
+    assert.deepEqual(grupos([ev('a', 10, 11), ev('b', 11, 12)]), ['a', 'b']);                       // se tocan, no se pisan
+    assert.deepEqual(grupos([ev('c', 12, 13), ev('a', 9, 10.5), ev('b', 10, 11)]), ['a+b', 'c']);    // en orden
+    assert.deepEqual(grupos([ev('a', 9, 12), ev('b', 9.5, 10), ev('c', 11, 13)]), ['a+b+c']);        // encadenadas
+    assert.deepEqual(grupos([]), []);
 });
