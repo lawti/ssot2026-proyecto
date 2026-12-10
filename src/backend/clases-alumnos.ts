@@ -10,6 +10,7 @@ import type {Pool} from 'pg';
 import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
+import {sqlCuentaActiva} from './cuenta-activa.js';
 import {bloquearAlumnos, estadosActivos, sacarDeSolicitud} from './participaciones.js';
 import {borrarAusencia, crearAusencias, leerAusencia} from './ausencias.js';
 import {cerrarClasesTerminadas} from './clases-docentes.js';
@@ -86,7 +87,7 @@ async function listarClases(db: Pick<Pool, 'query'>, alumno: string): Promise<Al
             `WHERE participante.${participantes.column('clase')} = ANY($1::text[]) ` +
             `AND participante.${participantes.column('alumno')} <> $2 ` +
             `AND participante.${participantes.column('estado')} = ANY($3::text[]) ` +
-            `AND usuario.${usuarios.column('eliminada')} IS NOT TRUE ` +
+            `AND ${sqlCuentaActiva('usuario')} ` +
             `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}`,
             [ids, alumno, estadosActivos],
         ),

@@ -5,6 +5,7 @@ import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {authenticationLimit, principal, type Authentication} from './auth.js';
 import {hashPassword, readPassword, verifyPassword} from './credentials.js';
 import {entitySql} from './entity-sql.js';
+import {cuentaActiva, sqlCuentaActiva} from './cuenta-activa.js';
 import type {EntityName} from './api-contract.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {retirarAdhesionesActivas} from './solicitudes-materias.js';
@@ -129,7 +130,7 @@ export function registerAccountDeletionApi(
             const {rows} = await cuentas.select('id', 'rol', 'contrasena_hash', 'eliminada')
                 .query(client, `WHERE ${cuentas.column('id')} = $1 FOR UPDATE`, [identity.id]);
             const account = rows[0];
-            if (!account || account.eliminada) throw new ApiFailure(401, 'La sesión ya no es válida.');
+            if (!account || !cuentaActiva(account)) throw new ApiFailure(401, 'La sesión ya no es válida.');
             if (!await verifyPassword(password, account.contrasena_hash)) {
                 throw new ApiFailure(403, 'La contraseña actual es incorrecta.');
             }
@@ -137,7 +138,7 @@ export function registerAccountDeletionApi(
             if (account.rol === 'administrador') {
                 const admins = await client.query(
                     `SELECT ${cuentas.column('id')} FROM ${cuentas.table} ` +
-                    `WHERE ${cuentas.column('rol')} = 'administrador' AND ${cuentas.column('eliminada')} IS NOT TRUE ` +
+                    `WHERE ${cuentas.column('rol')} = 'administrador' AND ${sqlCuentaActiva()} ` +
                     `ORDER BY ${cuentas.column('id')} FOR UPDATE`,
                 );
                 if (admins.rows.length <= 1) {
@@ -179,7 +180,7 @@ export function registerAccountDeletionApi(
                 `${cuentas.column('fecha_nacimiento')} = NULL, ${cuentas.column('contrasena_hash')} = $2, ` +
                 `${cuentas.column('recuperacion_hashes')} = '[]', ${cuentas.column('version_sesion')} = $3, ` +
                 `${cuentas.column('eliminada')} = TRUE WHERE ${cuentas.column('id')} = $4 ` +
-                `AND ${cuentas.column('eliminada')} IS NOT TRUE`,
+                `AND ${sqlCuentaActiva()}`,
                 [username, passwordHash, randomUUID(), identity.id],
             );
             if (updated.rowCount !== 1) throw new ApiFailure(409, 'La cuenta cambió. Volvé a intentar.');
