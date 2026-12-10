@@ -2,12 +2,13 @@ import {element} from './dom.js';
 import {elementoMateria, ordenarMaterias} from './materia-libre.js';
 import {esFechaDelHorario, hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
-import type {DocenteClase, DocenteClaseHorario, DocenteDatosPersonalesResponse, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDatosPersonalesDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerDatosPersonalesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
+import type {DocenteClase, DocenteClaseHorario, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
+import {crearFormularioPerfil} from './mis-datos.js';
 import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const sections = [
@@ -24,33 +25,6 @@ const configTabs = [
 type DocenteNavigation = Pick<ReturnType<typeof createTableNavigation>, 'sections' | 'activate'>;
 type DocenteSection = typeof sections[number]['name'];
 type ConfigTab = typeof configTabs[number]['id'];
-type CampoPerfil = HTMLInputElement | HTMLTextAreaElement;
-
-function crearCampoPerfil(
-    labelText: string,
-    name: string,
-    value: string | null,
-    type: string,
-    maxLength: number,
-    required = false,
-    multiline = false,
-): {field: HTMLElement; control: CampoPerfil} {
-    const field = element('div');
-    field.className = multiline ? 'field docente-descripcion-field' : 'field';
-    const label = element('label', labelText);
-    const control = multiline ? element('textarea') : element('input');
-    control.id = `docente-dato-${name}`;
-    control.name = name;
-    control.value = value ?? '';
-    control.maxLength = maxLength;
-    control.required = required;
-    if (control instanceof HTMLInputElement) control.type = type;
-    else control.rows = 6;
-    label.htmlFor = control.id;
-    field.append(label, control);
-    return {field, control};
-}
-
 function crearLeyendaHorarios(): HTMLElement {
     const leyenda = element('ul');
     leyenda.className = 'docente-horarios-leyenda';
@@ -800,140 +774,18 @@ export function createDocenteWorkspace(
         }
     }
 
-    const camposPerfil = [
-        'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'descripcion', 'direccion',
-    ] as const;
-    let datosPersonalesGuardados: DocenteDatosPersonalesResponse | undefined;
-    let controlesPerfil: Record<typeof camposPerfil[number], CampoPerfil> | undefined;
-    let botonGuardarPerfil: HTMLButtonElement | undefined;
-    let estadoPerfil: HTMLElement | undefined;
+    /* Datos personales: el mismo formulario que Mis datos del alumno (mis-datos.ts), con los campos
+       del SSOT y /api/perfil; acá solo se carga la primera vez y se consulta antes de salir. */
+    const formularioPerfil = crearFormularioPerfil();
+    panelDatosPersonales.replaceChildren(formularioPerfil.elemento);
     let perfilCargado = false;
-    let perfilCargando = false;
-    let perfilGuardando = false;
     let pestanaActual: ConfigTab = 'datos-personales';
-
-    function leerPerfilActual(): DocenteDatosPersonalesResponse | undefined {
-        if (!controlesPerfil) return undefined;
-        const nullable = (value: string): string | null => value === '' ? null : value;
-        return {
-            nombre: controlesPerfil.nombre.value,
-            apellido: controlesPerfil.apellido.value,
-            email: nullable(controlesPerfil.email.value),
-            telefono: nullable(controlesPerfil.telefono.value),
-            fecha_nacimiento: nullable(controlesPerfil.fecha_nacimiento.value),
-            descripcion: nullable(controlesPerfil.descripcion.value),
-            direccion: nullable(controlesPerfil.direccion.value),
-        };
-    }
-
-    function perfilModificado(): boolean {
-        const actual = leerPerfilActual();
-        const guardados = datosPersonalesGuardados;
-        return !!actual && !!guardados &&
-            camposPerfil.some(campo => (actual[campo] ?? '') !== (guardados[campo] ?? ''));
-    }
-
-    function actualizarEstadoPerfil(): void {
-        if (!botonGuardarPerfil) return;
-        botonGuardarPerfil.hidden = !perfilModificado();
-        if (perfilModificado() && estadoPerfil) estadoPerfil.textContent = '';
-    }
-
-    function descartarDatosPersonales(): void {
-        if (!datosPersonalesGuardados || !controlesPerfil) return;
-        for (const campo of camposPerfil) controlesPerfil[campo].value = datosPersonalesGuardados[campo] ?? '';
-        if (estadoPerfil) estadoPerfil.textContent = '';
-        actualizarEstadoPerfil();
-    }
-
-    function renderizarDatosPersonales(datos: DocenteDatosPersonalesResponse): void {
-        datosPersonalesGuardados = datos;
-        const formulario = element('form');
-        formulario.className = 'docente-datos-personales';
-        const nombre = crearCampoPerfil('Nombre', 'nombre', datos.nombre, 'text', 100, true);
-        const apellido = crearCampoPerfil('Apellido', 'apellido', datos.apellido, 'text', 100, true);
-        const email = crearCampoPerfil('Email', 'email', datos.email, 'email', 100);
-        const telefono = crearCampoPerfil('Teléfono', 'telefono', datos.telefono, 'tel', 100);
-        const fechaNacimiento = crearCampoPerfil(
-            'Fecha de nacimiento', 'fecha_nacimiento', datos.fecha_nacimiento, 'date', 10,
-        );
-        const descripcion = crearCampoPerfil(
-            'Descripción', 'descripcion', datos.descripcion, 'text', 500, false, true,
-        );
-        const direccion = crearCampoPerfil('Dirección', 'direccion', datos.direccion, 'text', 100);
-        controlesPerfil = {
-            nombre: nombre.control,
-            apellido: apellido.control,
-            email: email.control,
-            telefono: telefono.control,
-            fecha_nacimiento: fechaNacimiento.control,
-            descripcion: descripcion.control,
-            direccion: direccion.control,
-        };
-        formulario.append(
-            nombre.field, apellido.field, email.field, telefono.field,
-            fechaNacimiento.field, descripcion.field, direccion.field,
-        );
-        botonGuardarPerfil = element('button', 'Guardar cambios');
-        botonGuardarPerfil.type = 'submit';
-        botonGuardarPerfil.className = 'primary';
-        botonGuardarPerfil.hidden = true;
-        const acciones = element('div');
-        acciones.className = 'docente-datos-personales-acciones';
-        acciones.append(botonGuardarPerfil);
-        formulario.append(acciones);
-        estadoPerfil = element('p');
-        estadoPerfil.className = 'docente-perfil-estado';
-        estadoPerfil.setAttribute('role', 'status');
-        estadoPerfil.dataset['temporal'] = '';
-        estadoPerfil.setAttribute('aria-live', 'polite');
-        formulario.onsubmit = event => {
-            event.preventDefault();
-            void guardarPerfil(formulario);
-        };
-        for (const control of Object.values(controlesPerfil)) {
-            control.addEventListener('input', actualizarEstadoPerfil);
-            control.addEventListener('change', actualizarEstadoPerfil);
-        }
-        panelDatosPersonales.replaceChildren(formulario, estadoPerfil);
-    }
-
-    async function guardarPerfil(formulario: HTMLFormElement): Promise<void> {
-        if (!formulario.reportValidity()) return;
-        const datos = leerPerfilActual();
-        if (!datos || !perfilModificado() || !botonGuardarPerfil || !estadoPerfil) return;
-        perfilGuardando = true;
-        botonGuardarPerfil.disabled = true;
-        for (const control of Object.values(controlesPerfil ?? {})) control.disabled = true;
-        estadoPerfil.textContent = 'Guardando cambios…';
-        try {
-            await guardarDatosPersonalesDocente(datos);
-            datosPersonalesGuardados = datos;
-            actualizarEstadoPerfil();
-            estadoPerfil.textContent = 'Cambios guardados.';
-        } catch (error) {
-            estadoPerfil.textContent = error instanceof Error ? error.message : 'No se pudieron guardar los datos personales.';
-        } finally {
-            perfilGuardando = false;
-            botonGuardarPerfil.disabled = false;
-            for (const control of Object.values(controlesPerfil ?? {})) control.disabled = false;
-        }
-    }
-
-    async function cargarDatosPersonales(): Promise<void> {
-        if (perfilCargado || perfilCargando) return;
-        perfilCargando = true;
-        panelDatosPersonales.replaceChildren(element('p', 'Cargando datos personales…'));
-        try {
-            const datos = await obtenerDatosPersonalesDocente();
-            renderizarDatosPersonales(datos);
-            perfilCargado = true;
-        } catch (error) {
-            panelDatosPersonales.replaceChildren(element('p',
-                error instanceof Error ? error.message : 'No se pudieron cargar los datos personales.'));
-        } finally {
-            perfilCargando = false;
-        }
+    const perfilModificado = (): boolean => formularioPerfil.modificado();
+    const descartarDatosPersonales = (): void => formularioPerfil.descartar();
+    function cargarDatosPersonales(): void {
+        if (perfilCargado) return;
+        perfilCargado = true;
+        void formularioPerfil.cargar();
     }
 
     let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;
@@ -948,7 +800,7 @@ export function createDocenteWorkspace(
     }
 
     async function puedeAbandonarBorrador(): Promise<boolean> {
-        if (perfilGuardando || eliminacionMateriasEnCurso || retiroSolicitudesEnCurso ||
+        if (eliminacionMateriasEnCurso || retiroSolicitudesEnCurso ||
             decisionesSolicitudesEnCurso || horariosGuardando) return false;
         const perfilPendiente = perfilModificado();
         const materiasPendientes = materiasSeleccionadas.size > 0;
