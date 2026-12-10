@@ -8,15 +8,29 @@ import {entitySql} from './entity-sql.js';
 import type {EntityName} from './api-contract.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {retirarAdhesionesActivas} from './solicitudes-materias.js';
+import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
+import {entityTable} from './entity-write.js';
+import {subtipos, usuarios, valoresAnonimos, type Entidad} from './datos-personales.js';
 
 const confirmacionRequerida = 'Deseo eliminar mi cuenta y entiendo que esta acción es irreversible';
 const adminsLock = 'ssot2026:account-deletion';
 const cuentas = entitySql('usuarios');
-const alumnos = entitySql('alumnos');
-const docentes = entitySql('docentes');
 const amistades = entitySql('amistades');
 const clases = entitySql('clases');
 const participantes = entitySql('participantes');
+
+/* Borra los datos personales de la cuenta en esa entidad (el usuario o su subtipo): qué datos son y
+   qué queda en cada uno lo define datos-personales.ts desde el SSOT. `extra`: otros campos a vaciar. */
+async function anonimizar(db: Pick<Pool, 'query'>, entity: Entidad, id: string, extra: Record<string, null> = {}): Promise<number> {
+    const valores = {...valoresAnonimos(entity), ...extra};
+    const nombres = Object.keys(valores);
+    const {rowCount} = await db.query(
+        `UPDATE ${entityTable(entity.name)} SET ${nombres.map((nombre, i) => `${quote(nombre)} = $${i + 1}`).join(', ')} ` +
+        `WHERE ${quote('id')} = $${nombres.length + 1}`,
+        [...nombres.map(nombre => valores[nombre]), id],
+    );
+    return rowCount ?? 0;
+}
 
 async function retirarClasesAlumno(db: Pick<Pool, 'query'>, idAlumno: string): Promise<boolean> {
     await bloquearAlumnos(db, [idAlumno]);
@@ -151,32 +165,26 @@ export function registerAccountDeletionApi(
                     `DELETE FROM ${amistades.table} WHERE ${amistades.column('alumno_a')} = $1 OR ${amistades.column('alumno_b')} = $1`,
                     [identity.id],
                 );
-                const profile = await client.query(
-                    `UPDATE ${alumnos.table} SET ${alumnos.column('nivel_academico')} = NULL WHERE ${alumnos.column('id')} = $1`,
-                    [identity.id],
-                );
-                if (profile.rowCount !== 1) throw new ApiFailure(409, 'No se encontró el perfil de alumno de esta cuenta.');
+                if (await anonimizar(client, subtipos.alumno, identity.id) !== 1) {
+                    throw new ApiFailure(409, 'No se encontró el perfil de alumno de esta cuenta.');
+                }
                 entitiesToPublish = new Set(['participantes', 'amistades', 'clases', 'avisos', 'alumnos']);
             } else if (account.rol === 'docente') {
                 await cancelarClasesDocente(client, identity.id);
                 await retirarAdhesionesActivas(client, identity.id);
-                const profile = await client.query(
-                    `UPDATE ${docentes.table} SET ${docentes.column('disponibilidad')} = NULL, ` +
-                    `${docentes.column('descripcion')} = NULL, ${docentes.column('direccion')} = NULL ` +
-                    `WHERE ${docentes.column('id')} = $1`,
-                    [identity.id],
-                );
-                if (profile.rowCount !== 1) throw new ApiFailure(409, 'No se encontró el perfil de docente de esta cuenta.');
+                // la agenda no es un dato personal, pero sin ella el docente deja de aparecer en las búsquedas
+                if (await anonimizar(client, subtipos.docente, identity.id, {disponibilidad: null} satisfies Partial<Record<keyof typeof subtipos.docente.fields, null>>) !== 1) {
+                    throw new ApiFailure(409, 'No se encontró el perfil de docente de esta cuenta.');
+                }
                 entitiesToPublish = new Set(['clases', 'avisos', 'solicitantes', 'solicitudes', 'docentes']);
             }
 
             const username = `eliminada-${identity.id}`;
             const passwordHash = await hashPassword(randomBytes(32).toString('hex'));
+            await anonimizar(client, usuarios, identity.id);
             const updated = await client.query(
                 `UPDATE ${cuentas.table} SET ${cuentas.column('usuario')} = $1, ` +
-                `${cuentas.column('nombre')} = 'Cuenta', ${cuentas.column('apellido')} = 'eliminada', ` +
-                `${cuentas.column('email')} = NULL, ${cuentas.column('telefono')} = NULL, ` +
-                `${cuentas.column('fecha_nacimiento')} = NULL, ${cuentas.column('contrasena_hash')} = $2, ` +
+                `${cuentas.column('contrasena_hash')} = $2, ` +
                 `${cuentas.column('recuperacion_hashes')} = '[]', ${cuentas.column('version_sesion')} = $3, ` +
                 `${cuentas.column('eliminada')} = TRUE WHERE ${cuentas.column('id')} = $4 ` +
                 `AND ${cuentas.column('eliminada')} IS NOT TRUE`,

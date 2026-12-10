@@ -17,15 +17,10 @@ import {browsing} from './browsing.js';
 import {textoBuscable} from './entity-query.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
 import {createRecoveryCodes} from './credentials.js';
+import {esRolRegistrable, subtipos, usuarios} from './datos-personales.js';
 import type {RegistroCampos, RegistroMaterias, RegistroResponse, RolRegistrable, StoredRow} from './api-contract.js';
 
-const usuarios = completeEntity(myContext, myEntities[authenticationEntity]);
-// la jerarquía disjunta: cada rol que se puede registrar, con la entidad de su subtipo
-export const subtipos = {
-    alumno: completeEntity(myContext, myEntities.alumnos),
-    docente: completeEntity(myContext, myEntities.docentes),
-} satisfies Record<RolRegistrable, unknown>;
-export const esRolRegistrable = (rol: unknown): rol is RolRegistrable => typeof rol === 'string' && Object.hasOwn(subtipos, rol);
+// el usuario y la jerarquía disjunta de sus subtipos, uno por rol, se definen en datos-personales.ts
 // las materias que ofrece un rol al registrarse, con la entidad que las guarda y el campo que lo nombra
 const ofertas: Partial<Record<RolRegistrable, {entity: EntityInfo<typeof myContext>; campo: string}>> = {
     docente: {entity: completeEntity(myContext, myEntities.dictados), campo: 'docente'},

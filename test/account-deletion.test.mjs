@@ -101,11 +101,14 @@ test('administrator account data is scrubbed in one transaction and invalidation
     assert.equal(response.status, 204);
     assert.equal(await response.text(), '');
     assert.ok(committed);
-    const update = queries.find(({sql}) => sql.startsWith('UPDATE "ssot"."usuarios"'));
+    // los datos personales salen de datos-personales.ts (el SSOT): los opcionales vacíos, los obligatorios anónimos
+    const datos = queries.find(({sql}) => sql.startsWith('UPDATE "ssot"."usuarios"') && sql.includes('"email"'));
+    assert.ok(datos);
+    assert.equal(datos.sql, 'UPDATE "ssot"."usuarios" SET "nombre" = $1, "apellido" = $2, "email" = $3, "telefono" = $4, "fecha_nacimiento" = $5 WHERE "id" = $6');
+    assert.deepEqual(datos.values, ['Cuenta', 'eliminada', null, null, null, identity.id]);
+    // y la cuenta: usuario, credenciales y la marca de eliminada
+    const update = queries.find(({sql}) => sql.startsWith('UPDATE "ssot"."usuarios"') && sql.includes('"eliminada" = TRUE'));
     assert.ok(update);
-    assert.match(update.sql, /"email" = NULL/);
-    assert.match(update.sql, /"telefono" = NULL/);
-    assert.match(update.sql, /"fecha_nacimiento" = NULL/);
     assert.match(update.sql, /"recuperacion_hashes" = '\[\]'/);
     assert.match(update.sql, /"eliminada" = TRUE/);
     assert.match(update.values[0], /^eliminada-admin-1$/);

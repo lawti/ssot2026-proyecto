@@ -1,34 +1,21 @@
-/* Los datos personales de cada uno (#80): el usuario y la fila del subtipo de su rol. Los campos son
-   los del SSOT, como en el registro (registro.ts), menos los que no se corrigen desde acá:
-   - el nombre de usuario, que es con lo que se entra;
-   - la contraseña, que se cambia en Mi cuenta con la actual (auth.ts);
-   - lo que fija el servidor (el rol y el id que el subtipo hereda);
-   - la disponibilidad, que el docente edita en su propia pantalla, con su grilla.
+/* Mis datos (#80): cada uno corrige sus datos personales, el usuario y la fila del subtipo de su rol.
+   Qué es un dato personal lo define datos-personales.ts, desde el SSOT (lo mismo que borra la
+   eliminación de cuentas). El usuario y la contraseña no van acá: la contraseña se cambia en Mi
+   cuenta con la actual (auth.ts); la disponibilidad del docente, en su grilla.
    Al guardar, la fila actual se completa con lo que cambió y se valida entera con prepareEntityWrite,
    con los mismos tipos y validadores que el alta y la planilla. */
 
 import express, {type Express} from 'express';
 import type {Pool, PoolClient} from 'pg';
-import {completeEntity, type EntityInfo} from 'system-definition';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
-import {authenticationEntity, myContext, myEntities} from './system.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {principal, type Authentication} from './auth.js';
-import {allowedFields, entityInputs} from './column-security.js';
+import {entityInputs} from './column-security.js';
 import {entityTable, prepareEntityWrite} from './entity-write.js';
-import {esRolRegistrable, subtipos} from './registro.js';
+import {datosPersonales as editables, escribibles, esRolRegistrable, subtipos, usuarios, type Entidad} from './datos-personales.js';
 import type {EntityName} from './api-contract.js';
 import type {EntityRow, LoginResponse, PerfilCampos, PerfilResponse, RolRegistrable} from './browser-contract.js';
 
-type Entidad = EntityInfo<typeof myContext>;
-type Campo = Entidad['fields'][string];
-const usuarios = completeEntity(myContext, myEntities[authenticationEntity]);
-const escribibles = (entity: Entidad): Campo[] => Object.values(allowedFields(entity, 'write'));
-
-// los campos escribibles que sí se corrigen desde el perfil
-const editables = (entity: Entidad): Campo[] => escribibles(entity).filter(field =>
-    field.transform !== 'username' && field.transform !== 'password' &&
-    field.name !== 'rol' && field.name !== 'id' && field.type !== 'disponibilidad');
 const noEditables = (entity: Entidad): string[] => {
     const nombres = new Set(editables(entity).map(field => field.name));
     return escribibles(entity).map(field => field.name).filter(name => !nombres.has(name));
