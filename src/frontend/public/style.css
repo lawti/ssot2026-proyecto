@@ -113,7 +113,7 @@ h3 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text); }
 .materias-lista > label + label { border-top: 1px solid var(--divider); }
 .materias-lista > label:hover { background: var(--hover); }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-input, select, button { font: inherit; border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; background: var(--surface); color: inherit; }
+input, select, textarea, button { font: inherit; border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; background: var(--surface); color: inherit; }
 button { cursor: pointer; font-weight: 600; }
 button:hover { background: var(--hover); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
@@ -160,7 +160,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #notifications-dialog .dialog-header h2 { margin: 0; }
 #notifications-dialog .dialog-header .close-btn { margin-left: auto; flex: none; }
 .field { margin: 12px 0; }
-.field > input, .field > select { width: 100%; margin-top: 4px; }
+.field > input, .field > select, .field > textarea { width: 100%; margin-top: 4px; }
+/* el texto largo del SSOT (textoLargo): un área de varias líneas que se agranda hacia abajo */
+.field > textarea { display: block; box-sizing: border-box; min-height: 6rem; resize: vertical; }
 .field-label { display: block; font-weight: 600; }
 .field > button[aria-haspopup=dialog] { width: 100%; margin-top: 4px; text-align: left; }
 .fecha-calendario-dialog { width: min(360px, calc(100% - 32px)); padding: 16px; }
@@ -389,13 +391,6 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla td.marcada.previsualizacion { background: var(--accent); }
 .disponibilidad-grilla.borrando td.previsualizacion { background: var(--accent-soft); }
 .disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-.docente-datos-personales { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(22vw, 320px); min-width: 0; margin-inline: auto; }
-.docente-datos-personales .field > label { display: block; font-weight: 600; text-align: left; }
-.docente-datos-personales .field > input, .docente-datos-personales .field > textarea { width: 100%; min-width: 0; }
-.docente-datos-personales .field > textarea { min-height: 144px; resize: vertical; }
-.docente-descripcion-field, .docente-datos-personales-acciones { grid-column: 1; }
-.docente-datos-personales-acciones { display: flex; justify-content: center; margin-top: 4px; }
-.docente-perfil-estado { margin: 8px 0; }
 .docente-materias-bloque { width: min(40vw, 480px); max-width: 100%; margin: 0 auto; }
 .docente-materias-bloque > h3, .docente-solicitudes-bloque > h3 { margin: 0 0 8px; text-align: left; font-weight: 700; }
 .docente-solicitudes-bloque { margin-top: 24px; }
@@ -556,7 +551,6 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
     to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (max-width: 640px) {
-    .docente-datos-personales { width: min(100%, 320px); min-width: 0; }
     .docente-materias-bloque { width: min(100%, 480px); }
     .docente-materias-dialog { width: calc(100% - 16px); padding: 16px; }
     .docente-materias-dialog-pie { flex-direction: column; align-items: stretch; }

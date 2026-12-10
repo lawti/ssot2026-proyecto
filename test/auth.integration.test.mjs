@@ -130,7 +130,7 @@ test('PostgreSQL: all authenticated accounts manage users with generic CRUD and 
     assert.equal(body.rows.length, 2);
     assert.deepEqual(body.columns.map(column => column.name), ['usuario', 'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'rol']);
     assert.deepEqual(body.pk, ['id']);
-    assert.deepEqual(body.inputs.map(column => column.type), ['text', 'text', 'text', 'text', 'text', 'fecha', 'rol', 'password']);
+    assert.deepEqual(body.inputs.map(column => column.type), ['text', 'text', 'text', 'email', 'text', 'fecha', 'rol', 'password']);
     // lo privado nunca sale: ni los hashes ni la versión de la sesión
     assert.doesNotMatch(JSON.stringify(body), /contrasena_hash|recuperacion_hashes|version_sesion/);
     assert.equal((await request('/api/entities/usuarios', 'POST', administrador('third'), second.token)).status, 204);

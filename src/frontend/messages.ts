@@ -10,6 +10,8 @@ const typeNames: Readonly<Record<string, string>> = {
     cuatrimestre: 'una opción de la lista',
     boolean: 'verdadero o falso',
     password: 'una contraseña válida',
+    email: 'un email válido, como nombre@dominio.com',
+    fecha: 'una fecha válida',
 };
 
 const messages: Readonly<Record<string, (details: Problem['details']) => string>> = {
@@ -19,6 +21,7 @@ const messages: Readonly<Record<string, (details: Problem['details']) => string>
     'ubicacion.presencialRequiereDireccion': () => 'Indicá una dirección para la clase presencial.',
     'clase.causaSegunEstado': () => 'Una clase rechazada, cancelada o retirada lleva causa; una que sigue o terminó, no.',
     'ubicacion.virtualRequiereUrl': () => 'El docente debe agregar la URL antes de aceptar una clase virtual.',
+    'usuario.fechaNacimientoFutura': () => 'La fecha de nacimiento no puede ser posterior a hoy.',
 };
 
 export function messageOf(problem: Problem, constraints?: EntityInputColumn['constraints']): string {

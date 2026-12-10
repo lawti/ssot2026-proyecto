@@ -3,6 +3,7 @@
    entre filas o entre tablas (superposición de clases, disponibilidad del docente) van en la app. */
 
 import {problem, type Problem} from 'system-definition';
+import {zonaHoraria} from './value-types.js';
 
 type Rol = 'alumno' | 'docente' | 'administrador';
 
@@ -101,5 +102,12 @@ export const fechasSegunMotivo = (fila: {
         ? [] : [problem('hasta', 'aviso.hastaNoAnterior', 'regular')];
 };
 
-export const validadores = {rolAlumno, rolDocente, amistadOrdenada, enviadaPorIntegrante, ubicacionSegunModalidad,
+/* Nadie nació en el futuro. "Hoy" es el de la zona de los usuarios (value-types.ts), no el del
+   servidor; las fechas YYYY-MM-DD se comparan como texto. */
+const hoyEnLaZona = (): string => new Intl.DateTimeFormat('en-CA', {timeZone: zonaHoraria}).format(new Date());
+export const fechaNacimientoPasada = (fila: {fecha_nacimiento: string | null}): readonly Problem[] =>
+    fila.fecha_nacimiento === null || fila.fecha_nacimiento <= hoyEnLaZona()
+        ? [] : [problem('fecha_nacimiento', 'usuario.fechaNacimientoFutura', 'regular')];
+
+export const validadores = {fechaNacimientoPasada, rolAlumno, rolDocente, amistadOrdenada, enviadaPorIntegrante, ubicacionSegunModalidad,
     horaFinPosterior, cierrePosterior, cierreSegunEstado, causaSegunEstado, fechaEsOcurrencia, fechasSegunMotivo};

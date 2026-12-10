@@ -6,7 +6,7 @@ type Column = EntityInputColumn;
 type Value = FieldValue;
 /* `widget` reemplaza al input en el campo cuando el valor se edita con otro control (el input queda
    oculto adentro, guardando el valor); `refresh` lo vuelve a dibujar cuando cambia su estado. */
-type Editor = {input: HTMLInputElement | HTMLSelectElement; read: () => Value; requiredWhenEnabled?: boolean;
+type Editor = {input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; read: () => Value; requiredWhenEnabled?: boolean;
     widget?: HTMLElement; refresh?: () => void};
 
 // el resumen de la semana y un botón que abre la grilla
@@ -57,6 +57,19 @@ function enumEditor(constraints: Column['constraints']): Editor {
 const editors = {
     text: (_constraints) => {
         const input = element('input');
+        return {input, read: () => input.value};
+    },
+    email: constraints => {
+        const input = element('input');
+        input.type = 'email';
+        input.autocomplete = 'email';
+        input.maxLength = constraints.maxLength ?? 524288;
+        return {input, read: () => input.value};
+    },
+    // un texto de varias líneas: se ve entero y se agranda a mano
+    textoLargo: (_constraints) => {
+        const input = element('textarea');
+        input.rows = 4;
         return {input, read: () => input.value};
     },
     password: constraints => {

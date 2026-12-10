@@ -74,7 +74,7 @@ const usuario = defineRecord(myTypes, {
     usuario: {type: 'text', label: 'Usuario', nullable: false, transform: 'username' as const},
     nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true},
     apellido: {type: 'text', label: 'Apellido', nullable: false, isName: true},
-    email: {type: 'text', label: 'Email'},
+    email: {type: 'email', label: 'Email'},
     telefono: {type: 'text', label: 'Teléfono'},
     fecha_nacimiento: {type: 'fecha', label: 'Fecha de nacimiento'},
     rol: {type: 'rol', label: 'Rol', nullable: false,
@@ -124,6 +124,7 @@ const usuarios = defineEntity(ctx1, {
     pk: ['id'],
     // id_rol es el destino de las fks de los subtipos: lo que hace disjunta a la jerarquía
     uks: {usuario_unico: ['usuario'], email_unico: ['email'], id_rol: ['id', 'rol']},
+    validators: ['fechaNacimientoPasada'],
 });
 
 const materias = defineEntity(ctx1, {
@@ -154,7 +155,7 @@ const docente = defineRecord(myTypes, {
     rol: {...usuario.rol, description: 'siempre docente'},
     disponibilidad: {type: 'disponibilidad', label: 'Disponibilidad', maxLength: slotsPorSemana,
         description: "un '0'/'1' por media hora de la semana, desde el lunes 00:00"},
-    descripcion: {type: 'text', label: 'Descripción', maxLength: 500},
+    descripcion: {type: 'textoLargo', label: 'Descripción', maxLength: 500},
     direccion: {type: 'text', label: 'Dirección para clases',
         description: 'ubicación donde el docente puede dar clases presenciales'},
 });
@@ -463,4 +464,6 @@ export const sqlMapping = {
     instante: sqlTypes.timestampWithTimeZone,
     disponibilidad: sqlTypes.text,
     password: sqlTypes.text,
+    email: sqlTypes.text,
+    textoLargo: sqlTypes.text,
 } satisfies SqlTypeMapping<typeof ssot>;
