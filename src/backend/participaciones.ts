@@ -12,7 +12,7 @@ import {completeEntity} from 'system-definition';
 import {ApiFailure} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {CausaCierre, MotivoAvisoClase} from './browser-contract.js';
+import type {CausaCierre, EstadoParticipante, MotivoAvisoClase} from './browser-contract.js';
 import {myContext, myEntities} from './system.js';
 
 type Db = Pick<Pool, 'query'>;
@@ -100,7 +100,7 @@ export async function sacarDeSolicitud(
     await db.query(
         `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
         `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3`,
-        [propio.estado === 'aceptado' ? 'baja' : 'rechazado', clase, alumno],
+        [(propio.estado === 'aceptado' ? 'baja' : 'rechazado') satisfies EstadoParticipante, clase, alumno],
     );
     await cerrarSiQuedaVacia(db, clase, cierre);
     const siguen = activos.filter(participante => participante.alumno !== alumno).map(participante => participante.alumno);

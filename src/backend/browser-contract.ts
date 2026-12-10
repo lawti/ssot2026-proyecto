@@ -115,6 +115,8 @@ export type DocenteClaseHorario = {
 };
 // los estados de una clase, como los define el SSOT (value-types.ts)
 export type EstadoClase = (typeof appTypeDefs)['estadoClase']['values'][number];
+// los estados de un alumno en una clase (value-types.ts)
+export type EstadoParticipante = (typeof appTypeDefs)['estadoParticipante']['values'][number];
 // por qué terminó una clase rechazada, cancelada o retirada (value-types.ts)
 export type CausaCierre = (typeof appTypeDefs)['causaCierre']['values'][number];
 export type DocenteClase = {
