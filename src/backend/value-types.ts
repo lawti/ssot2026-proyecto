@@ -52,6 +52,10 @@ export const appTypeDefs = {
     instante: {tsType: boxType<string>()},
     disponibilidad: {tsType: boxType<string>(), length: slotsPorSemana},
     password: {...commonTypeDefs.text, minLength: 12, maxLength: 128},
+    /** Una dirección de email: algo@dominio.algo, sin espacios. */
+    email: {tsType: boxType<string>()},
+    /** Un texto de varias líneas (una descripción): se guarda igual que text, se edita en un área de texto. */
+    textoLargo: {...commonTypeDefs.text},
 };
 
 // un entero entre minimum y maximum (sin tope si no tiene maximum)
@@ -101,6 +105,9 @@ const instanteValido = (value: string): boolean =>
     // ISO 8601 con zona: Z al escribir, +00:00 como lo devuelve Postgres al leer
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(new Date(value).getTime());
 
+// la forma de una dirección de email: alcanza para detectar un error de tipeo, no para saber si existe
+const emailValido = (value: string): boolean => value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
 const disponibilidadValida = (value: string): boolean =>
     value.length === appTypeDefs.disponibilidad.length && /^[01]*$/.test(value);
 
@@ -129,6 +136,8 @@ export const appTypeBehaviours = {
     instante: shapedTextBehaviour('instante', instanteValido),
     disponibilidad: shapedTextBehaviour('disponibilidad', disponibilidadValida),
     password: passwordBehaviour,
+    email: shapedTextBehaviour('email', emailValido),
+    textoLargo: commonTypeBehaviours.text,
 } satisfies TypeProvider<typeof appTypeDefs>;
 
 export type InputConstraints = {
@@ -160,4 +169,6 @@ export const inputConstraints = {
     instante: {minLength: null, maxLength: null},
     disponibilidad: {minLength: appTypeDefs.disponibilidad.length, maxLength: appTypeDefs.disponibilidad.length},
     password: {minLength: appTypeDefs.password.minLength, maxLength: appTypeDefs.password.maxLength},
+    email: {minLength: null, maxLength: 254},
+    textoLargo: {minLength: null, maxLength: null},
 } satisfies Record<keyof typeof appTypeDefs, InputConstraints>;
