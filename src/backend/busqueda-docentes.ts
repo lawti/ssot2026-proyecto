@@ -12,7 +12,7 @@ import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
 import {appTypeBehaviours, appTypeDefs, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
-import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
+import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, EstadoAmistad, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
 import {avisar, bloquearAlumnos, cerrarSiQuedaVacia} from './participaciones.js';
 import {myContext, myEntities} from './system.js';
@@ -265,7 +265,7 @@ async function buscarAmigosInvitados(
         `WHERE amistad.${amistades.column('estado')} = $3 ` +
         `AND ${sqlCuentaActiva('usuario')} ` +
         `AND usuario.${usuarios.column('usuario')} = ANY($2::text[]) FOR SHARE OF amistad`,
-        [alumno, usuariosInvitados, 'aceptada'],
+        [alumno, usuariosInvitados, 'aceptada' satisfies EstadoAmistad],
     );
     if (rows.length !== usuariosInvitados.length) {
         throw new ApiFailure(400, 'Solo podés invitar a alumnos que sean tus amigos.');
@@ -591,7 +591,7 @@ async function buscarAmigosDisponibles(
         `WHERE amistad.${amistades.column('estado')} = $2 ` +
         `AND ${sqlCuentaActiva('usuario')} ` +
         `ORDER BY usuario.${usuarios.column('apellido')}, usuario.${usuarios.column('nombre')}, usuario.${usuarios.column('usuario')}`,
-        [alumno, 'aceptada'],
+        [alumno, 'aceptada' satisfies EstadoAmistad],
     );
     const ocupados = await alumnosConChoque(db, amigos.map(amigo => amigo.id), reserva);
     return {amigos: amigos.filter(amigo => !ocupados.has(amigo.id))

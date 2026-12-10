@@ -7,6 +7,7 @@ import {hashPassword, readPassword, verifyPassword} from './credentials.js';
 import {entitySql} from './entity-sql.js';
 import {cuentaActiva, sqlCuentaActiva} from './cuenta-activa.js';
 import type {EntityName} from './api-contract.js';
+import type {EstadoClase, EstadoParticipante} from './browser-contract.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {retirarAdhesionesActivas} from './solicitudes-materias.js';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
@@ -44,7 +45,7 @@ async function retirarClasesAlumno(db: Pick<Pool, 'query'>, idAlumno: string): P
         `AND participante.${participantes.column('estado')} = ANY($2::text[]) ` +
         `AND clase.${clases.column('estado')} = ANY($3::text[]) ` +
         `ORDER BY clase.${clases.column('id')} FOR UPDATE OF clase`,
-        [idAlumno, estadosActivos, ['pendiente', 'aceptada']],
+        [idAlumno, estadosActivos, ['pendiente', 'aceptada'] satisfies EstadoClase[]],
     );
     for (const clase of rows) {
         if (clase.estado === 'pendiente') {
@@ -60,7 +61,7 @@ async function retirarClasesAlumno(db: Pick<Pool, 'query'>, idAlumno: string): P
             `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
             `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3 ` +
             `AND ${participantes.column('estado')} = $4`,
-            [propio.estado === 'aceptado' ? 'baja' : 'rechazado', clase.id, idAlumno, propio.estado],
+            [(propio.estado === 'aceptado' ? 'baja' : 'rechazado') satisfies EstadoParticipante, clase.id, idAlumno, propio.estado],
         );
         if (update.rowCount !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
         if (restantes.length) {
@@ -89,7 +90,7 @@ async function cancelarClasesDocente(db: Pick<Pool, 'query'>, idDocente: string)
         `AND clase.${clases.column('estado')} = ANY($2::text[]) ` +
         `AND participante.${participantes.column('estado')} = ANY($3::text[]) ` +
         `ORDER BY participante.${participantes.column('alumno')}`,
-        [idDocente, ['pendiente', 'aceptada'], estadosActivos],
+        [idDocente, ['pendiente', 'aceptada'] satisfies EstadoClase[], estadosActivos],
     );
     await bloquearAlumnos(db, activeStudents.rows.map(({alumno}) => alumno));
 
@@ -98,7 +99,7 @@ async function cancelarClasesDocente(db: Pick<Pool, 'query'>, idDocente: string)
         `FROM ${clases.table} WHERE ${clases.column('docente')} = $1 ` +
         `AND ${clases.column('estado')} = ANY($2::text[]) ` +
         `ORDER BY ${clases.column('id')} FOR UPDATE`,
-        [idDocente, ['pendiente', 'aceptada']],
+        [idDocente, ['pendiente', 'aceptada'] satisfies EstadoClase[]],
     );
     for (const clase of rows) {
         const estado = clase.estado === 'aceptada' ? 'cancelada' : 'rechazada';
