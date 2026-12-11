@@ -4,23 +4,31 @@ import express from 'express';
 import {writeFile} from 'node:fs/promises';
 import {withTestDatabase} from './helpers/database.mjs';
 import {withBrowser, until} from './helpers/browser.mjs';
-import {initializeUsers} from '../dist/backend/bootstrap.js';
+import {asegurarMateriaLibre, initializeUsers} from '../dist/backend/bootstrap.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {registerEntityEvents} from '../dist/backend/entity-events.js';
 import {registerRegistroApi} from '../dist/backend/registro.js';
 import {registerAmistadesApi} from '../dist/backend/amistades.js';
 import {registerSolicitudesMateriasApi} from '../dist/backend/solicitudes-materias.js';
+import {registerAlumnoClassesApi} from '../dist/backend/clases-alumnos.js';
+import {registerAvisosClasesApi} from '../dist/backend/avisos-clases.js';
+import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
+import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
+import {registerPerfilDocenteApi} from '../dist/backend/perfil-docente.js';
+import {registerPerfilApi} from '../dist/backend/perfil.js';
 
 test('table navigation and spreadsheet work with the real API', {timeout: 90000}, async () => {
     await withTestDatabase(async ({pool}) => {
         await initializeUsers(pool, {username: 'browser', password: 'browser-test-password'});
-        await pool.query("INSERT INTO ssot.planes (plan, descripcion) SELECT i, 'Plan ' || i FROM generate_series(1,201) i");
-        await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación')");
-        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true)");
-        await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) VALUES ('E001', 'Estudiante')");
-        await pool.query("INSERT INTO ssot.enrolamientos (legajo, cod_mat, cod_dep, año, cuatrimestre, nota, regularidad) VALUES ('E001', 'ALG', 'DC', 2026, '1C', 8, 'Regular')");
+        // como al arrancar el servidor: la materia Libre, que recibe el docente que se registra sin materias
+        await asegurarMateriaLibre(pool);
+        /* Más de una página de solicitudes de materias ya cerradas (zz-001 … zz-201, "Materia 001" …, que van después de las dos abiertas),
+           para la paginación, los filtros, el orden y las columnas fijas; las dos abiertas de abajo son las
+           que le llegan al admin como notificación. */
         const creada = new Date().toISOString();
+        await pool.query(`INSERT INTO ssot.solicitudes (id, materia, estado, creada, fecha_cierre)
+            SELECT 'zz-' || lpad(i::text, 3, '0'), 'Materia ' || lpad(i::text, 3, '0'), 'rechazada', $1, $1 FROM generate_series(1, 201) i`, [creada]);
         await pool.query(
             "INSERT INTO ssot.solicitudes (id, materia, estado, creada, fecha_cierre) VALUES " +
             "('ui-approval', 'Astronomía de prueba', 'abierta', $1, null), " +
@@ -35,6 +43,13 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         registerRegistroApi(app, pool, auth);
         registerAmistadesApi(app, pool, auth);
         registerSolicitudesMateriasApi(app, pool, auth, publish);
+        // las pantallas del alumno y del docente piden estas rutas al entrar (como en server.ts)
+        registerAlumnoClassesApi(app, pool, auth, publish);
+        registerAvisosClasesApi(app, pool, auth);
+        registerDocenteSearchApi(app, pool, auth);
+        registerDocenteClassesApi(app, pool, auth, publish);
+        registerPerfilDocenteApi(app, pool, auth, publish);
+        registerPerfilApi(app, pool, auth, publish);
         registerEntityApi(app, pool, auth, publish);
         app.use('/assets', express.static('dist/frontend'));
         app.use(express.static('src/frontend/public'));
@@ -93,12 +108,18 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                         const row=document.querySelector('tbody .selection-col input').getBoundingClientRect();
                         const left=(document.querySelector('thead .pinned-col') ?? document.querySelector('thead .selection-col')).getBoundingClientRect().right;
                         const right=document.querySelector('thead .row-actions').getBoundingClientRect().left;
-                        return {alignment: Math.abs(header.left-row.left),
+                        const anchos = {pantalla: innerWidth, scroll: document.querySelector('.table-scroll').clientWidth,
+                            seleccion: document.querySelector('thead .selection-col').getBoundingClientRect().width,
+                            fija: document.querySelector('thead .pinned-col')?.getBoundingClientRect().width ?? null,
+                            acciones: document.querySelector('thead .row-actions').getBoundingClientRect().width, zonaDatos: right-left};
+                        return {anchos, alignment: Math.abs(header.left-row.left),
                             selectionWidth: document.querySelector('thead .selection-col').getBoundingClientRect().width,
                             cues: [...document.querySelectorAll('.scroll-cue')].filter(button=>!button.disabled).map(button=>{
                                 const box=button.getBoundingClientRect();
                                 return {withinData: box.left >= left-1 && box.right <= right+1,
-                                    clickable: document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('.scroll-cue') === button};
+                                    clickable: document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('.scroll-cue') === button,
+                                    encima: (e => e && e.tagName + '.' + [...e.classList].join('.') + (e.dataset?.column ? '[' + e.dataset.column + ']' : ''))(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+                                    caja: [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)]};
                             })};`);
                     assert.ok(layout.alignment < 1, JSON.stringify(layout));
                     assert.equal(layout.selectionWidth, 44);
@@ -126,7 +147,8 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('#show-login').click(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
                 assert.equal(await evaluate("return !document.querySelector('#notifications').hidden && document.querySelector('#notifications').parentElement === document.querySelector('#tables-panel .dialog-header')"), true);
-                assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal')"), true);
+                // en un celular el menú de planillas no entra fijo al costado: se abre encima con ☰ (sheet-layout.ts)
+                assert.equal(await evaluate("return !document.querySelector('#open-tables').hidden && !document.querySelector('#workspace').classList.contains('docked')"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('#login-form h3').length"), 0);
                 await until(() => evaluate("return document.querySelector('#notifications').classList.contains('has-notifications')"));
                 await evaluate("document.querySelector('#notifications').click()");
@@ -156,6 +178,9 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await until(() => evaluate("return document.querySelector('#notifications-dialog').textContent.includes('No tienes notificaciones')"));
                 assert.equal(await evaluate("return document.querySelector('#notifications-status').textContent"), '');
                 assert.equal(await evaluate("return document.querySelector('#notifications-dialog .admin-notification-more') === null"), true);
+                // se cierra la campanita: abierta, tapa la planilla que se prueba después
+                await evaluate("document.querySelector('#notifications-dialog .close-btn').click()");
+                await until(() => evaluate("return !document.querySelector('#notifications-dialog').open"));
                 assert.equal(await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));
                     return row?.querySelector('.row-actions')?.lastElementChild.classList.contains('view-requesters') === true`), true);
                 await evaluate(`const row=[...document.querySelectorAll('tbody tr[data-key]')].find(row=>row.dataset.key.includes('ui-approval'));
@@ -168,26 +193,26 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('.solicitantes-dialog .close-btn').click()");
                 await until(() => evaluate("return !document.querySelector('.solicitantes-dialog')"));
                 assert.deepEqual(await evaluate(`return import('/assets/value-field.js').then(({createValueField}) => {
-                    const column={name:'choice',label:'Choice',type:'regularidad',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['Libre','Regular']}};
+                    const column={name:'choice',label:'Choice',type:'nivelAcademico',nullable:true,optionalOnUpdate:false,constraints:{minLength:null,maxLength:null,options:['secundario','universitario']}};
                     const nullable=createValueField(column,null), required=createValueField({...column,nullable:false});
                     const bool=createValueField({...column,type:'boolean'},false);
                     return {value:nullable.read(),none:nullable.input.options[0].text,
                         checkboxes:nullable.field.querySelectorAll('input[type=checkbox]').length,
                         optionalValid:nullable.input.checkValidity(),requiredValid:required.input.checkValidity(),falseValue:bool.read()};
                 })`), {value:null,none:'Ninguna',checkboxes:0,optionalValid:true,requiredValid:false,falseValue:false});
-                assert.equal(await evaluate("return document.querySelector('#workspace').classList.contains('docked')"), true);
-                await evaluate("const input=document.querySelector('#table-search'); input.value='planes'; input.dispatchEvent(new Event('input'))");
-                assert.deepEqual(await evaluate("return [...document.querySelectorAll('#table-list button')].filter(b=>!b.hidden).map(b=>b.textContent)"), ['Planes de Estudio']);
-                await until(() => evaluate("if (document.querySelector('#workspace').disabled) return false; document.querySelector('[data-entity=planes]').click(); return true;"));
-                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
-                assert.equal(await evaluate("return document.querySelector('#tables-panel').open"), true);
+                assert.equal(await evaluate("return document.querySelector('#workspace').classList.contains('docked')"), false);
+                await evaluate("const input=document.querySelector('#table-search'); input.value='solicitudes de'; input.dispatchEvent(new Event('input'))");
+                assert.deepEqual(await evaluate("return [...document.querySelectorAll('#table-list button')].filter(b=>!b.hidden).map(b=>b.textContent)"), ['Solicitudes de materia']);
+                await until(() => evaluate("if (document.querySelector('#workspace').disabled) return false; document.querySelector('[data-entity=solicitudes]').click(); return true;"));
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Solicitudes de materia'"));
+                assert.equal(await evaluate("return !document.querySelector('#open-tables').hidden && !document.querySelector('#workspace').classList.contains('docked')"), true);
                 assert.equal(await evaluate("return document.querySelectorAll('tbody tr').length"), 10);
                 await evaluate(`document.querySelector('[aria-label^="Filtrar por columnas"]').click();
-                    const input=document.querySelector('.column-filters [name=plan]');
+                    const input=document.querySelector('.column-filters [name=materia]');
                     input.closest('fieldset').previousElementSibling.querySelector('input').click();
-                    input.value='201'; document.querySelector('.column-filters form').requestSubmit();`);
+                    input.value='Materia 201'; document.querySelector('.column-filters form').requestSubmit();`);
                 await until(() => evaluate("return !document.querySelector('.column-filters') && document.querySelectorAll('tbody tr').length === 1"));
-                assert.equal(await evaluate("return document.querySelector('tbody [name=plan]').value"), '201');
+                assert.equal(await evaluate("return document.querySelector('tbody [name=materia]').value"), 'Materia 201');
                 await evaluate(`document.querySelector('[aria-label^="Filtrar por columnas"]').click();
                     [...document.querySelectorAll('.column-filters button')].find(b=>b.textContent==='Quitar filtros').click();
                     document.querySelector('.column-filters form').requestSubmit();`);
@@ -204,14 +229,19 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                         controls: document.querySelector('.sheet-controls').getBoundingClientRect().bottom <= bounds.top,
                         bottom: innerHeight - bounds.bottom, horizontal: scroll.scrollWidth > scroll.clientWidth};
                 `);
+                if (geometry.overflow) console.log('DESBORDE', JSON.stringify(await evaluate(`
+                    const ancho = document.documentElement.clientWidth;
+                    return {ancho, pagina: document.documentElement.scrollWidth, docked: document.querySelector('#workspace').classList.contains('docked'),
+                        anchos: [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > ancho + 1 && !e.closest('.table-scroll'))
+                            .slice(0, 6).map(e => e.tagName + '#' + e.id + '.' + [...e.classList].join('.') + ' ' + Math.round(e.getBoundingClientRect().right))};`)));
                 assert.equal(geometry.overflow, false);
                 assert.equal(geometry.controls, true);
                 assert.equal(geometry.horizontal, true);
                 for (const key of ['header', 'selection', 'actions']) assert.ok(geometry[key] <= 2, JSON.stringify(geometry));
                 assert.ok(geometry.bottom <= 10, JSON.stringify(geometry));
                 assert.equal(await evaluate("return [...document.querySelectorAll('tbody button')].filter(b=>!b.hidden).every(b=>b.getAttribute('aria-label') && b.getBoundingClientRect().height >= 44)"), true);
-                await evaluate("document.querySelector('th[data-column=descripcion] .column-pin').click()");
-                await until(() => evaluate("return document.querySelector('th.pinned-col')?.dataset.column === 'descripcion'"));
+                await evaluate("document.querySelector('th[data-column=materia] .column-pin').click()");
+                await until(() => evaluate("return document.querySelector('th.pinned-col')?.dataset.column === 'materia'"));
                 assert.equal(await evaluate("return document.querySelectorAll('th[aria-sort=ascending], th[aria-sort=descending]').length"), 0);
                 await evaluate("const scroll=document.querySelector('.table-scroll'); scroll.scrollLeft=scroll.scrollWidth; scroll.scrollTop=100");
                 await until(() => evaluate(`const cell=document.querySelector('tbody .pinned-col').getBoundingClientRect();
@@ -228,22 +258,23 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 500, deviceScaleFactor: 1, mobile: true});
                 // Paging, editing and adding reuse the existing editors while retaining the pin.
                 await evaluate("document.querySelector('.pagination [aria-label=Siguiente]').click()");
-                await until(() => evaluate("return document.querySelector('tbody [name=plan]')?.value === '11'"));
-                assert.equal(await evaluate("return document.querySelector('tbody .pinned-col [name=descripcion]').value"), 'Plan 11');
-                await evaluate("const input=document.querySelector('tbody .pinned-col [name=descripcion]'); input.value='Edited while pinned'; input.dispatchEvent(new Event('change',{bubbles:true}))");
+                // las filas van por clave: la página 1 son ui-approval, ui-rejection y zz-001 … zz-008; la 2 empieza en zz-009
+                await until(() => evaluate("return document.querySelector('tbody .pinned-col [name=materia]')?.value === 'Materia 009'"));
+                await evaluate("const input=document.querySelector('tbody .pinned-col [name=materia]'); input.value='Edited while pinned'; input.dispatchEvent(new Event('change',{bubbles:true}))");
                 await evaluate("document.querySelector('tbody tr [aria-label=Guardar]').click()");
-                await until(async () => (await pool.query('SELECT descripcion FROM ssot.planes WHERE plan=11')).rows[0]?.descripcion === 'Edited while pinned');
-                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('tbody .pinned-col [name=descripcion]')?.value === 'Edited while pinned'"));
-                await evaluate("document.querySelector('[aria-label=\"Agregar fila\"]').click(); document.querySelector('tr.new-row [name=descripcion]').value='Keep draft'; document.querySelector('th[data-column=plan] .column-pin').click()");
-                assert.equal(await evaluate("return document.querySelector('tr.new-row [name=descripcion]').value"), 'Keep draft');
-                assert.equal(await evaluate("return document.querySelectorAll('th.pinned-col').length === 1 && document.querySelector('tr.new-row .pinned-col').dataset.column === 'plan'"), true);
+                await until(async () => (await pool.query("SELECT materia FROM ssot.solicitudes WHERE id='zz-009'")).rows[0]?.materia === 'Edited while pinned');
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('tbody .pinned-col [name=materia]')?.value === 'Edited while pinned'"));
+                await evaluate("document.querySelector('[aria-label=\"Agregar fila\"]').click(); document.querySelector('tr.new-row [name=materia]').value='Keep draft'; document.querySelector('th[data-column=estado] .column-pin').click()");
+                assert.equal(await evaluate("return document.querySelector('tr.new-row [name=materia]').value"), 'Keep draft');
+                assert.equal(await evaluate("return document.querySelectorAll('th.pinned-col').length === 1 && document.querySelector('tr.new-row .pinned-col').dataset.column === 'estado'"), true);
                 await evaluate("document.querySelector('tr.new-row [aria-label=Cancelar]').click(); document.querySelector('#confirm-ok').click()");
                 await until(() => evaluate("return !document.querySelector('tr.new-row')"));
-                await evaluate("document.querySelector('th[data-column=plan] .column-label').click()");
-                await until(() => evaluate("return document.querySelector('th[data-column=plan]').getAttribute('aria-sort') === 'ascending' && document.querySelector('tbody [name=plan]')?.value === '1'"));
-                await evaluate("document.querySelector('th[data-column=plan] .column-pin').click()");
+                // por materia, de la A a la Z: la primera es la que se aceptó arriba
+                await evaluate("document.querySelector('th[data-column=materia] .column-label').click()");
+                await until(() => evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort') === 'ascending' && document.querySelector('tbody [name=materia]')?.value === 'Astronomía de prueba'"));
+                await evaluate("document.querySelector('th[data-column=estado] .column-pin').click()");
                 assert.equal(await evaluate("return document.querySelectorAll('.pinned-col').length"), 0);
-                assert.deepEqual(await evaluate("return [...document.querySelectorAll('thead [data-column]')].map(cell=>cell.dataset.column)"), ['plan','descripcion']);
+                assert.deepEqual(await evaluate("return [...document.querySelectorAll('thead [data-column]')].map(cell=>cell.dataset.column)"), ['materia', 'estado', 'creada', 'fecha_cierre']);
                 await evaluate("document.querySelector('.table-scroll').scrollLeft=0");
                 await until(() => evaluate("return document.querySelector('.scroll-cue[data-direction=left]').disabled && !document.querySelector('.scroll-cue[data-direction=right]').disabled"));
                 assert.equal(await evaluate("return getComputedStyle(document.querySelector('.scroll-cue[data-direction=right]')).visibility"), 'visible');
@@ -269,14 +300,14 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return getComputedStyle(document.querySelector('tbody .row-actions .action-label')).display !== 'none'"), true);
                 await until(() => evaluate("return [...document.querySelectorAll('.scroll-cue')].every(button=>getComputedStyle(button).display === 'none')"));
                 await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
-                await until(() => evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open"));
+                await until(() => evaluate("return !document.querySelector('#open-tables').hidden && !document.querySelector('#workspace').classList.contains('docked')"));
                 for (const [entity, label] of [['usuarios', 'Usuarios'], ['cancelaciones', 'Repeticiones canceladas']]) {
                     await evaluate(`document.querySelector('[data-entity=${entity}]').click()`);
                     await until(() => evaluate(`return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === '${label}'`));
-                    assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && document.querySelector('#tables-panel').open && !document.querySelector('#tables-panel').matches(':modal') && document.querySelector('#workspace').classList.contains('docked')"), true);
+                    assert.equal(await evaluate("return !document.querySelector('#open-tables').hidden && !document.querySelector('#workspace').classList.contains('docked')"), true);
                 }
                 // Wide populated sheets must scroll inside their viewport, never the page.
-                for (const [entity, label] of [['materias', 'Materias'], ['enrolamientos', 'Inscripciones']]) {
+                for (const [entity, label] of [['usuarios', 'Usuarios'], ['solicitudes', 'Solicitudes de materia']]) {
                     await evaluate(`document.querySelector('[data-entity=${entity}]').click()`);
                     await until(() => evaluate(`return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === '${label}'`));
                     for (const width of [320, 390]) {
@@ -298,21 +329,27 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 // A required reference to an empty entity blocks insertion and links to that entity.
                 // Runs last because it removes the sample rows; "Actualizar" reloads them, as no live event reports SQL changes.
                 const notice = "return [document.querySelector('[aria-label=\"Agregar fila\"]').disabled, ...[...document.querySelectorAll('.reference-notice > *')].map(e=>e.getAttribute('aria-label') ?? e.textContent)]";
-                await pool.query('DELETE FROM ssot.enrolamientos; DELETE FROM ssot.materias; DELETE FROM ssot.estudiantes; DELETE FROM ssot.departamentos');
-                await evaluate("document.querySelector('[data-entity=enrolamientos]').click()");
-                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Inscripciones'"));
+                /* Las materias que ofrece cada docente (dictados) necesitan al menos un docente y una materia. Se
+                   vacían las dos, con lo que depende de ellas: las adhesiones a solicitudes y los dictados. */
+                await pool.query('DELETE FROM ssot.solicitantes; DELETE FROM ssot.dictados; DELETE FROM ssot.docentes; DELETE FROM ssot.materias');
+                await evaluate("document.querySelector('[data-entity=dictados]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias que ofrece cada docente'"));
                 await evaluate("document.querySelector('[aria-label=Actualizar]').click()");
                 await until(async () => !await evaluate("return document.querySelector('#workspace').disabled") && (await evaluate(notice)).length > 1);
-                assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar inscripciones primero tiene que haber al menos 1 estudiante y 1 materia.', 'Ir a Estudiantes', 'Ir a Materias']);
-                await evaluate("document.querySelector('.reference-notice [aria-label=\"Ir a Materias\"]').click()");
-                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias'"));
-                assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar materias primero tiene que haber al menos 1 departamento.', 'Ir a Departamentos']);
-                await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('D1', 'Computación')");
+                assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar materias que ofrece cada docente primero tiene que haber al menos 1 docente y 1 materia.', 'Ir a Docentes', 'Ir a Materias']);
+                // con una materia, falta solo el docente
+                await pool.query("INSERT INTO ssot.materias (materia) VALUES ('Álgebra')");
                 await evaluate("document.querySelector('[aria-label=Actualizar]').click()");
-                await until(async () => !await evaluate("return document.querySelector('#workspace').disabled") && (await evaluate(notice)).length === 1);
+                await until(async () => !await evaluate("return document.querySelector('#workspace').disabled") && (await evaluate(notice)).length === 3);
+                assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar materias que ofrece cada docente primero tiene que haber al menos 1 docente.', 'Ir a Docentes']);
+                await evaluate("document.querySelector('.reference-notice [aria-label=\"Ir a Docentes\"]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Docentes'"));
+                // docentes solo necesita usuarios, que hay: se puede agregar
+                assert.deepEqual(await evaluate(notice), [false]);
                 await evaluate("document.querySelector('[aria-label=\"Agregar fila\"]').click()");
-                await until(() => evaluate("return [...document.querySelectorAll('tr.new-row select[aria-label]')].every(select=>select.options.length)"));
-                assert.deepEqual(await evaluate("return [...document.querySelectorAll('tr.new-row select[aria-label]')].map(select=>select.options[0].text)"), ['Elegí una opción…', 'Ninguna']);
+                await until(() => evaluate("return [...document.querySelectorAll('tr.new-row select')].every(select=>select.options.length)"));
+                // la referencia obligatoria (el usuario del docente) empieza sin elegir
+                assert.equal(await evaluate("return document.querySelector('tr.new-row select[name=id]').options[0].text"), 'Elegí una opción…');
                 await evaluate("document.querySelector('tr.new-row [aria-label=Cancelar]').click(); document.querySelector('#confirm-ok').click()");
                 await until(() => evaluate("return !document.querySelector('tr.new-row')"));
                 assert.deepEqual(errors, []);
@@ -321,24 +358,26 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('#close-account').click(); window.dispatchEvent(new Event('sessionexpired'))");
                 assert.equal(await evaluate("return !document.querySelector('#authentication').hidden && !document.querySelector('#identity-form').hidden && document.querySelector('#workspace').hidden && document.querySelector('#login-user').value === '' && !document.querySelector('dialog[open]')"), true);
                 await evaluate("document.querySelector('#login-user').value='browser-docente'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-teacher-password'; document.querySelector('#login-form').requestSubmit();");
-                await until(() => evaluate("return !document.querySelector('#workspace').hidden && document.querySelector('#notifications').hidden"));
+                // el docente también tiene campanita: los avisos de sus clases
+                await until(() => evaluate("return !document.querySelector('#workspace').hidden && !document.querySelector('#notifications').hidden"));
                 assert.deepEqual(errors, []);
                 await evaluate("window.dispatchEvent(new Event('sessionexpired'))");
-                await until(() => evaluate("return document.querySelector('#notifications').hidden"));
+                await until(() => evaluate("return document.querySelector('#notifications').hidden && !document.querySelector('#authentication').hidden"));
                 await evaluate("document.querySelector('#login-user').value='browser-alumno'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-student-password'; document.querySelector('#login-form').requestSubmit();");
                 await until(() => evaluate("return !document.querySelector('#notifications').hidden"));
                 assert.equal(await evaluate("return document.querySelector('#notifications').previousElementSibling.id === 'open-tables'"), true);
                 await until(() => evaluate("return document.querySelector('#notifications').classList.contains('has-notifications')"));
                 await evaluate("document.querySelector('#notifications').click()");
-                assert.equal(await evaluate(`const dialog=document.querySelector('#notifications-dialog');
+                // las notificaciones se cargan al abrir la campanita
+                await until(() => evaluate(`const dialog=document.querySelector('#notifications-dialog');
                     return dialog?.matches(':modal') === true && dialog.textContent.includes('Sol Amigo (browser-solicitante)')
-                        && dialog.querySelectorAll('.notification-action').length === 3`), true);
+                        && dialog.querySelectorAll('.notification-action').length === 3`));
                 await evaluate("document.querySelector('.notification-action.accept').click()");
                 await until(() => evaluate("return document.querySelector('#notifications-dialog')?.textContent.includes('No tienes notificaciones')"));
                 assert.equal(await evaluate("return !document.querySelector('#notifications-dialog').textContent.includes('Ahora sos amigo de Sol Amigo.')"), true);
                 assert.equal(await evaluate("return !document.querySelector('#notifications').classList.contains('has-notifications')"), true);
                 await evaluate("document.querySelector('#notifications-dialog .close-btn').click()");
-                await until(() => evaluate("return !document.querySelector('#notifications-dialog')"));
+                await until(() => evaluate("return !document.querySelector('#notifications-dialog').open"));
                 assert.deepEqual(errors, []);
             });
         } finally {
