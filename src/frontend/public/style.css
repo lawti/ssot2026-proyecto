@@ -30,6 +30,13 @@
     --class-confirmed: #f7a619;
     --class-confirmed-light: #ffd88c;
     --error: #d83b01;
+    /* categorías del calendario de Mis clases: esperando respuesta y en conflicto */
+    --cal-espera: #fde68a;
+    --cal-espera-borde: #ca8a04;
+    --cal-espera-texto: #5b4100;
+    --cal-conflicto: #b93a0e;
+    --cal-conflicto-borde: #8a2a06;
+    --cal-conflicto-texto: #ffffff;
     color-scheme: light;
     font-family: system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page);
 }
@@ -66,6 +73,12 @@
         --class-confirmed: #f7630c;
         --class-confirmed-light: #ff9a4f;
         --error: #f7894a;
+        --cal-espera: #4a3b13;
+        --cal-espera-borde: #d4a72c;
+        --cal-espera-texto: #ffe08a;
+        --cal-conflicto: #c2410c;
+        --cal-conflicto-borde: #ff8a50;
+        --cal-conflicto-texto: #ffffff;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -570,7 +583,6 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 
 /* Calendario semanal de "Mis clases" (calendario-clases.ts) */
 .calendario-navegacion { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.calendario-leyenda { font-size: .85rem; }
 .calendario-grilla { display: grid; grid-template-columns: 3.5rem repeat(7, minmax(110px, 1fr)); gap: 4px; overflow-x: auto; }
 .calendario-grilla > p { grid-column: 1 / -1; }
 .calendario-horas { margin: 2.2rem 0 0; padding: 0; list-style: none; position: relative; }
@@ -579,9 +591,17 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .calendario-dia.hoy h4 { color: var(--accent-text); }
 .calendario-dia > ol { position: relative; margin: 0; padding: 0; list-style: none; border-radius: 6px; background: repeating-linear-gradient(var(--surface), var(--surface) calc(var(--hora, 48px) - 1px), var(--divider) calc(var(--hora, 48px) - 1px), var(--divider) var(--hora, 48px)); }
 .calendario-evento { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; overflow: hidden; padding: 3px 5px; border-radius: 6px; font-size: .75rem; line-height: 1.25; color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); }
-.calendario-evento.pendiente { color: var(--accent-text); background: var(--accent-soft); border-style: dashed; }
-.calendario-evento.cancelada { text-decoration: line-through; opacity: .55; }
-.calendario-evento.falta { opacity: .45; }
+.calendario-evento.esperando, .calendario-muestra.esperando { color: var(--cal-espera-texto); background: var(--cal-espera); border-color: var(--cal-espera-borde); }
+.calendario-evento.conflicto, .calendario-muestra.conflicto { color: var(--cal-conflicto-texto); background: var(--cal-conflicto); border-color: var(--cal-conflicto-borde); }
+.calendario-evento.cancelada, .calendario-muestra.cancelada { color: var(--text-muted); background: var(--surface-alt); border-color: var(--border); }
+.calendario-evento.cancelada { text-decoration: line-through; }
+.calendario-evento.falta, .calendario-muestra.falta { color: var(--text-muted); background: var(--surface); border: 1px dashed var(--border-strong); }
+.calendario-icono { display: inline-flex; vertical-align: -1px; margin-right: 3px; }
+.calendario-icono svg { display: block; }
+.calendario-leyenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; padding: 0; list-style: none; font-size: .8rem; color: var(--text-muted); }
+.calendario-leyenda li { display: inline-flex; align-items: center; gap: 6px; }
+.calendario-muestra { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 16px; border-radius: 4px; color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); }
+.calendario-muestra .calendario-icono { margin: 0; }
 /* cada línea de un evento entra entera o termina en "…", nunca cortada a la mitad (calendario-clases.ts) */
 .calendario-evento > * { flex: none; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* la materia puede ocupar dos líneas; en un evento de una sola línea, va con la hora y "…" */
@@ -601,6 +621,12 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .mis-clases-columnas .calendario-evento { font-size: .75rem; }
 .mis-clases-columnas h2 { margin-top: 0; }
 .mis-clases-lista h2 + ul + h2 { margin-top: 20px; }
+/* la lista de clases sin viñetas: cada clase es un bloque, separado del siguiente */
+.mis-clases-lista > .dependency-list { list-style: none; padding-left: 0; }
+.mis-clases-lista > .dependency-list > li { padding: 8px 10px; border-radius: 6px; border-bottom: 1px solid var(--divider); }
+.mis-clases-lista .dependency-list ul { list-style: none; padding-left: 0; }
+/* los botones de cada clase (Faltar, Bajarme) separados del texto de arriba */
+.mis-clases-lista > .dependency-list > li > .actions { margin: 16px 0 6px; }
 .calendario-evento.resaltada { outline: 3px solid var(--accent-text); outline-offset: 1px; z-index: 2; box-shadow: 0 4px 12px rgb(0 0 0 / .2); }
 .mis-clases-lista li.resaltada { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .mis-clases-lista li { transition: background .15s; }
