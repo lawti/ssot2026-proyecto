@@ -14,8 +14,8 @@ export function createTableNavigation(select: (name: string) => void, notificati
     const notificationsNextSibling = notificationsButton.nextSibling;
     let fixedNavigation = false;
     const {schedule: layout, setHidden} = observeSheetLayout(panel, toggle, () => fixedNavigation);
+    // el layout (sheet-layout.ts) decide si el menú queda fijo; si se ve el ☰, es que no lo está
     toggle.onclick = () => {
-        if (fixedNavigation) return;
         if (workspace.classList.contains('docked')) return setHidden(true);
         setHidden(false);
         if (workspace.classList.contains('docked')) return;
@@ -23,7 +23,6 @@ export function createTableNavigation(select: (name: string) => void, notificati
         toggle.setAttribute('aria-expanded', 'true');
     };
     close.onclick = () => {
-        if (fixedNavigation) return;
         if (workspace.classList.contains('docked')) setHidden(true);
         else panel.close();
     };
@@ -54,7 +53,6 @@ export function createTableNavigation(select: (name: string) => void, notificati
             notificationsButton.hidden = entries.length === 0;
             header.insertBefore(notificationsButton, close);
             panel.hidden = entries.length === 0;
-            close.hidden = true;
             toggle.setAttribute('aria-label', 'Abrir planillas');
             toggle.title = 'Abrir planillas';
             toggle.textContent = '☰';
