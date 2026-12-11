@@ -50,6 +50,16 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
     const cerradas = element('ul');
     cerradas.className = 'dependency-list';
     let semanasVisibles = 2;
+    /* A qué fechas se puede faltar: con repeticiones fijas, a todas las que quedan; sin fin, a las de
+       las próximas semanasParaFaltar (unos tres meses). El servidor no pone horizonte a una fecha. */
+    const semanasParaFaltar = 12;
+    const maximoFechasParaFaltar = 100;
+    const fechasParaFaltar = (horario: AlumnoClase['horarios'][number], desde: string): string[] => {
+        const fechas = proximasFechas(horario, desde, maximoFechasParaFaltar);
+        if (horario.repeticiones !== null) return fechas;
+        const limite = sumarDias(desde, semanasParaFaltar * 7);
+        return fechas.filter(fecha => fecha <= limite);
+    };
     let filtroHistorial = 'todos';
 
     function datosDeClase(clase: AlumnoClase): HTMLElement[] {
@@ -100,7 +110,9 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         const fechas = element('ul');
         const limite = sumarDias(desde, semanasVisibles * 7);
         for (const horario of clase.horarios) {
-            for (const fecha of proximasFechas(horario, desde, 100).filter(fecha => fecha <= limite)) {
+            // las de las próximas semanas, y más adelante las que falta, para poder volver a ellas
+            for (const fecha of fechasParaFaltar(horario, desde)
+                .filter(fecha => fecha <= limite || horario.ausencias.includes(fecha))) {
                 const item = element('li');
                 const texto = `${fechaCorta(fecha)}, ${horario.horaInicio.slice(0, 5)}`;
                 if (horario.cancelaciones.includes(fecha)) {
@@ -135,15 +147,17 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         dialog.className = 'fecha-calendario-dialog';
         dialog.append(element('h2', `Faltar a ${clase.materia}`));
         const desde = hoy();
-        const limite = sumarDias(desde, semanasVisibles * 7);
         const fechas = [...new Set(clase.horarios.flatMap(horario =>
-            proximasFechas(horario, desde, 100)
-                .filter(fecha => fecha <= limite && !horario.cancelaciones.includes(fecha) && !horario.ausencias.includes(fecha)),
+            fechasParaFaltar(horario, desde)
+                .filter(fecha => !horario.cancelaciones.includes(fecha) && !horario.ausencias.includes(fecha)),
         ))].sort();
+        if (clase.horarios.some(horario => horario.repeticiones === null)) {
+            dialog.append(element('p', `Como la clase no tiene fecha de fin, se muestran las próximas ${semanasParaFaltar} semanas.`));
+        }
         const lista = element('div');
-        lista.className = 'actions';
+        lista.className = 'actions faltas-lista';
         if (!fechas.length) {
-            lista.append(element('p', 'No hay clases válidas próximas dentro del calendario disponible.'));
+            lista.append(element('p', 'No quedan fechas a las que puedas faltar.'));
         } else {
             for (const fecha of fechas) {
                 const boton = element('button', fechaLarga(fecha));
