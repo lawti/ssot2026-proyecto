@@ -9,7 +9,10 @@ import {crearSelectorMaterias} from './selector-materias.js';
 import {crearBuscadorPorNombre, nombreVisible} from './buscador-nombre.js';
 import {crearBotonVolver, crearCampoSelect, crearCamposPeriodicidad, crearEncabezadoPaso, crearIndicadorPasos, etiquetaFrecuencia, formatoDuracion, llenarDuraciones, type CamposPeriodicidad} from './campos-clase.js';
 
-type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase};
+/* duracionPedidaMinutos: la que eligió el alumno en la búsqueda, cuando el docente no llega a darla
+   y la reserva se ofrece con la que sí tiene (duracionMinutos). */
+type ContextoReserva = {fechaInicio: string; duracionMinutos: number; periodicidad: PeriodicidadClase;
+    duracionPedidaMinutos?: number};
 const maximoInvitadosEnPantalla = 100;
 // cuánto queda a la vista la confirmación de una solicitud enviada (se puede cerrar antes)
 const segundosConfirmacion = 3;
@@ -371,7 +374,12 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
             resumen.hidden = true;
             const actualizarResumen = (contexto: ContextoReserva): void => {
                 resumen.hidden = false;
+                const advertencia = contexto.duracionPedidaMinutos === undefined ? [] : [lineaTarjeta(
+                    `Buscaste ${formatoDuracion(contexto.duracionPedidaMinutos)}, pero en esos horarios este docente puede ` +
+                    `hasta ${formatoDuracion(contexto.duracionMinutos)}: la clase se reserva de ` +
+                    `${formatoDuracion(contexto.duracionMinutos)}.`, 'duracion-disponibilidad menor')];
                 resumen.replaceChildren(
+                    ...advertencia,
                     element('p', `${formatoDuracion(contexto.duracionMinutos)} por encuentro`),
                     element('p', `Frecuencia: ${etiquetaFrecuencia(contexto.periodicidad.intervaloSemanas)}`),
                     element('p', contexto.periodicidad.repeticiones === null
@@ -1070,9 +1078,14 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
             item.append(crearTarjetaPersona({
                 ...docente,
                 detalle: [...detalleDocente(docente), detalleDuracion],
+                // si no llega a la duración buscada, se le reserva la que tiene, con la advertencia
                 abrir: () => mostrarDetalleDocente(
                     docente, docente.disponibilidadCoincidente, docente.disponibilidadPendiente,
-                    contextoReserva,
+                    alcanzaDuracion ? contextoReserva : {
+                        ...contextoReserva,
+                        duracionMinutos: docente.duracionDisponibleMinutos,
+                        duracionPedidaMinutos: contextoReserva.duracionMinutos,
+                    },
                 ),
                 etiquetaAbrir: 'Ver horarios',
             }));
