@@ -15,10 +15,10 @@ import {rememberSheetContext} from './sheet-context.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
 import {crearBuscadorDocentes} from './busqueda-docentes.js';
 import {createDocenteWorkspace, notificacionesDocente} from './docente-workspace.js';
-import {crearAmistades, notificacionesAmistad} from './amistades.js';
+import {crearAmistades, notificacionesAmistad, type PestanaAmigos} from './amistades.js';
 import {combinarFuentes, crearCampanita} from './notificaciones.js';
 import {crearInvitacionesClase, notificacionesInvitacionesClase} from './invitaciones-clase.js';
-import {crearClasesAlumno, notificacionesAvisosClase} from './clases-alumno.js';
+import {crearClasesAlumno, destinoAvisoAlumno, notificacionesAvisosClase} from './clases-alumno.js';
 import {crearMisDatos} from './mis-datos.js';
 import {iniciarMensajesTemporales} from './mensajes-temporales.js';
 import {notificacionesAdministrador} from './notificaciones-admin.js';
@@ -56,15 +56,18 @@ let viewGeneration = 0;
 let currentEntity: EntityName | null = null;
 // las pantallas del alumno, en el mismo menú lateral que las del docente (navigation.sections)
 // Mis clases es la principal (#64): la primera del menú y la que se abre al entrar
-type OpcionesVistaAlumno = {semana?: string};
+type OpcionesVistaAlumno = {semana?: string; pestana?: string; enfocar?: string};
+const pestanasAmigos: readonly PestanaAmigos[] = ['buscar', 'solicitudes', 'amigos', 'bloqueados'];
 const vistasAlumno: Readonly<Record<string, {label: string; crear: (container: HTMLElement, opciones: OpcionesVistaAlumno) => void}>> = {
     clases: {label: 'Mis clases', crear: (container, opciones) =>
-        crearClasesAlumno(container, {...opciones, buscarDocente: () => mostrarVistaAlumno('docentes')})},
+        crearClasesAlumno(container, {...opciones, pestana: opciones.pestana === 'historial' ? 'historial' : 'clases',
+            buscarDocente: () => mostrarVistaAlumno('docentes')})},
     // después de pedir una clase, Mis clases en la semana de esa clase (#68)
     docentes: {label: 'Buscar docentes', crear: container => crearBuscadorDocentes(container, {
         alReservar: fecha => mostrarVistaAlumno('clases', {semana: fecha}),
     })},
-    amigos: {label: 'Amigos', crear: crearAmistades},
+    amigos: {label: 'Amigos', crear: (container, opciones) =>
+        crearAmistades(container, {pestana: pestanasAmigos.find(pestana => pestana === opciones.pestana) ?? 'buscar'})},
     invitaciones: {label: 'Invitaciones a clases', crear: crearInvitacionesClase},
     datos: {label: 'Mis datos', crear: crearMisDatos},
 };
@@ -628,16 +631,17 @@ initializeAuthentication(user => {
             mostrarVistaAlumno('clases');
             // cada notificación lleva a la pantalla donde se atiende (#67)
             campanita.usar(combinarFuentes(
-                notificacionesAmistad(campanita, status, () => mostrarVistaAlumno('amigos')),
+                notificacionesAmistad(campanita, status, pestana => mostrarVistaAlumno('amigos', {pestana})),
                 notificacionesInvitacionesClase(campanita, () => mostrarVistaAlumno('invitaciones')),
-                notificacionesAvisosClase(campanita, status, false, () => mostrarVistaAlumno('clases'))));
+                notificacionesAvisosClase(campanita, status, false, aviso => mostrarVistaAlumno('clases',
+                    {...destinoAvisoAlumno(aviso), ...(aviso.desde ? {semana: aviso.desde} : {})}))));
             actualizarNotificaciones();
         } else {
             // "Ver" en la campanita abre las solicitudes aprobadas en Configuración
-            let abrir = {abrirSolicitudesAprobadas: async (): Promise<void> => {}, abrirClases: (): void => {}};
+            let abrir: ReturnType<typeof createDocenteWorkspace> = {abrirSolicitudesAprobadas: async () => {}, abrirClases: () => {}};
             const docente = notificacionesDocente(campanita, () => abrir.abrirSolicitudesAprobadas());
             abrir = createDocenteWorkspace(content, navigation, hay => docente.aprobacionesPendientes(hay));
-            campanita.usar(combinarFuentes(docente.fuente, notificacionesAvisosClase(campanita, status, true, () => abrir.abrirClases())));
+            campanita.usar(combinarFuentes(docente.fuente, notificacionesAvisosClase(campanita, status, true, aviso => abrir.abrirClases(aviso))));
             actualizarNotificaciones();
         }
         return;

@@ -2,14 +2,14 @@ import {element} from './dom.js';
 import {elementoMateria, ordenarMaterias} from './materia-libre.js';
 import {esFechaDelHorario, hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
-import type {DocenteClase, DocenteClaseHorario, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
+import type {AvisoClase, DocenteClase, DocenteClaseHorario, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
 import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
 import {crearFormularioPerfil} from './mis-datos.js';
-import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
+import {enfocarDestino, type Campanita, type FuenteNotificaciones} from './notificaciones.js';
 
 const sections = [
     {name: 'clases', label: 'Clases'},
@@ -49,7 +49,7 @@ function crearLeyendaHorarios(): HTMLElement {
     aprobadas en Configuración y las clases. */
 export function createDocenteWorkspace(
     content: HTMLElement, navigation: DocenteNavigation, onAprobacionesPendientes: (hay: boolean) => void = () => {},
-): {abrirSolicitudesAprobadas: () => Promise<void>; abrirClases: () => void} {
+): {abrirSolicitudesAprobadas: () => Promise<void>; abrirClases: (aviso?: AvisoClase) => void} {
     const clases = element('section');
     clases.className = 'docente-view';
     clases.append(element('h2', 'Clases'));
@@ -90,6 +90,7 @@ export function createDocenteWorkspace(
     panelFinalizadas.hidden = true;
     let pestanaClasesElegida = false;
     let tabSolicitudesClases: HTMLButtonElement | undefined;
+    const tabsClases: HTMLButtonElement[] = [];
     [{label: 'Clases aceptadas', panel: panelAceptadas}, {label: 'Solicitudes', panel: panelSolicitudes}, {label: 'Finalizadas', panel: panelFinalizadas}]
         .forEach(({label, panel}, index) => {
             const tab = element('button', label);
@@ -108,6 +109,7 @@ export function createDocenteWorkspace(
                 if (panel === panelSolicitudes) marcarSolicitudesVistas();
             };
             clasesTablist.append(tab);
+            tabsClases.push(tab);
             if (panel === panelSolicitudes) tabSolicitudesClases = tab;
         });
     clases.append(clasesTablist, panelAceptadas, panelSolicitudes, panelFinalizadas);
@@ -170,7 +172,6 @@ export function createDocenteWorkspace(
         } catch { /* sin almacenamiento: se resaltan de nuevo la próxima vez */ }
     };
     let clasesCargadas = false;
-    let clasesCargando = false;
 
     function nombreParticipante({nombre, apellido}: DocenteClase['participantes'][number]): string {
         return `${nombre} ${apellido}`.trim();
@@ -603,6 +604,7 @@ export function createDocenteWorkspace(
         const cuerpo = element('tbody');
         for (const clase of filasClases) {
             const fila = element('tr');
+            fila.dataset['clase'] = clase.id; // para llegar a ella desde una notificación
             if (esSolicitud && !solicitudesVistas.has(clase.id)) fila.className = 'docente-solicitud-clase-nueva';
             fila.append(elementoMateria('td', clase.materia));
 
@@ -744,9 +746,15 @@ export function createDocenteWorkspace(
         );
     }
 
-    async function cargarClases(forzar = false): Promise<void> {
-        if (clasesCargando || (clasesCargadas && !forzar)) return;
-        clasesCargando = true;
+    // la carga en curso: quien llega mientras se carga (una notificación) espera a la misma
+    let cargaClases: Promise<void> | undefined;
+    function cargarClases(forzar = false): Promise<void> {
+        if (cargaClases) return cargaClases;
+        if (clasesCargadas && !forzar) return Promise.resolve();
+        cargaClases = cargarClasesAhora().finally(() => { cargaClases = undefined; });
+        return cargaClases;
+    }
+    async function cargarClasesAhora(): Promise<void> {
         listadoClases.replaceChildren(element('p', 'Cargando clases…'));
         listadoSolicitudesClases.replaceChildren(element('p', 'Cargando solicitudes de clases…'));
         try {
@@ -769,8 +777,6 @@ export function createDocenteWorkspace(
             const mensaje = error instanceof Error ? error.message : 'No se pudieron cargar las clases.';
             listadoClases.replaceChildren(element('p', mensaje));
             listadoSolicitudesClases.replaceChildren(element('p', mensaje));
-        } finally {
-            clasesCargando = false;
         }
     }
 
@@ -1512,7 +1518,18 @@ export function createDocenteWorkspace(
             await showSection('configuracion');
             if (seccionActual === 'configuracion') await seleccionarPestanaConfiguracion('materias');
         },
-        abrirClases: () => { void showSection('clases'); },
+        /* desde un aviso: la pestaña donde está esa clase ahora (aceptada, solicitud o finalizada),
+           con los datos al día, y la fila de la clase a la vista */
+        abrirClases: aviso => {
+            void (async () => {
+                await showSection('clases');
+                if (seccionActual !== 'clases' || !aviso) return;
+                await cargarClases(true);
+                const pestana = aviso.estadoClase === 'aceptada' ? 0 : aviso.estadoClase === 'pendiente' ? 1 : 2;
+                tabsClases[pestana]?.click();
+                enfocarDestino([panelAceptadas, panelSolicitudes, panelFinalizadas][pestana]!, aviso.clase);
+            })();
+        },
     };
 }
 

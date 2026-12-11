@@ -122,3 +122,15 @@ export function crearCampanita(button: HTMLButtonElement): Campanita {
         },
     };
 }
+
+/** Al llegar desde una notificación: la fila de esa clase (data-clase) se desplaza a la vista y se
+    marca un momento, para que se vea dónde está lo que cambió. Devuelve si la encontró. */
+export function enfocarDestino(raiz: ParentNode, clase: string): boolean {
+    const destino = raiz.querySelector<HTMLElement>(`[data-clase="${CSS.escape(clase)}"]`);
+    if (!destino) return false;
+    destino.classList.add('notificacion-destino');
+    const sinAnimacion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    destino.scrollIntoView({block: 'center', behavior: sinAnimacion ? 'auto' : 'smooth'});
+    setTimeout(() => destino.classList.remove('notificacion-destino'), 2500);
+    return true;
+}
