@@ -629,7 +629,12 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .mis-clases-columnas[hidden] { display: none; }
 .mis-clases-columnas > section { min-width: 0; }
 /* en su columna, el calendario entra entero (los 7 días) y queda a la vista mientras se recorre la lista */
-@media (min-width: 901px) { .mis-clases-calendario { position: sticky; top: 0; } }
+/* lado a lado, cada columna queda fija y la lista tiene su propio scroll: seguir una clase del
+   calendario desplaza la lista sin mover la página (clases-alumno.ts) */
+@media (min-width: 901px) {
+    .mis-clases-calendario { position: sticky; top: 0; }
+    .mis-clases-lista { position: sticky; top: 0; max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+}
 .mis-clases-columnas .calendario-grilla { grid-template-columns: 2.8rem repeat(7, minmax(58px, 1fr)); }
 .mis-clases-columnas .calendario-dia h4 { font-size: .8rem; }
 .mis-clases-columnas .calendario-evento { font-size: .75rem; }
