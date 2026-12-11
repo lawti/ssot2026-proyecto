@@ -10,7 +10,7 @@ import {element} from './dom.js';
 import {crearCalendarioClases, invitadosSinResponder} from './calendario-clases.js';
 import {nombreMateria} from './materia-libre.js';
 import {hoy, proximaFecha, proximasFechas, sumarDias} from './fechas.js';
-import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
+import {enfocarDestino, type Campanita, type FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
 const nombre = (persona: {nombre: string; apellido: string}): string => `${persona.nombre} ${persona.apellido}`;
@@ -38,7 +38,16 @@ function resumenCompaneros(clase: AlumnoClase): string {
 
 /** Mis clases. `semana`: la fecha cuya semana muestra el calendario al entrar (#68); `buscarDocente`:
     lleva a la búsqueda, que desde la vista principal tiene que estar a mano. */
-export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: string; buscarDocente?: () => void} = {}): void {
+export type PestanaClasesAlumno = 'clases' | 'historial';
+/** Adónde lleva un aviso de clase al alumno: las que siguen están en Clases; las terminadas, en Historial. */
+export const destinoAvisoAlumno = (aviso: AvisoClase): {pestana: PestanaClasesAlumno; enfocar: string} => ({
+    pestana: aviso.estadoClase === 'cerrada' || aviso.estadoClase === 'cancelada' ? 'historial' : 'clases',
+    enfocar: aviso.clase,
+});
+
+/** pestana y enfocar: al llegar desde una notificación, la pestaña que se abre y la clase que se muestra. */
+export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: string; buscarDocente?: () => void;
+    pestana?: PestanaClasesAlumno; enfocar?: string} = {}): void {
     const status = element('p');
     status.setAttribute('role', 'status');
     status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
@@ -209,6 +218,7 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
             cerradas.replaceChildren(...(filtradas.length
                 ? filtradas.map(clase => {
                     const fila = element('li');
+                    fila.dataset['clase'] = clase.id;
                     // la causa es un dato del SSOT (causa_cierre), no una frase del motivo
                     const porAusencia = clase.causaCierre === 'sin_alumnos';
                     fila.className = porAusencia
@@ -308,6 +318,7 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         };
         tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
         tablist.append(tab);
+        if (opciones.pestana === 'historial' && panel === panelHistorial) tab.click();
     });
     panelClases.id = 'alumno-clases-panel';
     panelClases.setAttribute('role', 'tabpanel');
@@ -360,7 +371,10 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         encabezado.append(buscar);
     }
     container.replaceChildren(encabezado, status, tablist, panelClases, panelHistorial);
-    void cargar();
+    void cargar().then(cargadas => {
+        const enfocar = opciones.enfocar;
+        if (cargadas && enfocar) enfocarDestino(opciones.pestana === 'historial' ? panelHistorial : columnaLista, enfocar);
+    });
 }
 
 const cierres: Partial<Record<EstadoClase, string>> = {
@@ -422,8 +436,10 @@ export function contenidoAvisoClase(aviso: AvisoClase, esDocente: boolean): (str
 }
 
 /** Los avisos de clases en la campanita; se marcan como vistos al cerrarla. */
-/** irAClases: Mis clases del alumno o las clases del docente, adonde lleva tocar un aviso (#67). */
-export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElement, esDocente: boolean, irAClases: () => void): FuenteNotificaciones {
+/** irAClases: Mis clases del alumno o las clases del docente, en la pestaña de esa clase, adonde lleva
+    tocar un aviso (#67). */
+export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElement, esDocente: boolean,
+    irAClases: (aviso: AvisoClase) => void): FuenteNotificaciones {
     let avisos: AvisoClase[] = [];
     return {
         async cargar() { avisos = (await listarAvisosClase()).avisos; },
@@ -436,7 +452,7 @@ export function notificacionesAvisosClase(campanita: Campanita, status: HTMLElem
             list.className = 'notification-list';
             list.append(...avisos.map(aviso => {
                 const item = element('li');
-                item.append(campanita.enlace(contenidoAvisoClase(aviso, esDocente), irAClases));
+                item.append(campanita.enlace(contenidoAvisoClase(aviso, esDocente), () => irAClases(aviso)));
                 item.className = 'notification-response';
                 return item;
             }));

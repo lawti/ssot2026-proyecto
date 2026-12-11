@@ -611,3 +611,6 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .mis-datos fieldset { display: grid; gap: 4px; margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .mis-datos legend { padding-inline: 4px; font-weight: 600; }
 .mis-datos .actions { justify-content: flex-start; }
+
+/* la fila a la que lleva una notificación (enfocarDestino en notificaciones.ts) se marca un momento */
+.notificacion-destino { outline: 3px solid var(--accent-text); outline-offset: 2px; background: var(--accent-soft); transition: background .3s; }

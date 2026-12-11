@@ -11,7 +11,9 @@ import type {Campanita, FuenteNotificaciones} from './notificaciones.js';
 
 const mensajeDeError = (error: unknown, otro: string): string => error instanceof Error ? error.message : otro;
 
-export function crearAmistades(container: HTMLElement): void {
+export type PestanaAmigos = 'buscar' | 'solicitudes' | 'amigos' | 'bloqueados';
+/** pestana: la que se abre, por ejemplo al llegar desde una notificación (#67). */
+export function crearAmistades(container: HTMLElement, opciones: {pestana?: PestanaAmigos} = {}): void {
     const status = element('p');
     status.setAttribute('role', 'status');
     status.dataset['temporal'] = ''; // el aviso de cada acción se borra solo (mensajes-temporales.ts)
@@ -172,12 +174,12 @@ export function crearAmistades(container: HTMLElement): void {
     panelBloqueados.hidden = true;
 
     const tabs = [
-        {label: 'Buscar', panel: panelBusqueda},
-        {label: 'Solicitudes', panel: panelSolicitudes},
-        {label: 'Mis amigos', panel: panelAmigos},
-        {label: 'Bloqueados', panel: panelBloqueados},
-    ];
-    tabs.forEach(({label, panel}, index) => {
+        {label: 'Buscar', panel: panelBusqueda, nombre: 'buscar'},
+        {label: 'Solicitudes', panel: panelSolicitudes, nombre: 'solicitudes'},
+        {label: 'Mis amigos', panel: panelAmigos, nombre: 'amigos'},
+        {label: 'Bloqueados', panel: panelBloqueados, nombre: 'bloqueados'},
+    ] as const satisfies readonly {label: string; panel: HTMLDivElement; nombre: PestanaAmigos}[];
+    tabs.forEach(({label, panel, nombre}, index) => {
         const tab = element('button', label);
         tab.type = 'button';
         tab.id = `amigos-tab-${index}`;
@@ -193,6 +195,7 @@ export function crearAmistades(container: HTMLElement): void {
             panelBloqueados.hidden = panel !== panelBloqueados;
         };
         tablist.append(tab);
+        if (nombre === opciones.pestana) tab.click();
     });
 
     container.replaceChildren(
@@ -216,15 +219,16 @@ const accionesNotificacion = [
 
 /** Las notificaciones del alumno: las solicitudes de amistad que recibió, para responderlas ahí
     mismo, y las respuestas a las que envió, que se marcan como vistas al cerrar el diálogo. */
-/** irAAmigos: la pantalla de amigos, adonde lleva tocar una notificación (#67). */
-export function notificacionesAmistad(campanita: Campanita, status: HTMLElement, irAAmigos: () => void): FuenteNotificaciones {
+/** irAAmigos: la pantalla de amigos en la pestaña de esa notificación, adonde lleva tocarla (#67): una
+    solicitud recibida, a Solicitudes; una aceptada, a Mis amigos; rechazada o bloqueada, a Buscar. */
+export function notificacionesAmistad(campanita: Campanita, status: HTMLElement, irAAmigos: (pestana: PestanaAmigos) => void): FuenteNotificaciones {
     let solicitudes: AlumnoAmistad[] = [];
     let respuestas: AvisoAmistad[] = [];
 
     function renderizarSolicitud(solicitud: AlumnoAmistad): HTMLLIElement {
         const item = element('li');
         item.className = 'notification-request';
-        const name = campanita.enlace(nombreVisible(solicitud), irAAmigos);
+        const name = campanita.enlace(nombreVisible(solicitud), () => irAAmigos('solicitudes'));
         name.classList.add('notification-name');
         const actions = element('div');
         actions.className = 'notification-actions';
@@ -286,7 +290,8 @@ export function notificacionesAmistad(campanita: Campanita, status: HTMLElement,
                 list.className = 'notification-list';
                 list.append(...respuestas.map(aviso => {
                     const item = element('li');
-                    item.append(campanita.enlace(`${nombreVisible(aviso)} ${avisos[aviso.estado]}`, irAAmigos));
+                    item.append(campanita.enlace(`${nombreVisible(aviso)} ${avisos[aviso.estado]}`,
+                        () => irAAmigos(aviso.estado === 'aceptada' ? 'amigos' : 'buscar')));
                     item.className = 'notification-response';
                     return item;
                 }));
