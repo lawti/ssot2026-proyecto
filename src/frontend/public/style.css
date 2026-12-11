@@ -631,9 +631,11 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 /* en su columna, el calendario entra entero (los 7 días) y queda a la vista mientras se recorre la lista */
 /* lado a lado, cada columna queda fija y la lista tiene su propio scroll: seguir una clase del
    calendario desplaza la lista sin mover la página (clases-alumno.ts) */
+/* lado a lado, cada columna tiene su propio scroll dentro del alto que le da clases-alumno.ts
+   (ajustarAltoColumnas): seguir una clase del calendario desplaza la lista sin mover la página */
 @media (min-width: 901px) {
-    .mis-clases-calendario { position: sticky; top: 0; }
-    .mis-clases-lista { position: sticky; top: 0; max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+    .mis-clases-columnas { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    .mis-clases-calendario, .mis-clases-lista { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 }
 .mis-clases-columnas .calendario-grilla { grid-template-columns: 2.8rem repeat(7, minmax(58px, 1fr)); }
 .mis-clases-columnas .calendario-dia h4 { font-size: .8rem; }
