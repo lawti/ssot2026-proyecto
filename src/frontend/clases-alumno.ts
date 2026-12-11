@@ -347,20 +347,28 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
     const ladoALado = window.matchMedia('(min-width: 901px)');
     const sinAnimacion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let ultimaLlevada = '';
-    /* el alto de la lista es lo que queda de ventana debajo de ella: arriba de todo la página la empuja
-       hacia abajo, y una lista del alto de la ventana dejaría su final (y la última clase) fuera de la vista */
-    const ajustarAltoLista = (): void => {
-        if (!columnaLista.isConnected) {
-            window.removeEventListener('scroll', ajustarAltoLista);
-            window.removeEventListener('resize', ajustarAltoLista);
+    /* Lado a lado, las dos columnas ocupan lo que queda de ventana debajo del encabezado y cada una
+       tiene su propio scroll (style.css): la rueda sobre el calendario mueve el calendario, sobre la
+       lista mueve la lista, y la página queda quieta. El alto se recalcula si cambia la ventana o lo
+       de arriba (un mensaje de estado, otra pestaña). Con poca altura, un mínimo, y la página se mueve. */
+    const altoMinimoColumnas = 360;
+    const ajustarAltoColumnas = (): void => {
+        if (!panelClases.isConnected) {
+            window.removeEventListener('resize', ajustarAltoColumnas);
+            observador.disconnect();
             return;
         }
-        columnaLista.style.maxHeight = ladoALado.matches
-            ? `${Math.max(200, window.innerHeight - Math.max(columnaLista.getBoundingClientRect().top, 0) - 8)}px` : '';
+        if (!ladoALado.matches || panelClases.hidden) {
+            panelClases.style.height = '';
+            return;
+        }
+        const arribaEnLaPagina = panelClases.getBoundingClientRect().top + window.scrollY;
+        panelClases.style.height = `${Math.max(altoMinimoColumnas, window.innerHeight - arribaEnLaPagina - 8)}px`;
     };
-    window.addEventListener('scroll', ajustarAltoLista, {passive: true});
-    window.addEventListener('resize', ajustarAltoLista);
-    requestAnimationFrame(ajustarAltoLista);
+    const observador = new ResizeObserver(ajustarAltoColumnas);
+    observador.observe(container);
+    window.addEventListener('resize', ajustarAltoColumnas);
+    requestAnimationFrame(ajustarAltoColumnas);
     const llevarALaLista = (origen: HTMLElement | null, ids: readonly string[]): void => {
         if (!origen) { ultimaLlevada = ''; return; }
         if (!columnaCalendario.contains(origen) || !ladoALado.matches) return;
