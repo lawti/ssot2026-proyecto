@@ -371,7 +371,8 @@ function textoPrincipalAvisoClase(aviso: AvisoClase, esDocente: boolean): string
     case 'asistencia':
         return `${alumno} volvió a confirmar que va a ir a ${clase} ${rango}.`;
     case 'solicitud':
-        return `${alumno} creó una nueva solicitud para ${clase}.`;
+        // la solicitud es la clase que se pide: no "una solicitud para la solicitud de…"
+        return `${alumno} pidió una clase de ${aviso.materia}.`;
     case 'ausencia':
         return `${alumno} no va a ir a ${clase} ${rango}.`;
     case 'sin_alumnos':
