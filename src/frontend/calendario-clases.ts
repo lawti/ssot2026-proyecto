@@ -21,6 +21,8 @@ export type EventoCalendario = {
     esperandoAmigos: boolean;
     /** cancelada: esa fecha no se da; falta: el alumno avisó que no va */
     fechaEstado: 'normal' | 'cancelada' | 'falta';
+    /** se pisa con otra clase de esa misma fecha a la que el alumno va (ni cancelada ni con falta) */
+    conflicto: boolean;
     /** columna dentro del día, para los eventos que se pisan, y cuántas hay */
     carril: number;
     carriles: number;
@@ -42,7 +44,7 @@ export function lunesDe(fecha: string): string {
 /** Los eventos de la semana que empieza el lunes `lunes`, ordenados y con su carril si se pisan. */
 export function eventosDeLaSemana(clases: readonly AlumnoClase[], lunes: string): EventoCalendario[] {
     const domingo = sumarDias(lunes, 6);
-    const eventos: Omit<EventoCalendario, 'carril' | 'carriles'>[] = [];
+    const eventos: Omit<EventoCalendario, 'carril' | 'carriles' | 'conflicto'>[] = [];
     for (const clase of clases) {
         if (clase.estado !== 'aceptada' && clase.estado !== 'pendiente') continue;
         for (const horario of clase.horarios) {
@@ -65,6 +67,11 @@ export function eventosDeLaSemana(clases: readonly AlumnoClase[], lunes: string)
         }
     }
     eventos.sort((a, b) => a.dia - b.dia || a.inicioMinutos - b.inicioMinutos || a.finMinutos - b.finMinutos);
+    /* un conflicto: dos clases a las que va, el mismo día, que se pisan. Una pendiente que se pisa con
+       otra la pierde si aceptan la otra primero (resolverChoques en clases-docentes.ts) */
+    const vaA = (evento: typeof eventos[number]): boolean => evento.fechaEstado === 'normal';
+    const conConflicto = eventos.map(evento => ({...evento, conflicto: vaA(evento) && eventos.some(otro => otro !== evento &&
+        vaA(otro) && otro.fecha === evento.fecha && otro.inicioMinutos < evento.finMinutos && evento.inicioMinutos < otro.finMinutos)}));
     // los que se pisan (un mismo día, horarios superpuestos) van uno al lado del otro
     const conCarril: EventoCalendario[] = [];
     let grupo: EventoCalendario[] = [];
@@ -74,7 +81,7 @@ export function eventosDeLaSemana(clases: readonly AlumnoClase[], lunes: string)
         for (const evento of grupo) conCarril.push({...evento, carriles});
         grupo = [];
     };
-    for (const evento of eventos) {
+    for (const evento of conConflicto) {
         const previo = grupo[0];
         if (previo && (previo.dia !== evento.dia || evento.inicioMinutos >= finGrupo)) cerrarGrupo();
         if (!grupo.length) finGrupo = -1;
@@ -127,10 +134,43 @@ export function agruparSolapados<T extends Pick<EventoCalendario, 'inicioMinutos
     return grupos;
 }
 
+/* Cada evento se ve según una categoría, con su color y su ícono (la leyenda las explica):
+   confirmada, esperando respuesta, en conflicto, fecha cancelada o fecha a la que falta. */
+export type CategoriaEvento = 'aceptada' | 'esperando' | 'conflicto' | 'cancelada' | 'falta';
+export const categoriaDe = (evento: Pick<EventoCalendario, 'fechaEstado' | 'conflicto' | 'tipo'>): CategoriaEvento =>
+    evento.fechaEstado !== 'normal' ? evento.fechaEstado
+        : evento.conflicto ? 'conflicto' : evento.tipo === 'pendiente' ? 'esperando' : 'aceptada';
+/** La de un bloque de clases que se pisan: el conflicto manda; si no, la de la primera que no es una fecha suelta. */
+export const categoriaDeGrupo = (grupo: readonly Pick<EventoCalendario, 'fechaEstado' | 'conflicto' | 'tipo'>[]): CategoriaEvento => {
+    const categorias = grupo.map(categoriaDe);
+    return (['conflicto', 'aceptada', 'esperando', 'falta', 'cancelada'] as const).find(una => categorias.includes(una)) ?? 'aceptada';
+};
+const leyendas: Record<CategoriaEvento, string> = {
+    aceptada: 'Confirmada', esperando: 'Esperando respuesta', conflicto: 'Se superpone con otra',
+    cancelada: 'Fecha cancelada', falta: 'Vas a faltar',
+};
+// íconos de 16×16 dibujados con currentColor, así toman el color del texto de cada categoría
+const trazo = 'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
+const iconos: Record<CategoriaEvento, string> = {
+    aceptada: `<path d="M3 8.5l3.2 3.2L13 4.8" ${trazo}/>`,
+    esperando: `<circle cx="8" cy="8" r="6.2" ${trazo}/><path d="M8 4.6V8l2.4 1.6" ${trazo}/>`,
+    conflicto: `<path d="M8 1.8L14.8 13.8H1.2Z" ${trazo}/><path d="M8 6.2v3.4" ${trazo}/><circle cx="8" cy="11.7" r="1" fill="currentColor"/>`,
+    cancelada: `<path d="M4 4l8 8M12 4l-8 8" ${trazo}/>`,
+    falta: `<circle cx="8" cy="8" r="6.2" ${trazo}/><path d="M3.6 12.4l8.8-8.8" ${trazo}/>`,
+};
+export function iconoCategoria(categoria: CategoriaEvento): HTMLSpanElement {
+    const icono = element('span');
+    icono.className = 'calendario-icono';
+    icono.setAttribute('aria-hidden', 'true');
+    icono.innerHTML = `<svg viewBox="0 0 16 16" width="12" height="12">${iconos[categoria]}</svg>`;
+    return icono;
+}
+
 const notaDeEstado = (evento: EventoCalendario): string =>
     evento.fechaEstado === 'cancelada' ? ' · cancelada'
-        : evento.fechaEstado === 'falta' ? ' · faltás' : evento.esperandoAmigos ? ' · esperando a tus amigos'
-        : evento.tipo === 'pendiente' ? ' · pendiente' : '';
+        : evento.fechaEstado === 'falta' ? ' · faltás'
+        : `${evento.conflicto ? ' · se superpone con otra clase' : ''}${evento.esperandoAmigos ? ' · esperando a tus amigos'
+            : evento.tipo === 'pendiente' ? ' · esperando al docente' : ''}`;
 const horarioDe = (inicio: number, fin: number): string => `${hora(inicio)}–${hora(fin)}`;
 const ubicar = (item: HTMLElement, inicio: number, fin: number, desde: number): void => {
     item.style.top = `${(inicio - desde) / 60 * pixelesPorHora}px`;
@@ -142,17 +182,19 @@ const descripcion = (evento: EventoCalendario): string =>
 
 function crearEvento(evento: EventoCalendario, desde: number): HTMLLIElement {
     const item = element('li');
-    item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado}`;
+    const categoria = categoriaDe(evento);
+    item.className = `calendario-evento ${evento.tipo} ${evento.fechaEstado} ${categoria}`;
     item.dataset['clase'] = evento.clase; // para resaltarla junto con la lista (#64)
     item.tabIndex = 0;
     ubicar(item, evento.inicioMinutos, evento.finMinutos, desde);
     item.title = descripcion(evento);
     item.setAttribute('aria-label', item.title);
     const materia = elementoMateria('strong', evento.materia);
+    materia.prepend(iconoCategoria(categoria));
     /* cada línea entra entera o termina en "…"; si no entran las tres, primero se va el docente, y en
        una clase muy corta queda una sola línea: la hora y la materia */
     if (lineasQueEntran(evento.finMinutos - evento.inicioMinutos) === 1) {
-        materia.prepend(`${hora(evento.inicioMinutos)} `);
+        materia.firstElementChild!.after(`${hora(evento.inicioMinutos)} `);
         item.classList.add('una-linea');
         item.append(materia);
     } else {
@@ -170,7 +212,8 @@ function crearGrupo(grupo: readonly EventoCalendario[], desde: number): HTMLLIEl
     const inicio = Math.min(...grupo.map(evento => evento.inicioMinutos));
     const fin = Math.max(...grupo.map(evento => evento.finMinutos));
     const item = element('li');
-    item.className = `calendario-evento grupo ${grupo.some(evento => evento.tipo === 'aceptada') ? 'aceptada' : 'pendiente'}`;
+    const categoria = categoriaDeGrupo(grupo);
+    item.className = `calendario-evento grupo ${grupo.some(evento => evento.tipo === 'aceptada') ? 'aceptada' : 'pendiente'} ${categoria}`;
     item.dataset['clases'] = grupo.map(evento => evento.clase).join(' ');
     item.tabIndex = 0;
     ubicar(item, inicio, fin, desde);
@@ -179,9 +222,13 @@ function crearGrupo(grupo: readonly EventoCalendario[], desde: number): HTMLLIEl
     const materias = [...new Set(grupo.map(evento => nombreMateria(evento.materia)))].join(', ');
     if (lineasQueEntran(fin - inicio) === 1) {
         item.classList.add('una-linea');
-        item.append(element('strong', `${hora(inicio)} · ${grupo.length} clases`));
+        const titulo = element('strong', `${hora(inicio)} · ${grupo.length} clases`);
+        titulo.prepend(iconoCategoria(categoria));
+        item.append(titulo);
     } else {
-        item.append(element('strong', `${grupo.length} clases a la vez`), element('span', horarioDe(inicio, fin)), element('span', materias));
+        const titulo = element('strong', `${grupo.length} clases a la vez`);
+        titulo.prepend(iconoCategoria(categoria));
+        item.append(titulo, element('span', horarioDe(inicio, fin)), element('span', materias));
     }
     return item;
 }
@@ -206,8 +253,17 @@ export function crearCalendarioClases(semana?: string): {elemento: HTMLElement; 
     const titulo = element('h3');
     titulo.setAttribute('aria-live', 'polite');
     navegacion.append(anterior, actual, siguiente);
-    const leyenda = element('p', 'Lleno: clase aceptada · punteado: solicitud pendiente · tachado: fecha cancelada · atenuado: vas a faltar');
-    leyenda.className = 'muted calendario-leyenda';
+    const leyenda = element('ul');
+    leyenda.className = 'calendario-leyenda';
+    leyenda.setAttribute('aria-label', 'Referencias');
+    for (const [categoria, texto] of Object.entries(leyendas) as [CategoriaEvento, string][]) {
+        const muestra = element('span');
+        muestra.className = `calendario-muestra ${categoria}`;
+        muestra.append(iconoCategoria(categoria));
+        const item = element('li');
+        item.append(muestra, texto);
+        leyenda.append(item);
+    }
     const grilla = element('div');
     grilla.className = 'calendario-grilla';
     elemento.append(titulo, navegacion, leyenda, grilla);

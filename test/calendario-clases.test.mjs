@@ -1,7 +1,7 @@
 /* El calendario de "Mis clases" (issue #34): qué cae en cada semana. src/frontend/calendario-clases.ts */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {agruparSolapados, eventosDeLaSemana, franjaVisible, invitadosSinResponder, lineasQueEntran, lunesDe} from '../dist/frontend/calendario-clases.js';
+import {agruparSolapados, categoriaDe, categoriaDeGrupo, eventosDeLaSemana, franjaVisible, invitadosSinResponder, lineasQueEntran, lunesDe} from '../dist/frontend/calendario-clases.js';
 
 const clase = (id, estado, horarios) => ({
     id, estado, materia: `Materia ${id}`, docenteUsuario: 'pia', docenteNombre: 'Pía', docenteApellido: 'Ríos',
@@ -87,4 +87,21 @@ test('classes that overlap are grouped into one block; touching ones are not', (
     assert.deepEqual(grupos([ev('c', 12, 13), ev('a', 9, 10.5), ev('b', 10, 11)]), ['a+b', 'c']);    // en orden
     assert.deepEqual(grupos([ev('a', 9, 12), ev('b', 9.5, 10), ev('c', 11, 13)]), ['a+b+c']);        // encadenadas
     assert.deepEqual(grupos([]), []);
+});
+
+test('each event gets a category: overlapping classes the student attends are a conflict', () => {
+    const eventos = eventosDeLaSemana([
+        clase('ok', 'aceptada', [{fechaInicio: '2026-12-07', horaInicio: '10:00:00', horaFin: '11:00:00'}]),
+        clase('x', 'aceptada', [{fechaInicio: '2026-12-07', horaInicio: '18:00:00', horaFin: '19:00:00'}]),
+        clase('y', 'pendiente', [{fechaInicio: '2026-12-07', horaInicio: '18:30:00', horaFin: '19:30:00'}]),
+        clase('espera', 'pendiente', [{fechaInicio: '2026-12-08', horaInicio: '18:00:00'}]),
+        // se pisa con "espera", pero ese día falta: no hay conflicto
+        clase('falto', 'aceptada', [{fechaInicio: '2026-12-08', horaInicio: '18:30:00', ausencias: ['2026-12-08']}]),
+        clase('cancel', 'aceptada', [{fechaInicio: '2026-12-09', horaInicio: '18:00:00', cancelaciones: ['2026-12-09']}]),
+    ], '2026-12-07');
+    assert.deepEqual(Object.fromEntries(eventos.map(evento => [evento.clase, categoriaDe(evento)])), {
+        ok: 'aceptada', x: 'conflicto', y: 'conflicto', espera: 'esperando', falto: 'falta', cancel: 'cancelada',
+    });
+    assert.equal(categoriaDeGrupo(eventos.filter(evento => ['x', 'y'].includes(evento.clase))), 'conflicto');
+    assert.equal(categoriaDeGrupo(eventos.filter(evento => ['espera', 'falto'].includes(evento.clase))), 'esperando');
 });

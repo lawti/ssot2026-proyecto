@@ -329,6 +329,21 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
             `[data-clase="${CSS.escape(id)}"], [data-clases~="${CSS.escape(id)}"]`)]));
         panelClases.querySelectorAll('.resaltada').forEach(otro => { if (!marcar.has(otro)) otro.classList.remove('resaltada'); });
         marcar.forEach(otro => otro.classList.add('resaltada'));
+        llevarALaLista(origen, ids);
+    };
+    /* Desde el calendario, la clase de la lista de al lado se desplaza a la vista. Solo con las dos
+       columnas lado a lado: apiladas, desplazar sacaría de la vista al calendario que se está mirando. */
+    const ladoALado = window.matchMedia('(min-width: 901px)');
+    const sinAnimacion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let ultimaLlevada = '';
+    const llevarALaLista = (origen: HTMLElement | null, ids: readonly string[]): void => {
+        if (!origen) { ultimaLlevada = ''; return; }
+        if (!columnaCalendario.contains(origen) || !ladoALado.matches) return;
+        const clave = ids.join(' ');
+        if (clave === ultimaLlevada) return;
+        ultimaLlevada = clave;
+        const fila = ids.map(id => columnaLista.querySelector<HTMLElement>(`[data-clase="${CSS.escape(id)}"]`)).find(Boolean);
+        fila?.scrollIntoView({block: 'nearest', behavior: sinAnimacion.matches ? 'auto' : 'smooth'});
     };
     panelClases.addEventListener('pointerover', event => resaltar(event.target));
     panelClases.addEventListener('pointerleave', () => resaltar(null));
