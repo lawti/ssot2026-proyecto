@@ -172,6 +172,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
             const celda = celdaEn(event.target);
             if (!celda) return;
             event.preventDefault();
+            tabla.classList.add('con-puntero'); // con el mouse no se dibuja el foco del teclado (style.css)
             enFoco = Number(celda.dataset['slot']);
             if (!inicioValido(enFoco)) {
                 limpiarPrevisualizacion();
@@ -210,6 +211,7 @@ export function crearGrilla(value?: string | null, opciones: OpcionesGrilla = {}
         tabla.onfocus = mostrarFoco;
         tabla.onblur = () => celdas[enFoco]!.classList.remove('foco');
         tabla.onkeydown = event => {
+            tabla.classList.remove('con-puntero');
             const dia = Math.floor(enFoco / slotsPorDia), slot = enFoco % slotsPorDia;
             const destino = {ArrowUp: [dia, slot - 1], ArrowDown: [dia, slot + 1], ArrowLeft: [dia - 1, slot], ArrowRight: [dia + 1, slot]}[event.key];
             if (destino) {

@@ -32,6 +32,7 @@ function crearLeyendaHorarios(): HTMLElement {
         ['disponible', 'Disponible'],
         ['confirmada', 'Clase confirmada'],
         ['pendiente', 'Clase pendiente'],
+        ['fuera', 'Clase en un horario no disponible'],
         ['no-disponible', 'No disponible'],
     ] as const;
     for (const [estado, texto] of estados) {

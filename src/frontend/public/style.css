@@ -29,6 +29,9 @@
     --class-pending: #fcf593;
     --class-confirmed: #f7a619;
     --class-confirmed-light: #ffd88c;
+    /* el contorno de una clase en un horario que el docente no tiene disponible */
+    --class-pending-borde: #a67c00;
+    --class-confirmed-borde: #c25e00;
     --error: #d83b01;
     /* categorías del calendario de Mis clases: esperando respuesta y en conflicto */
     --cal-espera: #fde68a;
@@ -72,6 +75,8 @@
         --class-pending: #fcf593;
         --class-confirmed: #f7630c;
         --class-confirmed-light: #ff9a4f;
+        --class-pending-borde: #fcf593;
+        --class-confirmed-borde: #ff9a4f;
         --error: #f7894a;
         --cal-espera: #4a3b13;
         --cal-espera-borde: #d4a72c;
@@ -401,11 +406,19 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .disponibilidad-grilla.solo-lectura td.no-disponible { background: var(--surface-alt); }
 .disponibilidad-grilla td.pendiente, .disponibilidad-grilla.solo-lectura td.pendiente { background: var(--class-pending); }
 .disponibilidad-grilla td.confirmada, .disponibilidad-grilla.solo-lectura td.confirmada { background: var(--class-confirmed); }
+/* una clase en un horario que no está marcado como disponible (el docente lo desmarcó, o nunca lo
+   tuvo): transparente con el contorno punteado de su color. La clase sigue; el horario, no. */
+.disponibilidad-grilla td.pendiente:not(.marcada), .disponibilidad-grilla.solo-lectura td.pendiente:not(.marcada) {
+    background: transparent; outline: 2px dotted var(--class-pending-borde); outline-offset: -2px; }
+.disponibilidad-grilla td.confirmada:not(.marcada), .disponibilidad-grilla.solo-lectura td.confirmada:not(.marcada) {
+    background: transparent; outline: 2px dotted var(--class-confirmed-borde); outline-offset: -2px; }
 .disponibilidad-grilla td.previsualizacion { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-text); }
 /* un bloque marcado sigue pintado bajo el mouse (#66); al arrastrar para borrar, se ve claro lo que se borra */
 .disponibilidad-grilla td.marcada.previsualizacion { background: var(--accent); }
 .disponibilidad-grilla.borrando td.previsualizacion { background: var(--accent-soft); }
-.disponibilidad-grilla:focus-visible td.foco, .disponibilidad-grilla:focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+/* el foco se ve al usar el teclado; con el mouse (con-puntero, disponibilidad.ts) taparía el estado de
+   la casilla recién tocada, como el punteado de una clase que quedó fuera de la disponibilidad */
+.disponibilidad-grilla:not(.con-puntero):focus td.foco { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .docente-materias-bloque { width: min(40vw, 480px); max-width: 100%; margin: 0 auto; }
 .docente-materias-bloque > h3, .docente-solicitudes-bloque > h3 { margin: 0 0 8px; text-align: left; font-weight: 700; }
 .docente-solicitudes-bloque { margin-top: 24px; }
@@ -452,6 +465,7 @@ thead .pinned-col { z-index: 3; background: var(--surface-alt); }
 .docente-horarios-color.disponible { background: var(--accent); }
 .docente-horarios-color.pendiente { background: var(--class-pending); }
 .docente-horarios-color.confirmada { background: var(--class-confirmed); }
+.docente-horarios-color.fuera { background: transparent; border: 2px dotted var(--class-confirmed-borde); }
 .docente-clases-scroll { overflow: auto; max-width: 100%; border: 1px solid var(--border); background: var(--surface); }
 .docente-clases-scroll table { min-width: 760px; }
 .docente-clases-scroll th { cursor: default; }
