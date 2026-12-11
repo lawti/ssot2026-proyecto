@@ -347,6 +347,20 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
     const ladoALado = window.matchMedia('(min-width: 901px)');
     const sinAnimacion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let ultimaLlevada = '';
+    /* el alto de la lista es lo que queda de ventana debajo de ella: arriba de todo la página la empuja
+       hacia abajo, y una lista del alto de la ventana dejaría su final (y la última clase) fuera de la vista */
+    const ajustarAltoLista = (): void => {
+        if (!columnaLista.isConnected) {
+            window.removeEventListener('scroll', ajustarAltoLista);
+            window.removeEventListener('resize', ajustarAltoLista);
+            return;
+        }
+        columnaLista.style.maxHeight = ladoALado.matches
+            ? `${Math.max(200, window.innerHeight - Math.max(columnaLista.getBoundingClientRect().top, 0) - 8)}px` : '';
+    };
+    window.addEventListener('scroll', ajustarAltoLista, {passive: true});
+    window.addEventListener('resize', ajustarAltoLista);
+    requestAnimationFrame(ajustarAltoLista);
     const llevarALaLista = (origen: HTMLElement | null, ids: readonly string[]): void => {
         if (!origen) { ultimaLlevada = ''; return; }
         if (!columnaCalendario.contains(origen) || !ladoALado.matches) return;
@@ -354,7 +368,19 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         if (clave === ultimaLlevada) return;
         ultimaLlevada = clave;
         const fila = ids.map(id => columnaLista.querySelector<HTMLElement>(`[data-clase="${CSS.escape(id)}"]`)).find(Boolean);
-        fila?.scrollIntoView({block: 'nearest', behavior: sinAnimacion.matches ? 'auto' : 'smooth'});
+        if (!fila) return;
+        /* se desplaza solo la lista, que tiene su propio scroll al lado del calendario: scrollIntoView
+           movería también la página, y con ella el calendario que está bajo el mouse */
+        // lo que se ve de la lista: la caja, recortada por la ventana (arriba de todo, la lista empieza más abajo)
+        const caja = columnaLista.getBoundingClientRect();
+        const arriba = Math.max(caja.top, 0);
+        const abajo = Math.min(caja.bottom, window.innerHeight);
+        const destino = fila.getBoundingClientRect();
+        const margen = 8;
+        let desplazar = 0;
+        if (destino.top < arriba || destino.height > abajo - arriba) desplazar = destino.top - arriba - margen;
+        else if (destino.bottom > abajo) desplazar = destino.bottom - abajo + margen;
+        if (desplazar) columnaLista.scrollBy({top: desplazar, behavior: sinAnimacion.matches ? 'auto' : 'smooth'});
     };
     panelClases.addEventListener('pointerover', event => resaltar(event.target));
     panelClases.addEventListener('pointerleave', () => resaltar(null));
