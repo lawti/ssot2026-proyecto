@@ -33,7 +33,7 @@ La primera vez tarda unos minutos. Compose levanta PostgreSQL, crea la base desd
 docker compose run --rm --no-deps backend npm run data:examples
 ```
 
-Tiene que responder `Se cargaron 43 filas.` Si se corre de nuevo, da un error de clave duplicada y no carga nada: lo que ya está no se toca.
+Tiene que responder `Se cargaron 48 filas.` Si se corre de nuevo, da un error de clave duplicada y no carga nada: lo que ya está no se toca.
 
 **4. Abrir <http://localhost:3001>.**
 
@@ -42,9 +42,9 @@ Tiene que responder `Se cargaron 43 filas.` Si se corre de nuevo, da un error de
 | Usuario | Contraseña | Rol | Para ver |
 |---|---|---|---|
 | `jamaica123` | `josecito1234` | Administrador | La planilla con todas las tablas y el pedido de materia "Astronomía" para aprobar o rechazar |
-| `pia.rios` | `ejemplo-contrasena` | Docente | Una clase de Álgebra aceptada, con una fecha cancelada |
-| `martin.gomez` | `ejemplo-contrasena` | Docente | Todavía nada: la solicitud de Inglés de Valentina le llega cuando Sofía responda la invitación |
-| `laura.fernandez` | `ejemplo-contrasena` | Docente | Química y Álgebra, sin clases |
+| `pia.rios` | `ejemplo-contrasena` | Docente | Una clase de Álgebra aceptada, con una fecha cancelada. Da clases a domicilio o virtuales |
+| `martin.gomez` | `ejemplo-contrasena` | Docente | Todavía nada: la solicitud de Inglés de Valentina le llega cuando Sofía responda la invitación. Solo da clases virtuales |
+| `laura.fernandez` | `ejemplo-contrasena` | Docente | Química y Álgebra, sin clases. Da clases en su dirección o virtuales |
 | `sofia.lopez` | `ejemplo-contrasena` | Alumna | Su clase de Álgebra en el calendario y una invitación a Inglés para responder |
 | `tomas.perez` | `ejemplo-contrasena` | Alumno | La misma clase de Álgebra, compartida con Sofía |
 | `valentina.diaz` | `ejemplo-contrasena` | Alumna | Una solicitud de amistad para responder |
@@ -57,12 +57,12 @@ También se pueden crear cuentas nuevas desde "Crear cuenta" en la pantalla de i
 ## Qué hace cada rol
 
 - **Alumno:**
-  - busca docentes por nombre o por horario y reserva una clase que se repite cada una o más semanas, solo o invitando amigos;
+  - busca docentes por nombre o por horario (y por modalidad) y reserva una clase que se repite cada una o más semanas, solo o invitando amigos;
   - ve sus clases en un calendario;
   - avisa que falta a una fecha o se da de baja;
   - gestiona amigos y corrige sus datos.
 - **Docente:**
-  - carga su disponibilidad semanal y las materias que ofrece;
+  - carga su disponibilidad semanal, las materias que ofrece y cómo da clases (en su dirección, a domicilio o virtual);
   - acepta o rechaza solicitudes;
   - cancela una fecha o la clase entera;
   - pide materias nuevas al catálogo.

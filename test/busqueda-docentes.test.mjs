@@ -8,6 +8,7 @@ import {createAuthentication} from '../dist/backend/auth.js';
 import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {slotsPorDia, slotsPorSemana, zonaHoraria} from '../dist/backend/value-types.js';
 import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
+import {esConsultaModalidades, filasModalidades} from './helpers/modalidades.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'alumno-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
@@ -144,15 +145,17 @@ test('alumnos learn whether the teacher has an address, but not the address itse
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [{...user, rol: 'alumno'}], rowCount: 1};
         }
-        return {rows: [{direccion: 'Calle 123', disponibilidad}], rowCount: 1};
+        if (esConsultaModalidades(sql)) return filasModalidades('Calle 123', ['en_su_lugar', 'virtual']);
+        return {rows: [{id: 'docente-1', direccion: 'Calle 123', disponibilidad}], rowCount: 1};
     });
     const response = await request('/api/alumnos/docentes/pia.rios/reserva');
     assert.equal(response.status, 200);
-    // la dirección es un dato personal: se ve recién con la clase aceptada
-    assert.deepEqual(await response.json(), {tieneDireccion: true, disponibilidad});
-    assert.deepEqual(calls.at(-1).values, ['pia.rios']);
-    assert.match(calls.at(-1).sql, /docente\."direccion" AS direccion/);
-    assert.match(calls.at(-1).sql, /docente\."disponibilidad" AS disponibilidad/);
+    // la dirección es un dato personal: se ve recién con la clase aceptada; y cómo da clases
+    assert.deepEqual(await response.json(), {tieneDireccion: true, disponibilidad, modalidades: ['en_su_lugar', 'virtual']});
+    const datos = calls.find(({sql}) => sql.includes('docente."disponibilidad" AS disponibilidad'));
+    assert.deepEqual(datos.values, ['pia.rios']);
+    assert.match(datos.sql, /docente\."direccion" AS direccion/);
+    assert.deepEqual(calls.find(({sql}) => esConsultaModalidades(sql)).values, ['docente-1']);
 });
 
 test('only friends without overlapping active classes or pending invitations are listed', async t => {
@@ -212,6 +215,7 @@ test('class reservation rechecks availability in its transaction before insertin
         const connect = async () => ({
             async query(sql, values) {
                 statements.push({sql, values});
+                if (esConsultaModalidades(sql)) return filasModalidades();
                 if (sql.includes('FOR UPDATE OF docente')) {
                     return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
                 }
@@ -273,6 +277,7 @@ test('class reservation adds accepted friends as pending participants and reject
             return {
                 async query(sql, values) {
                     statements.push({sql, values});
+                    if (esConsultaModalidades(sql)) return filasModalidades();
                     if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: null, disponibilidad}], rowCount: 1};
                     if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
                     if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
@@ -511,7 +516,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.match(search.sql, /interseccion AS "disponibilidadCoincidente"/);
     assert.match(search.sql, /ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, total_bloques DESC/);
     assert.ok(!search.sql.includes(disponibilidad));
-    assert.deepEqual(search.values, [disponibilidad, 3, [], null]);
+    assert.deepEqual(search.values, [disponibilidad, 3, [], null, []]);
     const classRules = calls.find(({sql}) => sql.includes('AS "fechaInicio"'));
     assert.ok(classRules);
     assert.match(classRules.sql, /IN \('aceptada', 'pendiente'\)/);
@@ -526,15 +531,27 @@ test('alumnos receive the backend date configuration and search periodic schedul
     assert.equal(filtered.status, 200);
     const filteredSearch = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
     assert.ok(filteredSearch);
-    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física'], null]);
+    assert.deepEqual(filteredSearch.values, [disponibilidad, 3, ['Álgebra', 'Física'], null, []]);
 
     // desde el perfil de un docente: la búsqueda se limita a él, leído como se guarda su usuario
     filteredQuery.set('docente', 'Pia.Rios');
     assert.equal((await request(`/api/alumnos/docentes/horarios?${filteredQuery}`)).status, 200);
     const soloDocente = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
     assert.match(soloDocente.sql, /\(\$4::text IS NULL OR usuario\."usuario" = \$4::text\)/);
-    assert.deepEqual(soloDocente.values, [disponibilidad, 3, ['Álgebra', 'Física'], 'pia.rios']);
+    assert.deepEqual(soloDocente.values, [disponibilidad, 3, ['Álgebra', 'Física'], 'pia.rios', []]);
     filteredQuery.delete('docente');
+
+    // por modalidad: los que ofrecen alguna de las elegidas; "en su lugar" solo con dirección
+    filteredQuery.append('modalidad', 'en_su_lugar');
+    filteredQuery.append('modalidad', 'virtual');
+    assert.equal((await request(`/api/alumnos/docentes/horarios?${filteredQuery}`)).status, 200);
+    const porModalidad = calls.filter(({sql}) => sql.includes('WITH candidatos AS')).at(-1);
+    assert.deepEqual(porModalidad.values.at(-1), ['en_su_lugar', 'virtual']);
+    assert.match(porModalidad.sql, /cardinality\(\$5::text\[\]\) = 0 OR EXISTS \(SELECT 1 FROM "ssot"\."modalidades" AS ofrecida WHERE ofrecida\."docente" = docente\."id"/);
+    assert.match(porModalidad.sql, /ofrecida\."modalidad" <> 'en_su_lugar' OR btrim\(coalesce\(docente\."direccion", ''\)\) <> ''/);
+    filteredQuery.set('modalidad', 'teletransporte');
+    assert.equal((await request(`/api/alumnos/docentes/horarios?${filteredQuery}`)).status, 400);
+    filteredQuery.delete('modalidad');
 
     for (const duracion of ['29', '241', '45', 'abc']) {
         const invalidQuery = new URLSearchParams({
@@ -575,8 +592,8 @@ test('alumnos receive the backend date configuration and search periodic schedul
         const invalidPeriod = await request(`/api/alumnos/docentes/horarios?${invalidPeriodQuery}`);
         assert.equal(invalidPeriod.status, 400);
     }
-    // las dos búsquedas válidas de arriba y la de un solo docente; las inválidas no llegan a la base
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
+    // las dos búsquedas válidas de arriba, la de un solo docente y la por modalidad; las inválidas no llegan a la base
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 4);
 
     const emptyQuery = new URLSearchParams({
         fechaInicio, disponibilidad: '0'.repeat(336), duracion: '30', intervaloSemanas: '1', repeticiones: 'null',
@@ -584,7 +601,7 @@ test('alumnos receive the backend date configuration and search periodic schedul
     const empty = await request(`/api/alumnos/docentes/horarios?${emptyQuery}`);
     assert.equal(empty.status, 200);
     assert.deepEqual(await empty.json(), {docentes: []});
-    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 3);
+    assert.equal(calls.filter(({sql}) => sql.includes('WITH candidatos AS')).length, 4);
 });
 
 test('accepted series block periodic slots while pending and cancelled occurrences are handled separately', async t => {
@@ -636,13 +653,14 @@ test('accepted series block periodic slots while pending and cancelled occurrenc
 });
 
 // una reserva sobre un docente disponible y sin clases; devuelve la respuesta y lo que corrió en la transacción
-async function reservarSinChoques(t, cambios, {direccionDocente = null} = {}) {
+async function reservarSinChoques(t, cambios, {direccionDocente = null, ofrece = undefined} = {}) {
     const fecha = hoy().add({days: 1});
     const disponibilidad = mascaraHorario(fecha.dayOfWeek - 1, 36, 2);
     const statements = [];
     const connect = async () => ({
         async query(sql, values) {
             statements.push({sql, values});
+            if (esConsultaModalidades(sql)) return filasModalidades(direccionDocente, ofrece);
             if (sql.includes('FOR UPDATE OF docente')) return {rows: [{id: 'docente-1', direccion: direccionDocente, disponibilidad}], rowCount: 1};
             if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
             if (sql.startsWith('SELECT 1 FROM "ssot"."dictados"')) return {rows: [{}], rowCount: 1};
@@ -675,6 +693,21 @@ test('a class at the teacher place is stored without the address: the teacher ad
     assert.equal(sinDireccion.response.status, 409);
     assert.match((await sinDireccion.response.json()).error, /no tiene una dirección/);
     assert.equal(sinDireccion.statements.at(-1).sql, 'ROLLBACK');
+});
+
+test('a reservation is only of a modality the teacher offers', async t => {
+    const propuesta = {presencial: true, ubicacion: 'Mi casa 1'};
+    const soloVirtual = await reservarSinChoques(t, propuesta, {ofrece: ['virtual']});
+    assert.equal(soloVirtual.response.status, 409);
+    assert.match((await soloVirtual.response.json()).error, /no da clases de esa forma/);
+    assert.ok(!soloVirtual.statements.some(({sql}) => sql.startsWith('INSERT')));
+    assert.equal(soloVirtual.statements.at(-1).sql, 'ROLLBACK');
+
+    assert.equal((await reservarSinChoques(t, propuesta, {ofrece: ['a_domicilio']})).response.status, 201);
+    assert.equal((await reservarSinChoques(t, {presencial: false, ubicacion: null}, {ofrece: ['a_domicilio']})).response.status, 409);
+    // en su lugar lo ofrece, pero sin dirección no se puede
+    assert.equal((await reservarSinChoques(t, {presencial: true, ubicacion: null}, {ofrece: ['en_su_lugar']})).response.status, 409);
+    assert.equal((await reservarSinChoques(t, {presencial: true, ubicacion: null}, {ofrece: ['en_su_lugar'], direccionDocente: 'Calle 1'})).response.status, 201);
 });
 
 test('the class of a reservation is validated by the SSOT and its problems name the field', async t => {

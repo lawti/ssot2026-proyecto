@@ -3,12 +3,14 @@ import {elementoMateria, ordenarMaterias} from './materia-libre.js';
 import {esFechaDelHorario, hoy, proximaFecha, sumarDias} from './fechas.js';
 import type {createTableNavigation} from './table-navigation.js';
 import type {AvisoClase, DocenteClase, DocenteClaseHorario, DocenteSolicitudPendiente} from '../backend/browser-contract.js';
-import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
+import {actualizarDisponibilidadDocente, agregarMateriasDocente, cancelarClaseDocente, cancelarOcurrenciaDocente, eliminarMateriasDocente, guardarDecisionesSolicitudesDocente, obtenerClasesDocente, obtenerClasesFinalizadasDocente, guardarModalidadesDocente, obtenerHorariosDocente, obtenerMateriasDisponiblesDocente, obtenerModalidadesDocente, obtenerMateriasDocente, obtenerSolicitudesClasesDocente, obtenerSolicitudesDisponiblesDocente, obtenerSolicitudesPendientesDocente, responderSolicitudClaseDocente, retirarSolicitudesDocente, solicitarMateriasDocente} from './api.js';
 import {crearGrilla} from './disponibilidad.js';
 import {crearSelectorMaterias} from './selector-materias.js';
 import {crearSelectorSolicitudes} from './selector-solicitudes.js';
 import {confirmAction} from './confirm.js';
 import {crearFormularioPerfil} from './mis-datos.js';
+import {crearSelectorModalidades} from './modalidades.js';
+import type {Modalidad} from '../backend/browser-contract.js';
 import {enfocarDestino, type Campanita, type FuenteNotificaciones} from './notificaciones.js';
 
 const sections = [
@@ -786,16 +788,76 @@ export function createDocenteWorkspace(
 
     /* Datos personales: el mismo formulario que Mis datos del alumno (mis-datos.ts), con los campos
        del SSOT y /api/perfil; acá solo se carga la primera vez y se consulta antes de salir. */
-    const formularioPerfil = crearFormularioPerfil();
-    panelDatosPersonales.replaceChildren(formularioPerfil.elemento);
+    // al guardar los datos puede haber cambiado la dirección, que habilita dar clases en su lugar
+    const formularioPerfil = crearFormularioPerfil({alGuardar: () => void cargarModalidades()});
+
+    /* Cómo da clases (system.ts, modalidad): debajo de sus datos, que tienen la dirección. Se guarda
+       aparte, y el servidor verifica que quede al menos una (modalidades.ts). */
+    const modalidades = crearSelectorModalidades('config-modalidad');
+    const estadoModalidades = element('p');
+    estadoModalidades.setAttribute('role', 'status');
+    estadoModalidades.dataset['temporal'] = '';
+    const guardarModalidades = element('button', 'Guardar cómo doy clases');
+    guardarModalidades.type = 'button';
+    guardarModalidades.className = 'primary';
+    guardarModalidades.hidden = true;
+    const accionesModalidades = element('div');
+    accionesModalidades.className = 'actions';
+    accionesModalidades.append(guardarModalidades);
+    const seccionModalidades = element('div');
+    seccionModalidades.className = 'config-modalidades';
+    seccionModalidades.append(modalidades.elemento, estadoModalidades, accionesModalidades);
+    let modalidadesGuardadas: Modalidad[] = [];
+    let tieneDireccionGuardada = false;
+    const modalidadesModificadas = (): boolean => modalidades.elegidas().join() !== modalidadesGuardadas.join();
+    modalidades.elemento.addEventListener('change', () => { guardarModalidades.hidden = !modalidadesModificadas(); });
+    async function cargarModalidades(): Promise<void> {
+        try {
+            const actuales = await obtenerModalidadesDocente();
+            modalidadesGuardadas = actuales.modalidades;
+            tieneDireccionGuardada = actuales.tieneDireccion;
+            modalidades.reiniciar(modalidadesGuardadas, tieneDireccionGuardada);
+            guardarModalidades.hidden = true;
+        } catch (error) {
+            estadoModalidades.textContent = error instanceof Error ? error.message : 'No se pudo cargar cómo das clases.';
+        }
+    }
+    guardarModalidades.onclick = async () => {
+        const elegidas = modalidades.elegidas();
+        if (!elegidas.length) {
+            estadoModalidades.textContent = 'Elegí al menos una forma de dar clases.';
+            return;
+        }
+        guardarModalidades.disabled = true;
+        estadoModalidades.textContent = 'Guardando…';
+        try {
+            const guardadas = await guardarModalidadesDocente(elegidas);
+            modalidadesGuardadas = guardadas.modalidades;
+            tieneDireccionGuardada = guardadas.tieneDireccion;
+            modalidades.reiniciar(modalidadesGuardadas, tieneDireccionGuardada);
+            guardarModalidades.hidden = true;
+            estadoModalidades.textContent = 'Se guardó cómo das clases.';
+        } catch (error) {
+            estadoModalidades.textContent = error instanceof Error ? error.message : 'No se pudo guardar cómo das clases.';
+        } finally {
+            guardarModalidades.disabled = false;
+        }
+    };
+
+    panelDatosPersonales.replaceChildren(formularioPerfil.elemento, seccionModalidades);
     let perfilCargado = false;
     let pestanaActual: ConfigTab = 'datos-personales';
-    const perfilModificado = (): boolean => formularioPerfil.modificado();
-    const descartarDatosPersonales = (): void => formularioPerfil.descartar();
+    const perfilModificado = (): boolean => formularioPerfil.modificado() || modalidadesModificadas();
+    const descartarDatosPersonales = (): void => {
+        formularioPerfil.descartar();
+        modalidades.reiniciar(modalidadesGuardadas, tieneDireccionGuardada);
+        guardarModalidades.hidden = true;
+    };
     function cargarDatosPersonales(): void {
         if (perfilCargado) return;
         perfilCargado = true;
         void formularioPerfil.cargar();
+        void cargarModalidades();
     }
 
     let horariosActuales: Awaited<ReturnType<typeof obtenerHorariosDocente>> | undefined;

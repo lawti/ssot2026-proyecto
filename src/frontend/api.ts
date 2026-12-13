@@ -5,6 +5,8 @@ import type {Problem} from 'system-definition';
 import type {EntityName as ChangedEntity, EntityQuery} from '../backend/browser-contract.js';
 import {messageOf} from './messages.js';
 import {disponibilidadValida} from './disponibilidad.js';
+import {esModalidad} from './modalidades.js';
+import type {DocenteModalidadesResponse, Modalidad} from '../backend/browser-contract.js';
 
 export class ApiRequestError extends Error {
     readonly problems: readonly Problem[];
@@ -225,6 +227,21 @@ function esDocenteHorariosResponse(value: unknown): value is DocenteHorariosResp
         typeof value.disponibilidadPendiente === 'string' && disponibilidadValida(value.disponibilidadPendiente) &&
         typeof value.disponibilidadConfirmada === 'string' && disponibilidadValida(value.disponibilidadConfirmada);
 }
+function esModalidadesResponse(value: unknown): value is DocenteModalidadesResponse {
+    return typeof value === 'object' && value !== null && 'tieneDireccion' in value && typeof value.tieneDireccion === 'boolean' &&
+        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad);
+}
+// cómo da clases el docente que inició sesión
+export async function obtenerModalidadesDocente(): Promise<DocenteModalidadesResponse> {
+    const response: unknown = await (await request('/api/docentes/modalidades')).json();
+    if (!esModalidadesResponse(response)) throw new Error('El servidor devolvió modalidades inválidas.');
+    return response;
+}
+export async function guardarModalidadesDocente(modalidades: readonly Modalidad[]): Promise<DocenteModalidadesResponse> {
+    const response: unknown = await (await request('/api/docentes/modalidades', 'PUT', {modalidades})).json();
+    if (!esModalidadesResponse(response)) throw new Error('El servidor devolvió modalidades inválidas.');
+    return response;
+}
 export async function obtenerHorariosDocente(): Promise<DocenteHorariosResponse> {
     const response: unknown = await (await request('/api/docentes/horarios')).json();
     if (!esDocenteHorariosResponse(response)) throw new Error('El servidor devolvió horarios de docente inválidos.');
@@ -362,7 +379,8 @@ function esDocenteReservaResponse(value: unknown): value is DocenteReservaRespon
         typeof value.tieneDireccion === 'boolean' &&
         'disponibilidad' in value &&
         (value.disponibilidad === null ||
-            typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad));
+            typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad)) &&
+        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad);
 }
 export async function obtenerDatosReservaDocente(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
@@ -384,10 +402,12 @@ export async function reservarClase(reserva: ReservaClaseRequest): Promise<Reser
 }
 export async function buscarDocentesPorHorario(
     disponibilidad: string, duracionMinutos: number, materias: readonly string[] = [],
-    periodicidad?: PeriodicidadClase, fechaInicio?: string, docenteUsuario?: string,
+    periodicidad?: PeriodicidadClase, fechaInicio?: string, docenteUsuario?: string, modalidades: readonly Modalidad[] = [],
 ): Promise<DocentesBusquedaHorarioResponse> {
     const query = new URLSearchParams({disponibilidad, duracion: String(duracionMinutos)});
     for (const materia of materias) query.append('materia', materia);
+    // ninguna: de cualquier forma
+    for (const modalidad of modalidades) query.append('modalidad', modalidad);
     if (periodicidad) {
         query.set('intervaloSemanas', String(periodicidad.intervaloSemanas));
         query.set('repeticiones', periodicidad.repeticiones === null ? 'null' : String(periodicidad.repeticiones));

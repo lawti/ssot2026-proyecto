@@ -6,6 +6,7 @@ import test from 'node:test';
 import express from 'express';
 import {Temporal} from '@js-temporal/polyfill';
 import {createAuthentication} from '../dist/backend/auth.js';
+import {completarModalidades} from '../dist/backend/modalidades.js';
 import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {registerAlumnoClassesApi} from '../dist/backend/clases-alumnos.js';
 import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
@@ -36,6 +37,8 @@ test('PostgreSQL: the teacher address reaches the student only once the class is
         await pool.query('INSERT INTO ssot.materias (materia) VALUES ($1)', ['Álgebra']);
         await pool.query('INSERT INTO ssot.dictados (docente, materia) VALUES ($1, $2)', [docente.id, 'Álgebra']);
 
+        // lo que hace el arranque: los docentes ofrecen todas las modalidades que pueden (modalidades.ts)
+        await completarModalidades(pool);
         const app = express();
         const auth = createAuthentication(pool, secret);
         registerAlumnoClassesApi(app, pool, auth);

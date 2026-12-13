@@ -41,14 +41,16 @@ export type RecoveryCodesResponse = {codes: string[]};
 // Alta pública: los campos que pide cada parte del formulario, el pedido y la sesión que abre.
 export type RolRegistrable = 'alumno' | 'docente';
 // los campos del usuario, los del perfil de cada rol, y qué roles eligen además sus materias
-export type RegistroCampos = {usuario: EntityInputColumn[]; perfiles: Record<RolRegistrable, EntityInputColumn[]>; eligenMaterias: RolRegistrable[]};
+// eligenModalidades: los roles que dicen cómo dan clases (system.ts, modalidad)
+export type RegistroCampos = {usuario: EntityInputColumn[]; perfiles: Record<RolRegistrable, EntityInputColumn[]>; eligenMaterias: RolRegistrable[];
+    eligenModalidades: RolRegistrable[]};
 /* Los datos que cada uno corrige de sí mismo (/api/perfil, #80): los del usuario y los del perfil de
    su rol, con los campos tal como los define el SSOT y sus valores actuales. */
 export type PerfilCampos = {usuario: EntityInputColumn[]; perfil: EntityInputColumn[]};
 export type PerfilResponse = {rol: RolRegistrable; campos: PerfilCampos; valores: {usuario: EntityRow; perfil: EntityRow}};
 export type PerfilRequest = {usuario: EntityRow; perfil: EntityRow};
 // materias: solo el docente, opcional; son nombres del catálogo (GET /api/registro/materias)
-export type RegistroRequest = {rol: RolRegistrable; usuario: EntityRow; perfil: EntityRow; materias?: string[]};
+export type RegistroRequest = {rol: RolRegistrable; usuario: EntityRow; perfil: EntityRow; materias?: string[]; modalidades?: Modalidad[]};
 /* completo: vino el catálogo entero y se filtra en el navegador; si no, son las coincidencias de
    la búsqueda `q` (hasta browsing.clientRows) y hay que volver a pedir al cambiarla.
    maximo: cuántas materias se pueden elegir a la vez; el servidor rechaza más */
@@ -82,8 +84,11 @@ export type DocenteBusquedaHorario = DocenteBusqueda & {
 export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[]};
 /* Para reservar con un docente. Su dirección no viaja: el alumno solo sabe si tiene una cargada, y
    la ve cuando el docente acepta la clase (protección de datos: es un dato personal). */
-export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null};
+// cómo da clases un docente (system.ts, modalidad)
+export type Modalidad = (typeof appTypeDefs)['modalidad']['values'][number];
+export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null; modalidades: Modalidad[]};
 export type DocenteMateriasResponse = {materias: string[]};
+export type DocenteModalidadesResponse = {modalidades: Modalidad[]; tieneDireccion: boolean};
 export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
 export type DocenteSolicitudPendiente = {id: string; materia: string; aprobada: boolean};

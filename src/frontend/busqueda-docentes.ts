@@ -1,5 +1,6 @@
 import type {DocenteBusqueda, DocenteBusquedaHorario, ReservaClaseRequest} from '../backend/browser-contract.js';
-import type {PeriodicidadClase} from '../backend/browser-contract.js';
+import type {Modalidad, PeriodicidadClase} from '../backend/browser-contract.js';
+import {modalidadesParaAlumno, todasLasModalidades} from './modalidades.js';
 import {buscarDocentes, buscarDocentesPorHorario, listarAmistadesDisponibles, obtenerDatosReservaDocente, obtenerDuracionClaseConfig, registroMaterias, reservarClase} from './api.js';
 import {element, mostrarEstado} from './dom.js';
 import {crearTarjetaPersona, lineaTarjeta} from './tarjeta-persona.js';
@@ -161,14 +162,41 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
     // los títulos de los pasos también llevan a ellos, con las mismas validaciones que Continuar (#62)
     const indicadorPasos = crearIndicadorPasos(['Materia', 'Horarios', 'Inicio', 'Repetición'], 'Pasos de búsqueda por horario',
         paso => irAPasoBusqueda(paso));
-    const encabezadoMateria = crearEncabezadoPaso('1. Elegí la materia');
+    const encabezadoMateria = crearEncabezadoPaso('1. Elegí la materia y la modalidad');
+    /* la modalidad: ninguna marcada es "cualquiera"; varias, cualquiera de ellas (system.ts, modalidad) */
+    const filtroModalidades = element('fieldset');
+    filtroModalidades.className = 'filtro-modalidades';
+    filtroModalidades.append(element('legend', 'Cómo querés la clase'));
+    const ayudaModalidades = element('p', 'Si no marcás ninguna, se muestran docentes de cualquier modalidad.');
+    ayudaModalidades.className = 'muted';
+    filtroModalidades.append(ayudaModalidades);
+    const casillasModalidad = todasLasModalidades.map(modalidad => {
+        const casilla = element('input');
+        casilla.type = 'checkbox';
+        casilla.id = `busqueda-modalidad-${modalidad}`;
+        casilla.value = modalidad;
+        const label = element('label');
+        label.htmlFor = casilla.id;
+        label.append(casilla, document.createTextNode(` ${modalidadesParaAlumno[modalidad]}`));
+        filtroModalidades.append(label);
+        return {modalidad, casilla};
+    });
+    const modalidadesElegidas = (): Modalidad[] =>
+        casillasModalidad.flatMap(({modalidad, casilla}) => casilla.checked ? [modalidad] : []);
+    // como con las materias: cambiar el filtro invalida los resultados
+    filtroModalidades.addEventListener('change', () => {
+        generacionBusquedaHorario++;
+        horarioResults.replaceChildren();
+        horarioStatus.textContent = '';
+        mostrarEstado(resultadosStatus, '');
+    });
     const encabezadoHorarios = crearEncabezadoPaso('2. Elegí los días y horarios');
     const encabezadoInicio = crearEncabezadoPaso('3. Elegí el día de inicio');
     const encabezadoRepeticion = crearEncabezadoPaso('4. Elegí la repetición');
     const encabezadosPasos = [encabezadoMateria, encabezadoHorarios, encabezadoInicio, encabezadoRepeticion];
     const pasoMateria = element('section');
     pasoMateria.className = 'busqueda-docentes-paso';
-    pasoMateria.append(encabezadoMateria, selectorMaterias.elemento);
+    pasoMateria.append(encabezadoMateria, selectorMaterias.elemento, filtroModalidades);
     const accionesMateria = element('div');
     accionesMateria.className = 'actions busqueda-docentes-paso-acciones';
     const continuarMateria = element('button', 'Continuar');
@@ -391,7 +419,10 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
             panel.append(resumen);
 
             try {
-                const {tieneDireccion, disponibilidad} = await obtenerDatosReservaDocente(docente.usuario);
+                // ofrecidas: cómo da clases, ya sin "en su lugar" si no tiene dirección (modalidades.ts)
+                const {disponibilidad, modalidades: ofrecidas} = await obtenerDatosReservaDocente(docente.usuario);
+                const enSuLugar = ofrecidas.includes('en_su_lugar');
+                const aDomicilio = ofrecidas.includes('a_domicilio');
                 if (!panel.isConnected) return;
                 const formulario = element('form');
                 formulario.addEventListener('submit', event => event.preventDefault());
@@ -444,7 +475,11 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                 presencialOption.value = 'presencial';
                 const virtualOption = element('option', 'Virtual');
                 virtualOption.value = 'virtual';
-                modalidadSelect.append(modalidadVacia, presencialOption, virtualOption);
+                modalidadSelect.append(modalidadVacia,
+                    ...(enSuLugar || aDomicilio ? [presencialOption] : []),
+                    ...(ofrecidas.includes('virtual') ? [virtualOption] : []));
+                // si da clases de una sola forma, ya queda elegida
+                if (modalidadSelect.options.length === 2) modalidadSelect.selectedIndex = 1;
                 modalidadLabel.htmlFor = modalidadSelect.id;
                 modalidadField.append(modalidadLabel, modalidadSelect);
 
@@ -457,7 +492,7 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                         return;
                     }
                     if (modalidadSelect.value !== 'presencial') return;
-                    if (tieneDireccion) {
+                    if (enSuLugar) {
                         const lugarLabel = element('label', 'Dónde será la clase');
                         const lugarSelect = element('select');
                         lugarSelect.required = true;
@@ -470,7 +505,9 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                         lugarDelDocente.value = 'docente';
                         const otroLugar = element('option', 'En otra dirección');
                         otroLugar.value = 'alumno';
-                        lugarSelect.append(lugarVacio, lugarDelDocente, otroLugar);
+                        // a domicilio solo si lo ofrece; si no, la única opción ya queda elegida
+                        lugarSelect.append(lugarVacio, lugarDelDocente, ...(aDomicilio ? [otroLugar] : []));
+                        if (!aDomicilio) lugarDelDocente.selected = true;
                         lugarLabel.htmlFor = 'reserva-lugar';
                         lugarSelect.id = 'reserva-lugar';
                         const otraDireccionField = element('div');
@@ -482,8 +519,10 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                         otraDireccionLabel.htmlFor = 'reserva-otra-direccion';
                         otraDireccion.id = 'reserva-otra-direccion';
                         otraDireccionField.append(otraDireccionLabel, otraDireccion);
+                        // el campo entero (con su etiqueta) aparece solo al elegir otra dirección
+                        otraDireccionField.hidden = true;
                         lugarSelect.addEventListener('change', () => {
-                            otraDireccion.hidden = lugarSelect.value !== 'alumno';
+                            otraDireccion.hidden = otraDireccionField.hidden = lugarSelect.value !== 'alumno';
                             otraDireccion.required = lugarSelect.value === 'alumno';
                         });
                         ubicacionField.append(lugarLabel, lugarSelect, otraDireccionField);
@@ -499,6 +538,7 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                     }
                 };
                 modalidadSelect.addEventListener('change', renderizarUbicacion);
+                renderizarUbicacion();
                 formulario.append(modalidadField, ubicacionField);
                 const pasoModalidad = element('section');
                 pasoModalidad.className = 'busqueda-docentes-paso';
@@ -1187,6 +1227,7 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
         const disponibilidad = grilla.valor();
         const duracionMinutos = Number(duracion.value);
         const materias = selectorMaterias.elegidas();
+        const modalidades = modalidadesElegidas();
         const fechaInicioElegida = fechaInicio.value;
         const intervaloElegido = Number(frecuenciaSemanas.value);
         const repeticionesElegidas = sinFin.checked ? null : Number(repeticiones.value);
@@ -1222,7 +1263,7 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
         horarioResultsTitle.focus();
         try {
             const response = await buscarDocentesPorHorario(
-                disponibilidad, duracionMinutos, materias, periodicidad, fechaInicioElegida,
+                disponibilidad, duracionMinutos, materias, periodicidad, fechaInicioElegida, undefined, modalidades,
             );
             if (generation !== generacionBusquedaHorario || grilla.valor() !== disponibilidad ||
                 Number(duracion.value) !== duracionMinutos || fechaInicio.value !== fechaInicioElegida ||

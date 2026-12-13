@@ -14,6 +14,9 @@ const estadoAmistadValues = ['pendiente', 'aceptada', 'rechazada', 'bloqueada'] 
 const estadoParticipanteValues = ['pendiente', 'aceptado', 'rechazado', 'baja'] as const;
 /* de qué avisa un aviso de clase: un alumno se bajó, salió porque se aceptó otra clase suya en ese
    horario, va a faltar a algunas fechas, o nadie va a ir a una fecha y esa repetición se canceló */
+/* cómo da clases un docente: en su dirección, en un lugar que propone el alumno (a domicilio), o
+   virtual. Ofrece una o más (system.ts, modalidad) */
+const modalidadValues = ['en_su_lugar', 'a_domicilio', 'virtual'] as const;
 const motivoAvisoValues = ['baja', 'choque', 'ausencia', 'sin_alumnos', 'aceptacion', 'cancelacion', 'cancelacion_puntual', 'asistencia', 'solicitud'] as const;
 
 /* Disponibilidad: un carácter '0'/'1' por media hora de la semana, de lunes 00:00 a domingo 23:30.
@@ -44,6 +47,7 @@ export const appTypeDefs = {
     estadoSolicitante: {tsType: boxType<typeof estadoSolicitanteValues[number]>(), values: estadoSolicitanteValues},
     estadoParticipante: {tsType: boxType<typeof estadoParticipanteValues[number]>(), values: estadoParticipanteValues},
     motivoAviso: {tsType: boxType<typeof motivoAvisoValues[number]>(), values: motivoAvisoValues},
+    modalidad: {tsType: boxType<typeof modalidadValues[number]>(), values: modalidadValues},
     /** Fecha de calendario, serializada como YYYY-MM-DD. */
     fecha: {tsType: boxType<string>()},
     /** Hora del día HH:MM en múltiplos de media hora, alineada con la disponibilidad. */
@@ -131,6 +135,7 @@ export const appTypeBehaviours = {
     estadoSolicitante: enumBehaviour(appTypeDefs.estadoSolicitante.values, 'estadoSolicitante'),
     estadoParticipante: enumBehaviour(appTypeDefs.estadoParticipante.values, 'estadoParticipante'),
     motivoAviso: enumBehaviour(appTypeDefs.motivoAviso.values, 'motivoAviso'),
+    modalidad: enumBehaviour(appTypeDefs.modalidad.values, 'modalidad'),
     fecha: shapedTextBehaviour('fecha', fechaValida),
     hora: shapedTextBehaviour('hora', horaValida),
     instante: shapedTextBehaviour('instante', instanteValido),
@@ -164,6 +169,7 @@ export const inputConstraints = {
     estadoSolicitante: {minLength: null, maxLength: null, options: appTypeDefs.estadoSolicitante.values},
     estadoParticipante: {minLength: null, maxLength: null, options: appTypeDefs.estadoParticipante.values},
     motivoAviso: {minLength: null, maxLength: null, options: appTypeDefs.motivoAviso.values},
+    modalidad: {minLength: null, maxLength: null, options: appTypeDefs.modalidad.values},
     fecha: {minLength: 10, maxLength: 10},
     hora: {minLength: 5, maxLength: 5},
     instante: {minLength: null, maxLength: null},

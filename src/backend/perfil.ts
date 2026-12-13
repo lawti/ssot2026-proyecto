@@ -12,6 +12,7 @@ import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {principal, type Authentication} from './auth.js';
 import {entityInputs} from './column-security.js';
 import {entityTable, prepareEntityWrite} from './entity-write.js';
+import {verificarModalidades} from './modalidades.js';
 import {datosPersonales as editables, escribibles, esRolRegistrable, subtipos, usuarios, type Entidad} from './datos-personales.js';
 import type {EntityName} from './api-contract.js';
 import type {EntityRow, LoginResponse, PerfilCampos, PerfilResponse, RolRegistrable} from './browser-contract.js';
@@ -82,6 +83,8 @@ export function registerPerfilApi(app: Express, pool: Pick<Pool, 'connect' | 'qu
             const filaPerfil = await prepareEntityWrite(subtipos[rol], filaCompleta(subtipos[rol], actualPerfil, body['perfil']), 'update');
             await actualizar(client, usuarios, filaUsuario, id);
             await actualizar(client, subtipos[rol], filaPerfil, id);
+            // sin dirección no puede seguir ofreciendo clases en su lugar (modalidades.ts)
+            if (rol === 'docente') await verificarModalidades(client, id);
             await client.query('COMMIT');
             sesion = {...actualUsuario, ...filaUsuario} as typeof sesion;
         } catch (error) {

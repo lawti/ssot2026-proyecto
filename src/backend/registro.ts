@@ -2,7 +2,8 @@
    Los campos que se piden son los inputs de creación del SSOT, menos los que fija el servidor
    (`rol`, y el `id` que el subtipo hereda del usuario). Las filas se preparan igual que en la
    planilla, y la cuenta nace con sus códigos de recuperación, como la del administrador inicial.
-   El docente puede elegir además, opcionalmente, las materias que ofrece: filas de dictados. */
+   El docente puede elegir además, opcionalmente, las materias que ofrece (filas de dictados) y cómo
+   da clases (filas de modalidades); si no elige, ofrece todas las que puede (modalidades.ts). */
 
 import express, {type Express} from 'express';
 import type {Pool} from 'pg';
@@ -16,6 +17,7 @@ import {entitySql} from './entity-sql.js';
 import {browsing} from './browsing.js';
 import {textoBuscable} from './entity-query.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
+import {insertarModalidades, leerModalidades, modalidadesPosibles, verificarModalidades} from './modalidades.js';
 import {createRecoveryCodes} from './credentials.js';
 import {esRolRegistrable, subtipos, usuarios} from './datos-personales.js';
 import type {RegistroCampos, RegistroMaterias, RegistroResponse, RolRegistrable, StoredRow} from './api-contract.js';
@@ -67,11 +69,12 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
             docente: entityInputs(subtipos.docente, fijadosPorElServidor.perfil),
         },
         eligenMaterias: Object.keys(ofertas) as RolRegistrable[],
+        eligenModalidades: ['docente'] as RolRegistrable[],
     } satisfies RegistroCampos;
     router.get('/', (_req, res) => { res.json(campos); });
     router.get('/materias', async (req, res) => { res.json(await buscarMaterias(pool, req.query['q'])); });
     router.post('/', authenticationLimit(), async (req, res) => {
-        const body = readObject(req.body, ['rol', 'usuario', 'perfil'], ['materias']);
+        const body = readObject(req.body, ['rol', 'usuario', 'perfil'], ['materias', 'modalidades']);
         const rol = body['rol'];
         if (!esRolRegistrable(rol)) throw new ApiFailure(400, 'Elegí si te registrás como alumno o como docente.');
         const subtipo = subtipos[rol];
@@ -83,6 +86,11 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
         const perfil = await prepareEntityWrite(subtipo, {...leerParte(body['perfil'], 'perfil'), id: usuario['id'], rol}, 'create');
         const oferta = ofertas[rol];
         const materias = await Promise.all(elegidas.map(materia => prepareEntityWrite(oferta!.entity, {[oferta!.campo]: usuario['id'], materia}, 'create')));
+        const eligeModalidades = campos.eligenModalidades.includes(rol);
+        if (body['modalidades'] !== undefined && !eligeModalidades) throw new ApiFailure(400, 'Solo los docentes eligen cómo dan clases.');
+        const modalidades = !eligeModalidades ? []
+            : body['modalidades'] === undefined ? modalidadesPosibles(typeof perfil['direccion'] === 'string' && !!perfil['direccion'].trim())
+            : leerModalidades(body['modalidades']);
         const recovery = createRecoveryCodes();
         Object.assign(usuario, {recuperacion_hashes: recovery.hashes} satisfies Partial<StoredRow<typeof authenticationEntity>>);
         const client = await pool.connect();
@@ -91,6 +99,10 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
             await insertPreparedRow(client, usuarios, usuario);
             await insertPreparedRow(client, subtipo, perfil);
             for (const materia of materias) await insertPreparedRow(client, oferta!.entity, materia);
+            if (eligeModalidades) {
+                await insertarModalidades(client, String(usuario['id']), modalidades);
+                await verificarModalidades(client, String(usuario['id']));
+            }
             await client.query('COMMIT');
         } catch (error) {
             await client.query('ROLLBACK');
