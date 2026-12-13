@@ -166,13 +166,21 @@ test('class locations require an in-person address and a virtual URL before acce
         docente: 'd1', materia: 'Álgebra', presencial: false, ubicacion: null,
         estado: 'pendiente', motivo_cancelacion: null, causa_cierre: null,
     };
-    assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true})).status, 400);
+    // pendiente, la ubicación puede esperar al docente: la URL, o su dirección si es en su lugar
     assert.equal((await send(base, 'clases', 'POST', clase)).status, 204);
+    assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true})).status, 204);
+    // aceptada, ya no
     assert.equal((await send(base, 'clases', 'POST', {...clase, estado: 'aceptada'})).status, 400);
+    assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true, estado: 'aceptada'})).status, 400);
     assert.equal((await send(base, 'clases', 'POST', {
         ...clase, ubicacion: 'https://meet.example/class', estado: 'aceptada',
     })).status, 204);
-    assert.equal(queries, 2);
+    assert.equal((await send(base, 'clases', 'POST', {
+        ...clase, presencial: true, ubicacion: 'Calle 123', estado: 'aceptada',
+    })).status, 204);
+    // una dirección indicada no puede estar en blanco
+    assert.equal((await send(base, 'clases', 'POST', {...clase, presencial: true, ubicacion: '  '})).status, 400);
+    assert.equal(queries, 4);
 });
 
 test('positive integers and enums validate parsed values without coercion', () => {

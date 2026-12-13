@@ -75,7 +75,9 @@ export function crearClasesAlumno(container: HTMLElement, opciones: {semana?: st
         return [
             element('p', `${nombreMateria(clase.materia)} · ${nombre({nombre: clase.docenteNombre, apellido: clase.docenteApellido})} ` +
                 `(@${clase.docenteUsuario}) · ${clase.presencial ? 'presencial' : 'virtual'}` +
-                (clase.estado === 'aceptada' && clase.ubicacion ? ` · ${clase.ubicacion}` : '')),
+                (clase.estado === 'aceptada' && clase.ubicacion ? ` · ${clase.ubicacion}` : '') +
+                // en su lugar: la dirección llega cuando el docente acepta
+                (clase.estado === 'pendiente' && clase.presencial && !clase.ubicacion ? ' · en el lugar del docente' : '')),
             element('p', resumenHorarios(clase)),
             element('p', resumenCompaneros(clase)),
         ];

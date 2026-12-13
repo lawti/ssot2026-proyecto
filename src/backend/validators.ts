@@ -28,19 +28,19 @@ export const parDeAmistad = (uno: string, otro: string): {alumno_a: string, alum
 
 const FORMA_DE_URL = /^https?:\/\/\S+$/;
 
-/* Una clase presencial necesita dirección. La virtual puede esperar la URL mientras la solicitud
-   está pendiente; al aceptarla, el docente ya debe haberla proporcionado. */
+/* Mientras la solicitud está pendiente, la ubicación puede esperar al docente: la URL de una clase
+   virtual, o su dirección si la presencial es en su lugar. Al aceptarla ya tiene que estar. Una
+   dirección o URL que se indica tiene que tener forma de tal. */
 export const ubicacionSegunModalidad = (fila: {
     presencial: boolean | null;
     ubicacion: string | null;
     estado: 'pendiente' | 'aceptada' | 'rechazada' | 'cancelada' | 'cerrada' | 'retirada' | null;
 }): readonly Problem[] => {
     if (fila.presencial === null || fila.estado === null) return [];
+    const falta = fila.presencial ? 'ubicacion.presencialRequiereDireccion' : 'ubicacion.virtualRequiereUrl';
+    if (fila.ubicacion === null) return fila.estado === 'aceptada' ? [problem('ubicacion', falta, 'regular')] : [];
     if (fila.presencial) {
-        return fila.ubicacion?.trim() ? [] : [problem('ubicacion', 'ubicacion.presencialRequiereDireccion', 'regular')];
-    }
-    if (fila.ubicacion === null) {
-        return fila.estado === 'aceptada' ? [problem('ubicacion', 'ubicacion.virtualRequiereUrl', 'regular')] : [];
+        return fila.ubicacion.trim() ? [] : [problem('ubicacion', falta, 'regular')];
     }
     return FORMA_DE_URL.test(fila.ubicacion)
         ? [] : [problem('ubicacion', 'ubicacion.virtualRequiereUrl', 'regular')];

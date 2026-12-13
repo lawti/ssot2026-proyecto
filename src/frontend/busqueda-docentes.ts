@@ -884,8 +884,8 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                             duracionMinutos: contexto.duracionMinutos,
                             periodicidad: contexto.periodicidad,
                             presencial,
+                            // en el lugar del docente va sin dirección: la pone él al aceptar
                             ubicacion,
-                            enLugarDelDocente,
                         } satisfies ReservaClaseRequest;
                         const amistades = await listarAmistadesDisponibles(reserva);
                         if (!panel.isConnected) return;

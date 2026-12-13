@@ -653,29 +653,26 @@ async function reservarSinChoques(t, cambios, {direccionDocente = null} = {}) {
     return {response, statements};
 }
 
-test('a class at the teacher place gets the address from the server, never from the student', async t => {
-    const enLoDelDocente = {presencial: true, ubicacion: null, enLugarDelDocente: true};
-    const creada = await reservarSinChoques(t, enLoDelDocente, {direccionDocente: 'Av. Siempre Viva 742'});
+test('a class at the teacher place is stored without the address: the teacher adds it when accepting', async t => {
+    // presencial sin dirección es en el lugar del docente (system.ts, clase.ubicacion)
+    const enSuLugar = {presencial: true, ubicacion: null};
+    const creada = await reservarSinChoques(t, enSuLugar, {direccionDocente: 'Av. Siempre Viva 742'});
     assert.equal(creada.response.status, 201);
     const insercion = creada.statements.find(({sql}) => sql.startsWith('INSERT INTO "ssot"."clases"'));
-    assert.ok(insercion.values.includes('Av. Siempre Viva 742'));
+    assert.ok(!insercion.values.includes('Av. Siempre Viva 742'));
+    assert.match(insercion.sql, /"ubicacion"/);
+    assert.ok(insercion.values.includes(null));
 
-    const sinDireccion = await reservarSinChoques(t, enLoDelDocente);
+    // pero el docente tiene que tener una dirección
+    const sinDireccion = await reservarSinChoques(t, enSuLugar);
     assert.equal(sinDireccion.response.status, 409);
     assert.match((await sinDireccion.response.json()).error, /no tiene una dirección/);
     assert.equal(sinDireccion.statements.at(-1).sql, 'ROLLBACK');
-
-    // si es en lo del docente, el alumno no manda una dirección ni puede ser virtual
-    for (const cambios of [{...enLoDelDocente, ubicacion: 'Mi casa'}, {...enLoDelDocente, presencial: false}, {enLugarDelDocente: 'sí'}]) {
-        const invalida = await reservarSinChoques(t, cambios, {direccionDocente: 'Av. Siempre Viva 742'});
-        assert.equal(invalida.response.status, 400, JSON.stringify(cambios));
-        assert.equal(invalida.statements.length, 0);
-    }
 });
 
 test('the class of a reservation is validated by the SSOT and its problems name the field', async t => {
-    // presencial sin dirección: lo dice el validador ubicacionSegunModalidad, no una regla de la reserva
-    const presencial = await reservarSinChoques(t, {presencial: true, ubicacion: null});
+    // una dirección en blanco: lo dice el validador ubicacionSegunModalidad, no una regla de la reserva
+    const presencial = await reservarSinChoques(t, {presencial: true, ubicacion: '   '});
     assert.equal(presencial.response.status, 400);
     assert.deepEqual((await presencial.response.json()).problems.map(({field, messageKey}) => ({field, messageKey})),
         [{field: 'ubicacion', messageKey: 'ubicacion.presencialRequiereDireccion'}]);

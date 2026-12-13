@@ -139,9 +139,9 @@ export type ReservaClaseRequest = {
     duracionMinutos: number;
     periodicidad: PeriodicidadClase;
     presencial: boolean;
+    /* null: la pone el docente al aceptar (la URL de una virtual; su dirección, si la presencial
+       es en su lugar) */
     ubicacion: string | null;
-    /* presencial en la dirección del docente: la completa el servidor y ubicacion va en null */
-    enLugarDelDocente?: boolean;
     invitados?: string[];
 };
 export type ReservaClaseResponse = {
