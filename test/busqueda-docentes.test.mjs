@@ -151,7 +151,8 @@ test('alumnos learn whether the teacher has an address, but not the address itse
     const response = await request('/api/alumnos/docentes/pia.rios/reserva');
     assert.equal(response.status, 200);
     // la dirección es un dato personal: se ve recién con la clase aceptada; y cómo da clases
-    assert.deepEqual(await response.json(), {tieneDireccion: true, disponibilidad, modalidades: ['en_su_lugar', 'virtual']});
+    // la zona sí: es lo que el alumno ve antes de reservar
+    assert.deepEqual(await response.json(), {tieneDireccion: true, disponibilidad, modalidades: ['en_su_lugar', 'virtual'], zona: 'Palermo, CABA'});
     const datos = calls.find(({sql}) => sql.includes('docente."disponibilidad" AS disponibilidad'));
     assert.deepEqual(datos.values, ['pia.rios']);
     assert.match(datos.sql, /docente\."direccion" AS direccion/);

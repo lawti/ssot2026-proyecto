@@ -815,7 +815,7 @@ export function createDocenteWorkspace(
         try {
             const actuales = await obtenerModalidadesDocente();
             modalidadesGuardadas = actuales.modalidades;
-            tieneDireccionGuardada = actuales.tieneDireccion;
+            tieneDireccionGuardada = actuales.tieneDireccion && actuales.zona !== null;
             modalidades.reiniciar(modalidadesGuardadas, tieneDireccionGuardada);
             guardarModalidades.hidden = true;
         } catch (error) {
@@ -833,7 +833,7 @@ export function createDocenteWorkspace(
         try {
             const guardadas = await guardarModalidadesDocente(elegidas);
             modalidadesGuardadas = guardadas.modalidades;
-            tieneDireccionGuardada = guardadas.tieneDireccion;
+            tieneDireccionGuardada = guardadas.tieneDireccion && guardadas.zona !== null;
             modalidades.reiniciar(modalidadesGuardadas, tieneDireccionGuardada);
             guardarModalidades.hidden = true;
             estadoModalidades.textContent = 'Se guardó cómo das clases.';

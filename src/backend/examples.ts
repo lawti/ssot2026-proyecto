@@ -55,11 +55,12 @@ export async function loadExamples(pool: Pool): Promise<number> {
 
         const semana = [0, 1, 2, 3, 4];
         await create('docentes', {id: pia, rol: 'docente', descripcion: 'Profesora de matemática y física, 10 años de experiencia.',
-            disponibilidad: disponibilidad([{dias: semana, desde: 16, hasta: 21}]), direccion: null});
+            disponibilidad: disponibilidad([{dias: semana, desde: 16, hasta: 21}]), direccion: null, zona: 'Almagro, CABA'});
         await create('docentes', {id: martin, rol: 'docente', descripcion: 'Profesor de inglés, preparo exámenes internacionales.',
-            disponibilidad: disponibilidad([{dias: [1, 3], desde: 14, hasta: 20}, {dias: [5], desde: 9, hasta: 13}]), direccion: null});
+            disponibilidad: disponibilidad([{dias: [1, 3], desde: 14, hasta: 20}, {dias: [5], desde: 9, hasta: 13}]), direccion: null, zona: null});
         await create('docentes', {id: laura, rol: 'docente', descripcion: 'Química y álgebra para secundario y CBC.',
-            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}]), direccion: 'Av. Rivadavia 5000, CABA'});
+            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}]), direccion: 'Av. Rivadavia 5000, CABA',
+            zona: 'Caballito, CABA'});
         await create('alumnos', {id: sofia, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: tomas, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: valentina, rol: 'alumno', nivel_academico: 'universitario'});

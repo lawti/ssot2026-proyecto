@@ -32,8 +32,9 @@ test('PostgreSQL: the teacher address reaches the student only once the class is
             );
         }
         await pool.query('INSERT INTO ssot.alumnos (id, rol, nivel_academico) VALUES ($1, $2, NULL)', [alumno.id, alumno.rol]);
-        await pool.query('INSERT INTO ssot.docentes (id, rol, disponibilidad, descripcion, direccion) VALUES ($1, $2, $3, NULL, $4)',
-            [docente.id, docente.rol, disponibilidad.join(''), direccion]);
+        // con zona: es lo que el alumno ve antes de pedirle una clase en su dirección (modalidades.ts)
+        await pool.query('INSERT INTO ssot.docentes (id, rol, disponibilidad, descripcion, direccion, zona) VALUES ($1, $2, $3, NULL, $4, $5)',
+            [docente.id, docente.rol, disponibilidad.join(''), direccion, 'Springfield']);
         await pool.query('INSERT INTO ssot.materias (materia) VALUES ($1)', ['Álgebra']);
         await pool.query('INSERT INTO ssot.dictados (docente, materia) VALUES ($1, $2)', [docente.id, 'Álgebra']);
 

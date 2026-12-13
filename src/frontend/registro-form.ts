@@ -101,13 +101,14 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
         let modalidades: ReturnType<typeof crearSelectorModalidades> | undefined;
         if (campos.eligenModalidades.includes(rol)) {
             modalidades = crearSelectorModalidades(`registro-${rol}-modalidad`);
-            const direccion = camposPerfil.find(campo => campo.column.name === 'direccion');
-            const tieneDireccion = (): boolean => {
-                const valor = direccion?.read();
+            // "en mi dirección" pide la dirección (privada) y la zona (la que ven los alumnos)
+            const lugar = camposPerfil.filter(campo => campo.column.name === 'direccion' || campo.column.name === 'zona');
+            const tieneLugar = (): boolean => lugar.length === 2 && lugar.every(campo => {
+                const valor = campo.read();
                 return typeof valor === 'string' && !!valor.trim();
-            };
-            modalidades.reiniciar(todasLasModalidades, tieneDireccion(), true);
-            direccion?.field.addEventListener('input', () => modalidades!.ponerDireccion(tieneDireccion()));
+            });
+            modalidades.reiniciar(todasLasModalidades, tieneLugar(), true);
+            for (const campo of lugar) campo.field.addEventListener('input', () => modalidades!.ponerDireccion(tieneLugar()));
             grupo.append(modalidades.elemento);
         }
         return {rol, radio, grupo, grupoHorarios, horarios, eligeMaterias, modalidades,

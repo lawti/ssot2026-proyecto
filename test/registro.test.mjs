@@ -13,7 +13,7 @@ const usuario = {usuario: 'Sofia.Lopez', nombre: 'Sofía', apellido: 'López', e
     fecha_nacimiento: '2008-05-14', contrasena: password};
 const alumno = {rol: 'alumno', usuario, perfil: {nivel_academico: 'secundario'}};
 const docente = {rol: 'docente', usuario: {...usuario, usuario: 'pia.rios'},
-    perfil: {disponibilidad: null, descripcion: null, direccion: null}};
+    perfil: {disponibilidad: null, descripcion: null, direccion: null, zona: null}};
 
 // `fail` lets a test make one INSERT throw, as the database would; it returns the error code
 async function start(t, fail, catalogo = ['Álgebra', 'Física']) {
@@ -27,9 +27,9 @@ async function start(t, fail, catalogo = ['Álgebra', 'Física']) {
             if (code) throw Object.assign(new Error('internal detail'), {code: code === true ? '23505' : code});
             // lo que ofrece el docente recién insertado, como lo leería la base (modalidades.ts)
             if (esConsultaModalidades(sql)) {
-                const direccion = insertedAll('docentes')[0]?.direccion ?? null;
-                const filas = insertedAll('modalidades').map(({modalidad}) => ({modalidad, direccion}));
-                return {rows: filas.length ? filas : [{modalidad: null, direccion}], rowCount: Math.max(filas.length, 1)};
+                const {direccion = null, zona = null} = insertedAll('docentes')[0] ?? {};
+                const filas = insertedAll('modalidades').map(({modalidad}) => ({modalidad, direccion, zona}));
+                return {rows: filas.length ? filas : [{modalidad: null, direccion, zona}], rowCount: Math.max(filas.length, 1)};
             }
             return {rows: [], rowCount: 1};
         },
@@ -82,7 +82,7 @@ test('the registration form fields come from the SSOT, without what the server a
     assert.deepEqual(names(campos.usuario), ['usuario', 'nombre', 'apellido', 'email', 'telefono', 'fecha_nacimiento', 'contrasena']);
     assert.deepEqual(Object.keys(campos.perfiles), ['alumno', 'docente']);
     assert.deepEqual(names(campos.perfiles.alumno), ['nivel_academico']);
-    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion', 'direccion']);
+    assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion', 'direccion', 'zona']);
     assert.deepEqual(campos.eligenMaterias, ['docente']);
     assert.deepEqual(campos.eligenModalidades, ['docente']);
     assert.deepEqual(campos.perfiles.alumno[0].constraints.options, ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro']);
@@ -116,7 +116,7 @@ test('a docente can register without availability, description or address yet', 
     const response = await request('/api/registro', 'POST', docente);
     assert.equal(response.status, 201);
     assert.deepEqual(inserted('docentes'), {
-        id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null,
+        id: inserted('usuarios').id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null, zona: null,
     });
     assert.equal(inserted('alumnos'), undefined);
     // sin materias elegidas ofrece "Libre" (system.ts), así se lo puede reservar igual (issue #39)
@@ -125,18 +125,23 @@ test('a docente can register without availability, description or address yet', 
     assert.deepEqual(insertedAll('modalidades').map(({modalidad}) => modalidad), ['a_domicilio', 'virtual']);
 });
 
-test('a docente chooses how they teach; at their place only with an address, and at least one', async t => {
-    const conDireccion = {...docente, perfil: {...docente.perfil, direccion: 'Calle 1'}};
+test('a docente chooses how they teach; at their place only with an address and an area, and at least one', async t => {
+    const conLugar = {...docente, perfil: {...docente.perfil, direccion: 'Calle 1', zona: 'Palermo, CABA'}};
     const todas = await start(t);
-    assert.equal((await todas.request('/api/registro', 'POST', conDireccion)).status, 201);
+    assert.equal((await todas.request('/api/registro', 'POST', conLugar)).status, 201);
     assert.deepEqual(todas.insertedAll('modalidades').map(({modalidad}) => modalidad), ['en_su_lugar', 'a_domicilio', 'virtual']);
+    // con dirección pero sin zona, de entrada no ofrece su lugar: el alumno pediría a ciegas
+    const sinZona = await start(t);
+    assert.equal((await sinZona.request('/api/registro', 'POST', {...conLugar, perfil: {...conLugar.perfil, zona: null}})).status, 201);
+    assert.deepEqual(sinZona.insertedAll('modalidades').map(({modalidad}) => modalidad), ['a_domicilio', 'virtual']);
 
     const elegidas = await start(t);
     assert.equal((await elegidas.request('/api/registro', 'POST', {...docente, modalidades: ['virtual']})).status, 201);
     assert.deepEqual(elegidas.insertedAll('modalidades').map(({modalidad}) => modalidad), ['virtual']);
 
     for (const [cuerpo, mensaje] of [
-        [{...docente, modalidades: ['en_su_lugar']}, /cargala en tus datos/],
+        [{...docente, modalidades: ['en_su_lugar']}, /tu dirección y tu zona/],
+        [{...docente, perfil: {...docente.perfil, direccion: 'Calle 1'}, modalidades: ['en_su_lugar']}, /tu dirección y tu zona/],
         [{...docente, modalidades: []}, /al menos una/],
     ]) {
         const invalido = await start(t);

@@ -228,7 +228,7 @@ test('generic CRUD creates users with server-generated ids, hashed passwords and
     const profileInsert = queries.find(q => q.sql.startsWith('INSERT INTO "ssot"."docentes"'));
     const profileColumns = profileInsert.sql.match(/\(([^)]+)\)/)[1].split(', ').map(name => name.replaceAll('"', ''));
     const profile = Object.fromEntries(profileColumns.map((name, i) => [name, profileInsert.values[i]]));
-    assert.deepEqual(profile, {id: row.id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null});
+    assert.deepEqual(profile, {id: row.id, rol: 'docente', disponibilidad: null, descripcion: null, direccion: null, zona: null});
     assert.deepEqual(published, ['docentes', 'usuarios']);
 });
 

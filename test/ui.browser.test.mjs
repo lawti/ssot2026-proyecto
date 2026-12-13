@@ -62,7 +62,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                     rol: 'docente',
                     usuario: {usuario: 'browser-docente', nombre: 'Docente', apellido: 'Browser', email: null,
                         telefono: null, fecha_nacimiento: null, contrasena: 'browser-teacher-password'},
-                    perfil: {disponibilidad: null, descripcion: null, direccion: null},
+                    perfil: {disponibilidad: null, descripcion: null, direccion: null, zona: null},
                 }),
             });
             const teacherSession = await teacherRegistration.json();

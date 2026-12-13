@@ -3,8 +3,10 @@
 
 export const esConsultaModalidades = sql => sql.includes('LEFT JOIN "ssot"."modalidades" AS ofrecida');
 
-/** La respuesta de esa consulta: de entrada, un docente que ofrece todas. */
-export const filasModalidades = (direccion = null, modalidades = ['en_su_lugar', 'a_domicilio', 'virtual']) => ({
-    rows: modalidades.map(modalidad => ({modalidad, direccion})),
+/** La respuesta de esa consulta: de entrada, un docente que ofrece todas. La zona, si no se dice,
+    acompaña a la dirección. */
+export const filasModalidades = (direccion = null, modalidades = ['en_su_lugar', 'a_domicilio', 'virtual'],
+    zona = direccion === null ? null : 'Palermo, CABA') => ({
+    rows: modalidades.map(modalidad => ({modalidad, direccion, zona})),
     rowCount: modalidades.length,
 });

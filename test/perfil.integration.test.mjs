@@ -82,11 +82,11 @@ test('PostgreSQL: each user corrects their own personal data with the SSOT field
             // el docente corrige lo suyo; su disponibilidad (que edita en su grilla) no viaja ni cambia
             const tokenDocente = (await auth.issueToken(docente)).token;
             const delDocente = await (await request('/api/perfil', tokenDocente)).json();
-            assert.deepEqual(delDocente.campos.perfil.map(campo => campo.name), ['descripcion', 'direccion']);
-            const conDireccion = {...delDocente.valores, perfil: {descripcion: 'Doy Álgebra', direccion: 'Av. Siempre Viva 742'}};
+            assert.deepEqual(delDocente.campos.perfil.map(campo => campo.name), ['descripcion', 'direccion', 'zona']);
+            const conDireccion = {...delDocente.valores, perfil: {descripcion: 'Doy Álgebra', direccion: 'Av. Siempre Viva 742', zona: 'Palermo, CABA'}};
             assert.equal((await request('/api/perfil', tokenDocente, 'PUT', conDireccion)).status, 200);
-            assert.deepEqual((await pool.query('SELECT descripcion, direccion, disponibilidad FROM ssot.docentes WHERE id = $1', [docente.id])).rows,
-                [{descripcion: 'Doy Álgebra', direccion: 'Av. Siempre Viva 742', disponibilidad: '1'.repeat(336)}]);
+            assert.deepEqual((await pool.query('SELECT descripcion, direccion, zona, disponibilidad FROM ssot.docentes WHERE id = $1', [docente.id])).rows,
+                [{descripcion: 'Doy Álgebra', direccion: 'Av. Siempre Viva 742', zona: 'Palermo, CABA', disponibilidad: '1'.repeat(336)}]);
         } finally {
             await new Promise(resolve => server.close(resolve));
         }

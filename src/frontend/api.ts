@@ -229,7 +229,8 @@ function esDocenteHorariosResponse(value: unknown): value is DocenteHorariosResp
 }
 function esModalidadesResponse(value: unknown): value is DocenteModalidadesResponse {
     return typeof value === 'object' && value !== null && 'tieneDireccion' in value && typeof value.tieneDireccion === 'boolean' &&
-        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad);
+        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad) &&
+        'zona' in value && (value.zona === null || typeof value.zona === 'string');
 }
 // cómo da clases el docente que inició sesión
 export async function obtenerModalidadesDocente(): Promise<DocenteModalidadesResponse> {
@@ -380,7 +381,8 @@ function esDocenteReservaResponse(value: unknown): value is DocenteReservaRespon
         'disponibilidad' in value &&
         (value.disponibilidad === null ||
             typeof value.disponibilidad === 'string' && disponibilidadValida(value.disponibilidad)) &&
-        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad);
+        'modalidades' in value && Array.isArray(value.modalidades) && value.modalidades.every(esModalidad) &&
+        'zona' in value && (value.zona === null || typeof value.zona === 'string');
 }
 export async function obtenerDatosReservaDocente(usuario: string): Promise<DocenteReservaResponse> {
     const response: unknown = await (await request(
