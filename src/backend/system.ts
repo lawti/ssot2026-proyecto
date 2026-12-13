@@ -157,7 +157,11 @@ const docente = defineRecord(myTypes, {
         description: "un '0'/'1' por media hora de la semana, desde el lunes 00:00"},
     descripcion: {type: 'textoLargo', label: 'Descripción', maxLength: 500},
     direccion: {type: 'text', label: 'Dirección para clases',
-        description: 'ubicación donde el docente puede dar clases presenciales'},
+        description: 'ubicación donde el docente puede dar clases presenciales; el alumno la ve recién cuando acepta la clase'},
+    /* lo que el alumno sí ve antes de reservar: para dar clases en su dirección hace falta, así nadie
+       pide a ciegas (modalidades.ts) */
+    zona: {type: 'text', label: 'Zona para clases',
+        description: 'barrio o localidad, por ejemplo Palermo, CABA; la ven los alumnos antes de reservar'},
 });
 
 const ctx2 = withRecords(ctx1, {alumno, docente})

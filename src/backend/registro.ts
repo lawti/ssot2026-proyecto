@@ -89,7 +89,7 @@ export function registerRegistroApi(app: Express, pool: Pick<Pool, 'connect' | '
         const eligeModalidades = campos.eligenModalidades.includes(rol);
         if (body['modalidades'] !== undefined && !eligeModalidades) throw new ApiFailure(400, 'Solo los docentes eligen cómo dan clases.');
         const modalidades = !eligeModalidades ? []
-            : body['modalidades'] === undefined ? modalidadesPosibles(typeof perfil['direccion'] === 'string' && !!perfil['direccion'].trim())
+            : body['modalidades'] === undefined ? modalidadesPosibles([perfil['direccion'], perfil['zona']].every(valor => typeof valor === 'string' && !!valor.trim()))
             : leerModalidades(body['modalidades']);
         const recovery = createRecoveryCodes();
         Object.assign(usuario, {recuperacion_hashes: recovery.hashes} satisfies Partial<StoredRow<typeof authenticationEntity>>);

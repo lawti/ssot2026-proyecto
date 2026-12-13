@@ -32,10 +32,10 @@ test('PostgreSQL: teachers say how they teach, and students search and book only
             );
         }
         await pool.query('INSERT INTO ssot.alumnos (id, rol, nivel_academico) VALUES ($1, $2, NULL)', [alumno.id, alumno.rol]);
-        // Pía tiene dirección; Leo no
-        for (const [docente, direccion] of [[pia, 'Av. Siempre Viva 742'], [leo, null]]) {
-            await pool.query('INSERT INTO ssot.docentes (id, rol, disponibilidad, descripcion, direccion) VALUES ($1, $2, $3, NULL, $4)',
-                [docente.id, docente.rol, disponibilidad.join(''), direccion]);
+        // Pía tiene dirección y zona; Leo, solo zona
+        for (const [docente, direccion, zona] of [[pia, 'Av. Siempre Viva 742', 'Palermo, CABA'], [leo, null, 'Flores, CABA']]) {
+            await pool.query('INSERT INTO ssot.docentes (id, rol, disponibilidad, descripcion, direccion, zona) VALUES ($1, $2, $3, NULL, $4, $5)',
+                [docente.id, docente.rol, disponibilidad.join(''), direccion, zona]);
         }
         await pool.query('INSERT INTO ssot.materias (materia) VALUES ($1)', ['Álgebra']);
         for (const docente of [pia, leo]) await pool.query('INSERT INTO ssot.dictados (docente, materia) VALUES ($1, $2)', [docente.id, 'Álgebra']);
@@ -71,7 +71,11 @@ test('PostgreSQL: teachers say how they teach, and students search and book only
                 for (const modalidad of modalidades) query.append('modalidad', modalidad);
                 const response = await request(`/api/alumnos/docentes/horarios?${query}`, alumno.usuario);
                 assert.equal(response.status, 200, await response.clone().text());
-                return (await response.json()).docentes.map(({usuario}) => usuario).sort();
+                const {docentes} = await response.json();
+                // cada uno con su zona, que es pública; la dirección no viaja
+                for (const docente of docentes) assert.equal(docente.zona, docente.usuario === 'leo' ? 'Flores, CABA' : 'Palermo, CABA');
+                assert.ok(!JSON.stringify(docentes).includes('Siempre Viva'));
+                return docentes.map(({usuario}) => usuario).sort();
             };
             const reservar = (docente, lugar) => request('/api/alumnos/reservas', alumno.usuario, 'POST', {
                 docenteUsuario: docente.usuario, materia: 'Álgebra', fechaInicio: fechaInicio.toString(), horaInicio: '18:00',
@@ -86,8 +90,9 @@ test('PostgreSQL: teachers say how they teach, and students search and book only
             // Pía pasa a dar solo virtual
             const soloVirtual = await guardar(pia, ['virtual']);
             assert.equal(soloVirtual.status, 200);
-            assert.deepEqual(await soloVirtual.json(), {modalidades: ['virtual'], tieneDireccion: true});
-            assert.deepEqual(await (await request('/api/docentes/modalidades', pia.usuario)).json(), {modalidades: ['virtual'], tieneDireccion: true});
+            assert.deepEqual(await soloVirtual.json(), {modalidades: ['virtual'], tieneDireccion: true, zona: 'Palermo, CABA'});
+            assert.deepEqual(await (await request('/api/docentes/modalidades', pia.usuario)).json(),
+                {modalidades: ['virtual'], tieneDireccion: true, zona: 'Palermo, CABA'});
             assert.deepEqual(await buscar('a_domicilio'), ['leo']);
             assert.deepEqual(await buscar('virtual', 'a_domicilio'), ['leo', 'pia.rios']);
 
@@ -102,7 +107,7 @@ test('PostgreSQL: teachers say how they teach, and students search and book only
             assert.equal((await guardar(pia, [])).status, 400);
             const sinDireccion = await guardar(leo, ['en_su_lugar']);
             assert.equal(sinDireccion.status, 400);
-            assert.match((await sinDireccion.json()).error, /cargala en tus datos/);
+            assert.match((await sinDireccion.json()).error, /tu dirección y tu zona/);
             assert.deepEqual(await ofrece(leo), ['a_domicilio', 'virtual']);
 
             // Pía da en su lugar: no puede borrar su dirección mientras tanto
@@ -110,8 +115,12 @@ test('PostgreSQL: teachers say how they teach, and students search and book only
             const perfil = await (await request('/api/perfil', pia.usuario)).json();
             const borrar = await request('/api/perfil', pia.usuario, 'PUT', {usuario: perfil.valores.usuario, perfil: {...perfil.valores.perfil, direccion: null}});
             assert.equal(borrar.status, 400);
-            assert.match((await borrar.json()).error, /cargala en tus datos/);
-            assert.equal((await pool.query('SELECT direccion FROM ssot.docentes WHERE id = $1', [pia.id])).rows[0].direccion, 'Av. Siempre Viva 742');
+            assert.match((await borrar.json()).error, /tu dirección y tu zona/);
+            // tampoco la zona: es lo que ven los alumnos antes de pedirle una clase en su casa
+            const sinZona = await request('/api/perfil', pia.usuario, 'PUT', {usuario: perfil.valores.usuario, perfil: {...perfil.valores.perfil, zona: null}});
+            assert.equal(sinZona.status, 400);
+            assert.deepEqual((await pool.query('SELECT direccion, zona FROM ssot.docentes WHERE id = $1', [pia.id])).rows[0],
+                {direccion: 'Av. Siempre Viva 742', zona: 'Palermo, CABA'});
         } finally {
             await new Promise(resolve => server.close(resolve));
         }

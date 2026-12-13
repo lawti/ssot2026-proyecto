@@ -19,7 +19,7 @@ import {avisar, bloquearAlumnos, cerrarSiQuedaVacia} from './participaciones.js'
 import {myContext, myEntities} from './system.js';
 
 type DocenteBusquedaRow = Pick<StoredRow<'usuarios'>, 'usuario' | 'nombre' | 'apellido'> &
-    Pick<StoredRow<'docentes'>, 'descripcion'> & {materias: string[]};
+    Pick<StoredRow<'docentes'>, 'descripcion' | 'zona'> & {materias: string[]};
 type DocenteBusquedaHorarioRow = DocenteBusquedaRow & {
     idDocente: string;
     duracionDisponibleMinutos: number;
@@ -614,11 +614,12 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
         // lo que se le puede pedir: "en su lugar" solo si tiene dirección (modalidades.ts)
-        const {modalidades, tieneDireccion} = await modalidadesDe(pool, rows[0].id);
+        const {modalidades, tieneDireccion, zona} = await modalidadesDe(pool, rows[0].id);
         res.json({
             tieneDireccion,
             disponibilidad: rows[0].disponibilidad,
             modalidades: modalidades.filter(modalidad => modalidad !== 'en_su_lugar' || tieneDireccion),
+            zona,
         } satisfies DocenteReservaResponse);
     });
     router.post('/reservas', async (req, res) => {
@@ -819,7 +820,8 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const {rows} = await pool.query<DocenteBusquedaHorarioRow>(
             `WITH candidatos AS (` +
             `SELECT ${idDocente} AS "idDocente", ${nombreUsuario} AS usuario, ${nombre} AS nombre, ${apellido} AS apellido, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion, ${interseccion}::text AS interseccion, ` +
+            `docente.${docentes.column('descripcion')} AS descripcion, docente.${docentes.column('zona')} AS zona, ` +
+            `${interseccion}::text AS interseccion, ` +
             `${materiasDocente} AS materias ` +
             `FROM ${docenteConUsuario} ` +
             `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
@@ -841,7 +843,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `) AS tramo(coincidencia)` +
             `) AS maximo_tramo_bloques, bit_count(candidato.interseccion::${mascara}) AS total_bloques ` +
             `FROM candidatos AS candidato` +
-            `) SELECT "idDocente", usuario, nombre, apellido, descripcion, materias, ` +
+            `) SELECT "idDocente", usuario, nombre, apellido, descripcion, zona, materias, ` +
             `interseccion AS "disponibilidadCoincidente", ` +
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
@@ -884,6 +886,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
                 nombre: row.nombre,
                 apellido: row.apellido,
                 descripcion: row.descripcion,
+                zona: row.zona,
                 materias: row.materias,
                 disponibilidadCoincidente,
                 disponibilidadPendiente,
@@ -903,7 +906,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const {rows} = await pool.query<DocenteBusquedaRow>(
             `SELECT usuario.${usuarios.column('usuario')} AS usuario, usuario.${usuarios.column('nombre')} AS nombre, ` +
             `usuario.${usuarios.column('apellido')} AS apellido, ` +
-            `docente.${docentes.column('descripcion')} AS descripcion, ` +
+            `docente.${docentes.column('descripcion')} AS descripcion, docente.${docentes.column('zona')} AS zona, ` +
             `ARRAY(SELECT ${dictadoMateria} FROM ${dictadosDelDocente} ORDER BY ${dictadoMateria}) AS materias ` +
             `FROM ${docenteConUsuario} ` +
             `WHERE ${sqlCoincideNombre('usuario', '$1')} ` +

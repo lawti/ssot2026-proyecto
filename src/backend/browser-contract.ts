@@ -61,6 +61,8 @@ export type DocenteBusqueda = {
     nombre: string;
     apellido: string;
     descripcion: string | null;
+    // el barrio o la localidad donde da clases (system.ts, docente.zona); la dirección exacta no viaja
+    zona: string | null;
     materias: string[];
 };
 export type DocentesBusquedaResponse = {docentes: DocenteBusqueda[]};
@@ -86,9 +88,9 @@ export type DocentesBusquedaHorarioResponse = {docentes: DocenteBusquedaHorario[
    la ve cuando el docente acepta la clase (protección de datos: es un dato personal). */
 // cómo da clases un docente (system.ts, modalidad)
 export type Modalidad = (typeof appTypeDefs)['modalidad']['values'][number];
-export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null; modalidades: Modalidad[]};
+export type DocenteReservaResponse = {tieneDireccion: boolean; disponibilidad: string | null; modalidades: Modalidad[]; zona: string | null};
 export type DocenteMateriasResponse = {materias: string[]};
-export type DocenteModalidadesResponse = {modalidades: Modalidad[]; tieneDireccion: boolean};
+export type DocenteModalidadesResponse = {modalidades: Modalidad[]; tieneDireccion: boolean; zona: string | null};
 export type DocenteSolicitudDisponible = {id: string; materia: string};
 export type DocenteSolicitudesDisponiblesResponse = {solicitudes: DocenteSolicitudDisponible[]};
 export type DocenteSolicitudPendiente = {id: string; materia: string; aprobada: boolean};

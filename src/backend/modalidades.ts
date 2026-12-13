@@ -1,6 +1,7 @@
 /* Cómo da clases cada docente (system.ts, modalidad): en su dirección, en un lugar que propone el
    alumno (a domicilio) o virtual. Acá están las reglas entre tablas que no caben en una fila (ofrece
-   al menos una; "en su lugar" solo con una dirección cargada) y lo que comparten el registro, la
+   al menos una; "en su lugar" solo con su dirección y su zona cargadas: la dirección es privada hasta
+   que acepta, y la zona es lo que el alumno ve antes) y lo que comparten el registro, la
    Configuración, la búsqueda y la reserva. */
 
 import type {Pool} from 'pg';
@@ -27,10 +28,10 @@ export function modalidadDeReserva({presencial, ubicacion}: {presencial: unknown
     return ubicacion === null ? 'en_su_lugar' : 'a_domicilio';
 }
 
-/** Las que puede ofrecer un docente: "en su lugar" solo si tiene dirección. Es lo que ofrece de
-    entrada, al registrarse o si no tenía ninguna. */
-export const modalidadesPosibles = (tieneDireccion: boolean): Modalidad[] =>
-    todasLasModalidades.filter(modalidad => modalidad !== 'en_su_lugar' || tieneDireccion);
+/** Las que puede ofrecer un docente: "en su lugar" solo si tiene dirección y zona. Es lo que ofrece
+    de entrada, al registrarse o si no tenía ninguna. */
+export const modalidadesPosibles = (tieneLugar: boolean): Modalidad[] =>
+    todasLasModalidades.filter(modalidad => modalidad !== 'en_su_lugar' || tieneLugar);
 
 const tieneTexto = (valor: string | null | undefined): boolean => !!valor?.trim();
 
@@ -43,10 +44,11 @@ export function leerModalidades(value: unknown): Modalidad[] {
     return value as Modalidad[];
 }
 
-/** Lo que ofrece el docente y si tiene dirección (sin decir cuál). */
-export async function modalidadesDe(db: Db, docente: string): Promise<{modalidades: Modalidad[]; tieneDireccion: boolean}> {
-    const {rows} = await db.query<{modalidad: Modalidad | null; direccion: string | null}>(
-        `SELECT ofrecida.${modalidades.column('modalidad')} AS modalidad, docente.${docentes.column('direccion')} AS direccion ` +
+/** Lo que ofrece el docente, si tiene dirección (sin decir cuál) y su zona, que es pública. */
+export async function modalidadesDe(db: Db, docente: string): Promise<{modalidades: Modalidad[]; tieneDireccion: boolean; zona: string | null}> {
+    const {rows} = await db.query<{modalidad: Modalidad | null; direccion: string | null; zona: string | null}>(
+        `SELECT ofrecida.${modalidades.column('modalidad')} AS modalidad, docente.${docentes.column('direccion')} AS direccion, ` +
+        `docente.${docentes.column('zona')} AS zona ` +
         `FROM ${docentes.table} AS docente ` +
         `LEFT JOIN ${modalidades.table} AS ofrecida ON ${modalidades.joinFk('docente', 'ofrecida', 'docente')} ` +
         `WHERE docente.${docentes.column('id')} = $1`,
@@ -54,15 +56,17 @@ export async function modalidadesDe(db: Db, docente: string): Promise<{modalidad
     );
     if (!rows.length) throw new ApiFailure(404, 'No se encontró ese docente.');
     const ofrecidas = new Set(rows.flatMap(({modalidad}) => modalidad ? [modalidad] : []));
-    return {modalidades: todasLasModalidades.filter(modalidad => ofrecidas.has(modalidad)), tieneDireccion: tieneTexto(rows[0]!.direccion)};
+    const {direccion, zona} = rows[0]!;
+    return {modalidades: todasLasModalidades.filter(modalidad => ofrecidas.has(modalidad)), tieneDireccion: tieneTexto(direccion),
+        zona: tieneTexto(zona) ? zona!.trim() : null};
 }
 
 /** Las reglas entre tablas, dentro de la transacción que cambió las modalidades o la dirección. */
 export async function verificarModalidades(db: Db, docente: string): Promise<void> {
-    const {modalidades: ofrecidas, tieneDireccion} = await modalidadesDe(db, docente);
+    const {modalidades: ofrecidas, tieneDireccion, zona} = await modalidadesDe(db, docente);
     if (!ofrecidas.length) throw new ApiFailure(400, 'Elegí al menos una forma de dar clases.');
-    if (ofrecidas.includes('en_su_lugar') && !tieneDireccion) {
-        throw new ApiFailure(400, 'Para dar clases en tu dirección, cargala en tus datos personales.');
+    if (ofrecidas.includes('en_su_lugar') && (!tieneDireccion || zona === null)) {
+        throw new ApiFailure(400, 'Para dar clases en tu dirección, cargá tu dirección y tu zona en tus datos personales.');
     }
 }
 
@@ -91,10 +95,11 @@ export function sqlOfreceAlguna(alias: string, parametro: string): string {
 
 /** Al arrancar: un docente sin ninguna (los de antes de que existieran) ofrece todas las que puede. */
 export async function completarModalidades(db: Db): Promise<void> {
-    const {rows} = await db.query<{id: string; direccion: string | null}>(
-        `SELECT docente.${docentes.column('id')} AS id, docente.${docentes.column('direccion')} AS direccion ` +
+    const {rows} = await db.query<{id: string; direccion: string | null; zona: string | null}>(
+        `SELECT docente.${docentes.column('id')} AS id, docente.${docentes.column('direccion')} AS direccion, ` +
+        `docente.${docentes.column('zona')} AS zona ` +
         `FROM ${docentes.table} AS docente WHERE NOT EXISTS (SELECT 1 FROM ${modalidades.table} AS ofrecida ` +
         `WHERE ${modalidades.joinFk('docente', 'ofrecida', 'docente')})`,
     );
-    for (const {id, direccion} of rows) await insertarModalidades(db, id, modalidadesPosibles(tieneTexto(direccion)));
+    for (const {id, direccion, zona} of rows) await insertarModalidades(db, id, modalidadesPosibles(tieneTexto(direccion) && tieneTexto(zona)));
 }

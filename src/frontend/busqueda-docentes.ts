@@ -321,6 +321,8 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
         const descripcion = element('section');
         descripcion.append(element('h2', 'Descripción'));
         descripcion.append(element('p', docente.descripcion || 'Este docente todavía no agregó una descripción.'));
+        // dónde da clases, sin la dirección exacta: esa la ve el alumno cuando el docente acepta
+        if (docente.zona?.trim()) descripcion.append(element('p', `Zona: ${docente.zona.trim()}`));
         detalle.append(descripcion);
 
         const seccionMaterias = element('section');
@@ -420,7 +422,7 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
 
             try {
                 // ofrecidas: cómo da clases, ya sin "en su lugar" si no tiene dirección (modalidades.ts)
-                const {disponibilidad, modalidades: ofrecidas} = await obtenerDatosReservaDocente(docente.usuario);
+                const {disponibilidad, modalidades: ofrecidas, zona} = await obtenerDatosReservaDocente(docente.usuario);
                 const enSuLugar = ofrecidas.includes('en_su_lugar');
                 const aDomicilio = ofrecidas.includes('a_domicilio');
                 if (!panel.isConnected) return;
@@ -501,7 +503,9 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
                         lugarVacio.disabled = true;
                         lugarVacio.selected = true;
                         // la dirección la ve cuando el docente acepta la clase
-                        const lugarDelDocente = element('option', 'En la dirección del docente (la vas a ver cuando acepte la clase)');
+                        // la zona sí se ve antes de reservar; la dirección exacta, cuando acepta
+                        const lugarDelDocente = element('option', `En la dirección del docente${zona ? `, en ${zona}` : ''} ` +
+                            '(la dirección exacta la vas a ver cuando acepte la clase)');
                         lugarDelDocente.value = 'docente';
                         const otroLugar = element('option', 'En otra dirección');
                         otroLugar.value = 'alumno';
@@ -1358,8 +1362,8 @@ export function crearBuscadorDocentes(container: HTMLElement, {alReservar}: {alR
     }
 }
 
-/** Lo que la tarjeta de un docente dice de él: sus materias (Libre al final) y el comienzo de su descripción. */
-function detalleDocente(docente: {materias: readonly string[]; descripcion: string | null}): HTMLElement[] {
+/** Lo que la tarjeta de un docente dice de él: sus materias (Libre al final), su zona y el comienzo de su descripción. */
+function detalleDocente(docente: {materias: readonly string[]; descripcion: string | null; zona: string | null}): HTMLElement[] {
     const detalle: HTMLElement[] = [];
     if (docente.materias.length) {
         const materias = element('ul');
@@ -1371,6 +1375,7 @@ function detalleDocente(docente: {materias: readonly string[]; descripcion: stri
         }));
         detalle.push(materias);
     }
+    if (docente.zona?.trim()) detalle.push(lineaTarjeta(`Zona: ${docente.zona.trim()}`, 'tarjeta-persona-zona'));
     if (docente.descripcion?.trim()) detalle.push(lineaTarjeta(docente.descripcion.trim(), 'tarjeta-persona-descripcion'));
     return detalle;
 }
