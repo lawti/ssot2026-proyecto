@@ -5,6 +5,7 @@ import test from 'node:test';
 import express from 'express';
 import {createAuthentication} from '../dist/backend/auth.js';
 import {registerAmistadesApi} from '../dist/backend/amistades.js';
+import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'm-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
@@ -77,12 +78,14 @@ test('a request creates the ordered pair through the SSOT and starts pending', a
 });
 
 test('a rejected request can be sent again: the same row goes back to pending', async t => {
-    const {request, calls} = await start(t, sql => otro(sql) ??
-        (sql.includes('FOR UPDATE') ? {rows: [{estado: 'rechazada', enviadaPorMi: false}], rowCount: 1} : undefined));
+    const escritos = [];
+    const rechazada = filaCompleta.amistades({alumno_a: 'a-id', alumno_b: 'm-id', enviada_por: 'a-id', estado: 'rechazada'});
+    const {request, calls} = await start(t, (sql, values) => responderCambio(sql, values, {filas: {amistades: [rechazada]}, escritos}) ??
+        otro(sql) ?? (sql.includes('FOR UPDATE') ? {rows: [{estado: 'rechazada', enviadaPorMi: false}], rowCount: 1} : undefined));
     assert.equal((await request('', 'POST', {usuario: 'ana'})).status, 201);
-    const update = calls.find(({sql}) => sql.startsWith('UPDATE'));
-    assert.match(update.sql, /"respuesta_vista" = NULL/);
-    assert.deepEqual(update.values, ['a-id', 'm-id', 'pendiente', 'm-id']);
+    // la misma fila, entera por el SSOT (enviadaPorIntegrante), con el aviso por ver de nuevo
+    assert.deepEqual(escritos, [{tabla: 'amistades', clave: {alumno_a: 'a-id', alumno_b: 'm-id'},
+        cambios: {estado: 'pendiente', enviada_por: 'm-id', respuesta_vista: null}}]);
     assert.ok(!calls.some(({sql}) => sql.startsWith('INSERT')));
 });
 
@@ -105,13 +108,18 @@ test('a request cannot be sent when the pair is pending, friends or blocked, nor
 });
 
 test('only the recipient answers, and only while the request is pending', async t => {
-    const {request, calls} = await start(t, (sql, values) => otro(sql) ??
-        (sql.startsWith('UPDATE') ? {rows: [], rowCount: values[2] === 'aceptada' ? 1 : 0} : undefined));
+    const escritos = [];
+    let sigue = true;
+    const pendiente = filaCompleta.amistades({alumno_a: 'a-id', alumno_b: 'm-id', enviada_por: 'a-id'});
+    const {request, calls} = await start(t, (sql, values) =>
+        responderCambio(sql, values, {filas: {amistades: () => sigue ? [pendiente] : []}, escritos}) ?? otro(sql));
     assert.equal((await request('/ana', 'PUT', {estado: 'aceptada'})).status, 204);
-    const update = calls.find(({sql}) => sql.startsWith('UPDATE'));
-    // el par, la respuesta, y las condiciones: seguía pendiente y la envió el otro
-    assert.deepEqual(update.values, ['a-id', 'm-id', 'aceptada', 'pendiente', 'a-id']);
-    assert.match(update.sql, /"estado" = \$4 AND amistad\."enviada_por" = \$5$/);
+    sigue = false;
+    // el par y las condiciones: seguía pendiente y la envió el otro
+    const lectura = calls.find(({sql}) => sql.startsWith('SELECT to_jsonb(amistad)'));
+    assert.deepEqual(lectura.values, ['a-id', 'm-id', 'pendiente', 'a-id']);
+    assert.match(lectura.sql, /"estado" = \$3 AND amistad\."enviada_por" = \$4 ORDER BY/);
+    assert.deepEqual(escritos.map(({cambios}) => cambios), [{estado: 'aceptada', respuesta_vista: null}]);
 
     const yaRespondida = await request('/ana', 'PUT', {estado: 'bloqueada'});
     assert.equal(yaRespondida.status, 409);
@@ -157,19 +165,23 @@ test('the friendship lists split requests, friends and blocked, and joins follow
 });
 
 test('notices list the answered requests once and are marked as seen', async t => {
-    const {request, calls} = await start(t, sql => sql.includes('UNION ALL') ? {rows: [
-        {usuario: 'ana', nombre: 'Ana', apellido: 'Paz', estado: 'aceptada', enviadaPorMi: true, respuestaVista: null},
-    ], rowCount: 1} : undefined);
+    const escritos = [];
+    const respondida = filaCompleta.amistades({alumno_a: 'a-id', alumno_b: 'm-id', enviada_por: 'm-id', estado: 'aceptada'});
+    const {request, calls} = await start(t, (sql, values) => responderCambio(sql, values, {filas: {amistades: [respondida]}, escritos}) ??
+        (sql.includes('UNION ALL') ? {rows: [
+            {usuario: 'ana', nombre: 'Ana', apellido: 'Paz', estado: 'aceptada', enviadaPorMi: true, respuestaVista: null},
+        ], rowCount: 1} : undefined));
     assert.deepEqual(await (await request('/avisos')).json(),
         {avisos: [{usuario: 'ana', nombre: 'Ana', apellido: 'Paz', estado: 'aceptada'}]});
     assert.match(calls[0].sql, /WHERE "enviadaPorMi" AND estado <> \$2 AND "respuestaVista" IS NULL/);
     assert.deepEqual(calls[0].values, ['m-id', 'pendiente']);
 
     assert.equal((await request('/avisos/vistos', 'POST', {usuarios: ['Ana']})).status, 204);
-    const vistos = calls.at(-1);
-    assert.match(vistos.sql, /^UPDATE .* SET "respuesta_vista" = \$2/);
-    assert.equal(vistos.values[0], 'm-id');
-    assert.deepEqual(vistos.values.slice(2), ['pendiente', ['ana']]);
+    const vistos = calls.find(({sql}) => sql.startsWith('SELECT to_jsonb(amistad)'));
+    assert.deepEqual(vistos.values, ['m-id', 'pendiente', ['ana']]);
+    assert.equal(escritos.length, 1);
+    assert.deepEqual(Object.keys(escritos[0].cambios), ['respuesta_vista']);
+    assert.ok(!Number.isNaN(Date.parse(escritos[0].cambios.respuesta_vista)));
 
     const antes = calls.length;
     assert.equal((await request('/avisos/vistos', 'POST', {usuarios: ['ana', 'ANA']})).status, 400);

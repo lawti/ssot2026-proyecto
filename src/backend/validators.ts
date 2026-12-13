@@ -51,11 +51,12 @@ export const horaFinPosterior = (fila: {hora_inicio: string | null, hora_fin: st
     fila.hora_inicio === null || fila.hora_fin === null || fila.hora_fin > fila.hora_inicio
         ? [] : [problem('hora_fin', 'hora.finPosteriorAlInicio', 'regular')];
 
-/* Los instantes son ISO en UTC con ancho fijo, así que también se comparan como texto.
-   `creada` la genera el servidor y no es escribible: en una fila que llega por la API no viene,
-   y entonces no hay contra qué comparar (`== null` cubre el ausente y el null). */
+/* Se comparan como instantes, no como texto: el servidor los escribe en UTC con Z, pero leídos de
+   la base vienen con el desplazamiento de la sesión y con microsegundos. `creada` la genera el
+   servidor y no es escribible: en una fila que llega por la API no viene, y entonces no hay contra
+   qué comparar (`== null` cubre el ausente y el null). Una fila ya guardada la trae entera. */
 export const cierrePosterior = (fila: {creada?: string | null, fecha_cierre: string | null}): readonly Problem[] =>
-    fila.creada == null || fila.fecha_cierre === null || fila.fecha_cierre >= fila.creada
+    fila.creada == null || fila.fecha_cierre === null || Date.parse(fila.fecha_cierre) >= Date.parse(fila.creada)
         ? [] : [problem('fecha_cierre', 'solicitud.cierreAnteriorACreacion', 'regular')];
 
 // abierta ⇔ sin fecha de cierre

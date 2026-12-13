@@ -5,6 +5,7 @@ import {createAuthentication} from '../dist/backend/auth.js';
 import {Temporal} from '@js-temporal/polyfill';
 import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
 import {zonaHoraria} from '../dist/backend/value-types.js';
+import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
 
 const user = {id: 'docente-1', usuario: 'docente', rol: 'docente', version_sesion: 'test-version'};
 const secret = 'test-only-secret-with-at-least-32-bytes';
@@ -105,19 +106,38 @@ async function aceptarSolicitud(t, guardada, cuerpo, {
     const activos = structuredClone(participantes);
     const cerradas = [];
     const avisos = [];
+    const escritos = [];
+    // las filas enteras que lee cambiarFilas: la clase pedida (c1) y las otras solicitudes del alumno
+    const filas = {
+        clases: ([id]) => [filaCompleta.clases(id === 'c1' ? {...guardada, id} : {id, docente: 'docente-b'})],
+        participantes: ([clase, alumno]) => (activos[clase] ?? []).filter(participante => participante.alumno === alumno)
+            .map(({estado}) => filaCompleta.participantes({clase, alumno, estado})),
+    };
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             operations.push({sql, values});
             if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
+            const cambio = responderCambio(sql, values, {filas, escritos});
+            if (cambio) {
+                if (sql.startsWith('UPDATE')) {
+                    const {tabla, cambios, clave} = escritos.at(-1);
+                    if (tabla === 'participantes') {
+                        activos[clave.clase] = (activos[clave.clase] ?? []).filter(participante => participante.alumno !== clave.alumno);
+                    }
+                    if (tabla === 'clases' && clave.id !== 'c1') {
+                        cerradas.push({estado: cambios.estado, motivo: cambios.motivo_cancelacion, clase: clave.id, causa: cambios.causa_cierre});
+                    }
+                }
+                return cambio;
+            }
             if (sql.startsWith('SELECT "alumno" AS alumno')) {
                 alLeerParticipantes?.(activos, values[0]);
                 const rows = activos[values[0]] ?? [];
                 return {rows: structuredClone(rows), rowCount: rows.length};
             }
             if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
-            if (sql.startsWith('SELECT "docente", "materia"')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
+            if (sql.startsWith('SELECT "presencial", "ubicacion"')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
             if (sql.startsWith('SELECT "direccion" AS direccion FROM "ssot"."docentes"')) return {rows: [{direccion: direccionDocente}], rowCount: 1};
-            if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "ubicacion"')) return {rows: [], rowCount: 1};
             if (sql.includes('FROM "ssot"."participantes" AS participante JOIN "ssot"."clases" AS clase')) {
                 return {rows: otras, rowCount: otras.length};
             }
@@ -125,15 +145,6 @@ async function aceptarSolicitud(t, guardada, cuerpo, {
             if (sql.startsWith('SELECT "id" AS id FROM "ssot"."clases"')) {
                 const rows = values[0].filter(id => !cerradas.some(cierre => cierre.clase === id)).map(id => ({id}));
                 return {rows, rowCount: rows.length};
-            }
-            if (sql.startsWith('UPDATE "ssot"."participantes"')) {
-                const [, clase, alumno] = values;
-                activos[clase] = (activos[clase] ?? []).filter(participante => participante.alumno !== alumno);
-                return {rows: [], rowCount: 1};
-            }
-            if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "motivo_cancelacion"')) {
-                cerradas.push({estado: values[0], motivo: values[1], clase: values[2], causa: values[3]});
-                return {rows: [], rowCount: 1};
             }
             if (sql.startsWith('INSERT INTO "ssot"."avisos"')) {
                 const columnas = /\(([^)]*)\) VALUES/.exec(sql)[1].split(', ').map(nombre => nombre.replaceAll('"', ''));
@@ -147,29 +158,28 @@ async function aceptarSolicitud(t, guardada, cuerpo, {
     const response = await fetch(`${base.base}/solicitudes/c1`, {
         method: 'PUT', headers: base.headers, body: JSON.stringify({decision: 'aceptar', motivo: null, ...cuerpo}),
     });
-    return {response, operations, activos, cerradas, avisos};
+    return {response, operations, activos, cerradas, avisos, escritos};
 }
 const presencial = {docente: 'docente-1', materia: 'Álgebra', presencial: true, ubicacion: 'Calle 123',
     estado: 'pendiente', motivo_cancelacion: null};
 const virtual = {...presencial, presencial: false, ubicacion: null};
 
 test('accepting a class request decides the whole class, only once its group answered, without touching participants', async t => {
-    const {response, operations, avisos} = await aceptarSolicitud(t, presencial);
+    const {response, operations, avisos, escritos} = await aceptarSolicitud(t, presencial);
     assert.equal(response.status, 204);
     const indice = predicado => operations.findIndex(({sql}) => predicado(sql));
     // primero los alumnos y después la clase: el orden de bloqueos de participaciones.ts
     const bloqueoAlumnos = indice(sql => sql.includes('FOR UPDATE OF alumno'));
-    const bloqueoClase = indice(sql => sql.startsWith('SELECT "docente", "materia"'));
+    const bloqueoClase = indice(sql => sql.startsWith('SELECT "presencial", "ubicacion"'));
     const actualizacion = indice(sql => sql.startsWith('UPDATE "ssot"."clases"'));
     assert.ok(bloqueoAlumnos > 0 && bloqueoAlumnos < bloqueoClase && bloqueoClase < actualizacion);
     assert.deepEqual(operations[bloqueoAlumnos].values, [['a1']]);
     assert.match(operations[bloqueoClase].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
     assert.match(operations[bloqueoClase].sql, /FOR UPDATE$/);
     assert.deepEqual(operations[bloqueoClase].values, ['c1', 'docente-1']);
-    // solo la clase: los participantes no se tocan
-    assert.match(operations[actualizacion].sql, /^UPDATE "ssot"\."clases" SET "estado" = \$1, "ubicacion" = \$2, "motivo_cancelacion" = NULL/);
-    assert.deepEqual(operations[actualizacion].values, ['aceptada', 'Calle 123', 'c1']);
-    assert.ok(!operations.some(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')));
+    // solo la clase, validada entera por el SSOT: los participantes no se tocan
+    assert.deepEqual(escritos, [{tabla: 'clases', clave: {id: 'c1'},
+        cambios: {estado: 'aceptada', motivo_cancelacion: null, causa_cierre: null}}]);
     assert.deepEqual(avisos.map(({usuario, clase, alumno, motivo}) => ({usuario, clase, alumno, motivo})), [
         {usuario: 'a1', clase: 'c1', alumno: 'a1', motivo: 'aceptacion'},
     ]);
@@ -182,7 +192,7 @@ const reglaPropia = {docente: 'docente-1', estado: 'pendiente', ...lunes};
 const enFisica = (alumno, cambios = {}) => ({clase: 'b', docente: 'docente-b', alumno, estadoClase: 'pendiente', ...lunes, ...cambios});
 
 test('the first accepted request wins: its student leaves the other overlapping request, which goes on for the rest', async t => {
-    const {response, operations, activos, cerradas, avisos} = await aceptarSolicitud(t, presencial, {}, {
+    const {response, operations, activos, cerradas, avisos, escritos} = await aceptarSolicitud(t, presencial, {}, {
         participantes: {
             c1: [{alumno: 'juan', estado: 'aceptado'}],
             b: [{alumno: 'ana', estado: 'aceptado'}, {alumno: 'juan', estado: 'aceptado'}],
@@ -192,12 +202,12 @@ test('the first accepted request wins: its student leaves the other overlapping 
     });
     assert.equal(response.status, 204, JSON.stringify(await response.clone().json().catch(() => null)));
     // la otra solicitud se bloquea después de la propia, y sale solo Juan, de baja
-    const bloqueoPropia = operations.findIndex(({sql}) => sql.startsWith('SELECT "docente", "materia"'));
+    const bloqueoPropia = operations.findIndex(({sql}) => sql.startsWith('SELECT "presencial", "ubicacion"'));
     const bloqueoOtra = operations.findIndex(({sql}) => sql.startsWith('SELECT "id" AS id FROM "ssot"."clases"'));
     assert.ok(bloqueoPropia < bloqueoOtra);
     assert.match(operations[bloqueoOtra].sql, /"estado" = 'pendiente' ORDER BY "id" FOR UPDATE$/);
-    const baja = operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"'));
-    assert.deepEqual(baja.values, ['baja', 'b', 'juan']);
+    const baja = escritos.find(({tabla}) => tabla === 'participantes');
+    assert.deepEqual(baja, {tabla: 'participantes', clave: {clase: 'b', alumno: 'juan'}, cambios: {estado: 'baja'}});
     assert.deepEqual(activos.b, [{alumno: 'ana', estado: 'aceptado'}]);
     assert.deepEqual(cerradas, []);
     // se avisa a Ana, al docente B y a Juan
@@ -212,14 +222,14 @@ test('the first accepted request wins: its student leaves the other overlapping 
 });
 
 test('an overlapping request left without students is rejected, and a pending invitation in it is rejected', async t => {
-    const {response, operations, cerradas, avisos} = await aceptarSolicitud(t, presencial, {}, {
+    const {response, cerradas, avisos, escritos} = await aceptarSolicitud(t, presencial, {}, {
         participantes: {c1: [{alumno: 'juan', estado: 'aceptado'}], b: [{alumno: 'juan', estado: 'pendiente'}]},
         reglasPropias: [reglaPropia],
         otras: [enFisica('juan')],
     });
     assert.equal(response.status, 204);
     // era un invitado sin responder: su invitación queda rechazada
-    assert.deepEqual(operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')).values, ['rechazado', 'b', 'juan']);
+    assert.deepEqual(escritos.find(({tabla}) => tabla === 'participantes').cambios, {estado: 'rechazado'});
     assert.deepEqual(cerradas, [{estado: 'rechazada', motivo: 'Sus alumnos ya tienen otra clase aceptada en ese horario.', clase: 'b', causa: 'choque'}]);
     assert.deepEqual(avisos.map(({usuario}) => usuario).sort(), ['docente-b', 'juan', 'juan']);
 });
@@ -231,13 +241,13 @@ test('requests that do not overlap, or whose common dates are all cancelled, are
         // la única fecha en común la canceló la otra clase
         enFisica('juan', {repeticiones: 1, cancelaciones: ['2030-01-07']}),
     ]) {
-        const {response, operations, avisos} = await aceptarSolicitud(t, presencial, {}, {
+        const {response, avisos, escritos} = await aceptarSolicitud(t, presencial, {}, {
             participantes: {c1: [{alumno: 'juan', estado: 'aceptado'}], b: [{alumno: 'juan', estado: 'aceptado'}]},
             reglasPropias: [reglaPropia],
             otras: [otra],
         });
         assert.equal(response.status, 204);
-        assert.ok(!operations.some(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"')), JSON.stringify(otra));
+        assert.ok(!escritos.some(({tabla}) => tabla === 'participantes'), JSON.stringify(otra));
         assert.deepEqual(avisos.map(({usuario, clase, alumno, motivo}) => ({usuario, clase, alumno, motivo})), [
             {usuario: 'juan', clase: 'c1', alumno: 'juan', motivo: 'aceptacion'},
         ]);
@@ -295,8 +305,7 @@ test('a virtual class is accepted only with a valid URL, validated by the SSOT',
 
     const conUrl = await aceptarSolicitud(t, virtual, {ubicacion: 'https://meet.ejemplo.com/algebra'});
     assert.equal(conUrl.response.status, 204);
-    assert.deepEqual(conUrl.operations.find(({sql}) => sql.startsWith('UPDATE')).values,
-        ['aceptada', 'https://meet.ejemplo.com/algebra', 'c1']);
+    assert.equal(conUrl.escritos[0].cambios.ubicacion, 'https://meet.ejemplo.com/algebra');
 });
 
 test('a class at the teacher place takes the teacher address at acceptance, not before', async t => {
@@ -306,7 +315,7 @@ test('a class at the teacher place takes the teacher address at acceptance, not 
     assert.equal(aceptada.response.status, 204);
     const lectura = aceptada.operations.find(({sql}) => sql.startsWith('SELECT "direccion" AS direccion FROM "ssot"."docentes"'));
     assert.deepEqual(lectura.values, ['docente-1']);
-    assert.deepEqual(aceptada.operations.find(({sql}) => sql.startsWith('UPDATE')).values, ['aceptada', 'Av. Nueva 100', 'c1']);
+    assert.deepEqual(aceptada.escritos[0].cambios, {estado: 'aceptada', motivo_cancelacion: null, causa_cierre: null, ubicacion: 'Av. Nueva 100'});
 
     // sin dirección cargada no la puede aceptar, y no cambia nada
     const sinDireccion = await aceptarSolicitud(t, enSuLugar, {}, {direccionDocente: '  '});
@@ -332,11 +341,13 @@ test('the URL is only given when accepting', async t => {
 
 test('rejecting a class request stores an optional reason in motivo_cancelacion', async t => {
     const operations = [];
+    const escritos = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             operations.push({sql, values});
             if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
-            if (sql.includes('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            const cambio = responderCambio(sql, values, {filas: {clases: [filaCompleta.clases()]}, escritos});
+            if (cambio) return cambio;
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
@@ -346,20 +357,21 @@ test('rejecting a class request stores an optional reason in motivo_cancelacion'
         body: JSON.stringify({decision: 'rechazar', motivo: 'No tengo disponibilidad'}),
     });
     assert.equal(response.status, 204);
-    assert.deepEqual(operations[1].values, ['rechazada', 'No tengo disponibilidad', 'c1', 'docente-1']);
-    assert.equal(operations.length, 3);
-    assert.equal(operations[2].sql, 'COMMIT');
+    // solo una pendiente de este docente y con el grupo armado; la fila entera pasa por el SSOT
+    assert.match(operations[1].sql, /"estado" = 'pendiente' AND NOT EXISTS \(SELECT 1 FROM "ssot"\."participantes" AS invitado/);
+    assert.deepEqual(operations[1].values, ['c1', 'docente-1']);
+    assert.deepEqual(escritos, [{tabla: 'clases', clave: {id: 'c1'},
+        cambios: {estado: 'rechazada', motivo_cancelacion: 'No tengo disponibilidad', causa_cierre: 'docente'}}]);
+    assert.equal(operations.at(-1).sql, 'COMMIT');
 });
 
 test('rejecting a class request allows an empty optional reason', async t => {
-    let updateValues;
+    const escritos = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
             if (sql === 'BEGIN' || sql === 'COMMIT') return {rows: [], rowCount: 0};
-            if (sql.includes('UPDATE "ssot"."clases"')) {
-                updateValues = values;
-                return {rows: [], rowCount: 1};
-            }
+            const cambio = responderCambio(sql, values, {filas: {clases: [filaCompleta.clases()]}, escritos});
+            if (cambio) return cambio;
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
@@ -369,7 +381,7 @@ test('rejecting a class request allows an empty optional reason', async t => {
         body: JSON.stringify({decision: 'rechazar', motivo: '   '}),
     });
     assert.equal(response.status, 204);
-    assert.deepEqual(updateValues, ['rechazada', null, 'c1', 'docente-1']);
+    assert.deepEqual(escritos[0].cambios, {estado: 'rechazada', motivo_cancelacion: null, causa_cierre: 'docente'});
 });
 
 test('punctual cancellation rejects a date outside the selected interval and rolls back', async t => {
@@ -421,6 +433,7 @@ test('punctual cancellation only accepts dates from tomorrow on, before touching
    después del INSERT, como las devuelve la consulta de reglas de la clase. */
 async function cancelarFecha(t, {fecha, canceladas, otraRegla = null}) {
     const operations = [];
+    const escritos = [];
     const manana = Temporal.Now.plainDateISO(zonaHoraria).add({days: 1});
     const regla = {fechaInicio: manana.toString(), horaInicio: '18:00:00', intervalo: 1, repeticiones: 4};
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
@@ -436,7 +449,8 @@ async function cancelarFecha(t, {fecha, canceladas, otraRegla = null}) {
                 return {rows, rowCount: rows.length};
             }
             if (sql.startsWith('SELECT "alumno" AS alumno')) return {rows: [], rowCount: 0};
-            if (sql.startsWith('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            const cambio = responderCambio(sql, values, {filas: {clases: [filaCompleta.clases({estado: 'aceptada', ubicacion: 'https://meet.ejemplo.com/c1'})]}, escritos});
+            if (cambio) return cambio;
             throw new Error(`Unexpected transaction query: ${sql}`);
         },
         release() {},
@@ -448,7 +462,8 @@ async function cancelarFecha(t, {fecha, canceladas, otraRegla = null}) {
     });
     assert.equal(response.status, 204);
     assert.equal(operations.at(-1).sql, 'COMMIT');
-    return operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."clases"'));
+    const lectura = operations.find(({sql}) => sql.startsWith('SELECT to_jsonb(fila) AS fila FROM "ssot"."clases"'));
+    return escritos.length ? {lectura, ...escritos[0]} : undefined;
 }
 
 test('cancelling the last date of a schedule keeps the class while earlier dates remain', async t => {
@@ -475,10 +490,9 @@ test('the class is cancelled once no date is left without cancelling', async t =
         canceladas: manana => [0, 1, 2, 3].map(semanas => manana.add({weeks: semanas}).toString()),
     });
     assert.ok(cierre);
-    assert.match(cierre.sql, /SET "estado" = 'cancelada'/);
-    assert.match(cierre.sql, /"estado" = 'aceptada'$/);
-    // la causa queda como dato: la canceló el docente
-    assert.deepEqual(cierre.values, ['Viaje', 'c1', 'docente']);
+    // solo si sigue aceptada, y la causa queda como dato: la canceló el docente
+    assert.match(cierre.lectura.sql, /"estado" = 'aceptada' ORDER BY/);
+    assert.deepEqual(cierre.cambios, {estado: 'cancelada', motivo_cancelacion: 'Viaje', causa_cierre: 'docente'});
 });
 
 test('listing closes only the accepted classes with no dates ahead in any of their schedules', async t => {
@@ -499,18 +513,20 @@ test('listing closes only the accepted classes with no dates ahead in any of the
                 {clase: 'c3', ...pasada, fechaInicio: hoy.subtract({weeks: 1}).toString()},
             ]};
         }
-        if (sql.startsWith('UPDATE "ssot"."clases"')) {
-            updates.push({sql, values});
-            return {rows: [], rowCount: 1};
+        const cambio = responderCambio(sql, values, {
+            filas: {clases: ([ids]) => ids.map(id => filaCompleta.clases({id, estado: 'aceptada', ubicacion: 'https://meet.ejemplo.com/' + id}))},
+            escritos: updates,
+        });
+        if (cambio) {
+            if (sql.startsWith('SELECT')) assert.match(sql, /"id" = ANY\(\$1::text\[\]\) AND fila\."estado" = 'aceptada'/);
+            return cambio;
         }
         if (sql.includes('FROM "ssot"."clases"')) return {rows: []};
         throw new Error(`Unexpected query: ${sql}`);
     });
     const response = await fetch(base.base, {headers: base.headers});
     assert.equal(response.status, 200);
-    assert.equal(updates.length, 1);
-    assert.match(updates[0].sql, /SET "estado" = 'cerrada' WHERE "id" = ANY\(\$1::text\[\]\) AND "estado" = 'aceptada'/);
-    assert.deepEqual(updates[0].values, [['c2']]);
+    assert.deepEqual(updates, [{tabla: 'clases', clave: {id: 'c2'}, cambios: {estado: 'cerrada'}}]);
 });
 
 test('participants are not accepted or rejected one by one', async t => {
@@ -523,6 +539,7 @@ test('participants are not accepted or rejected one by one', async t => {
 
 test('full class cancellation persists the optional reason only for an accepted class owned by the teacher', async t => {
     const operations = [];
+    const escritos = [];
     const avisos = [];
     const base = await startApi(t, async () => { throw new Error('Unexpected pool query'); }, async () => ({
         query: async (sql, values) => {
@@ -530,7 +547,9 @@ test('full class cancellation persists the optional reason only for an accepted 
             if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
             if (sql.startsWith('SELECT "id" AS id FROM "ssot"."clases"')) return {rows: [{id: 'c1'}], rowCount: 1};
             if (sql.startsWith('SELECT "alumno" AS alumno')) return {rows: [{alumno: 'a1', estado: 'aceptado'}], rowCount: 1};
-            if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = \'cancelada\'')) return {rows: [], rowCount: 1};
+            const cambio = responderCambio(sql, values, {
+                filas: {clases: [filaCompleta.clases({estado: 'aceptada', ubicacion: 'https://meet.ejemplo.com/c1'})]}, escritos});
+            if (cambio) return cambio;
             if (sql.startsWith('INSERT INTO "ssot"."avisos"')) {
                 const columnas = /\(([^)]*)\) VALUES/.exec(sql)[1].split(', ').map(nombre => nombre.replaceAll('"', ''));
                 avisos.push(Object.fromEntries(columnas.map((columna, indice) => [columna, values[indice]])));
@@ -544,9 +563,8 @@ test('full class cancellation persists the optional reason only for an accepted 
         method: 'PUT', headers: base.headers, body: JSON.stringify({motivo: 'Cambio de horario'}),
     });
     assert.equal(response.status, 204);
-    const update = operations.find(({sql}) => sql.startsWith('UPDATE "ssot"."clases" SET "estado" = \'cancelada\''));
-    assert.match(update.sql, /"motivo_cancelacion" = \$1/);
-    assert.deepEqual(update.values, ['Cambio de horario', 'c1']);
+    assert.deepEqual(escritos, [{tabla: 'clases', clave: {id: 'c1'},
+        cambios: {estado: 'cancelada', motivo_cancelacion: 'Cambio de horario', causa_cierre: 'docente'}}]);
     assert.deepEqual(avisos.map(({usuario, clase, alumno, motivo}) => ({usuario, clase, alumno, motivo})), [
         {usuario: 'a1', clase: 'c1', alumno: 'a1', motivo: 'cancelacion'},
     ]);

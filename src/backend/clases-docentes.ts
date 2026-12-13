@@ -6,7 +6,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {sqlCuentaActiva} from './cuenta-activa.js';
-import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {cambiarFilas, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import type {CausaCierre, DocenteClase, DocenteClaseAusencia, DocenteClaseHorario, DocenteClaseParticipante, DocenteClasesResponse} from './browser-contract.js';
 import type {EntityName} from './api-contract.js';
 import {hoy, prepararRegla, reglasChocan, sqlFechasLibresDelAlumno, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
@@ -23,7 +23,6 @@ const reglas = entitySql('reglas_horarias');
 const cancelaciones = entitySql('cancelaciones');
 const ausencias = entitySql('ausencias');
 const cancelacionEntity = completeEntity(myContext, myEntities.cancelaciones);
-const claseEntity = completeEntity(myContext, myEntities.clases);
 
 type ClaseRow = Pick<DocenteClase, 'id' | 'estado' | 'materia' | 'presencial' | 'ubicacion' | 'motivoCancelacion' | 'causaCierre'>;
 type ParticipanteRow = DocenteClaseParticipante & {clase: string};
@@ -76,9 +75,11 @@ function claveRegla(clase: string, fechaInicio: string, horaInicio: string): str
 /* El grupo está armado cuando ningún participante sigue pendiente: todos los amigos invitados ya
    aceptaron o rechazaron. Recién entonces el docente ve la solicitud y la decide, para la clase
    entera y con los que aceptaron. */
-const grupoArmado = `NOT EXISTS (SELECT 1 FROM ${participantes.table} AS invitado ` +
-    `WHERE invitado.${participantes.column('clase')} = ${clases.table}.${clases.column('id')} ` +
+// sin invitados por responder; `clase` es cómo se llama la clase en la consulta (su tabla o un alias)
+const grupoArmadoDe = (clase: string): string => `NOT EXISTS (SELECT 1 FROM ${participantes.table} AS invitado ` +
+    `WHERE invitado.${participantes.column('clase')} = ${clase}.${clases.column('id')} ` +
     `AND invitado.${participantes.column('estado')} = 'pendiente')`;
+const grupoArmado = grupoArmadoDe(clases.table);
 
 async function listarClases(
     pool: Pick<Pool, 'query'>, docente: string, estado: 'aceptada' | 'pendiente' | 'cerrada' | 'cancelada',
@@ -255,17 +256,14 @@ export async function cancelarSiNoQuedanFechas(
 ): Promise<boolean> {
     const {rows} = await db.query<ReglaClaseRow>(sqlReglasDeClases(`clase.${clases.column('id')} = $1`), [clase]);
     if (quedanFechasDesde(rows, hoy())) return false;
-    const {rowCount} = await db.query(
-        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ${clases.column('motivo_cancelacion')} = $1, ` +
-        `${clases.column('causa_cierre')} = $3 ` +
-        `WHERE ${clases.column('id')} = $2 AND ${clases.column('estado')} = 'aceptada'`,
-        [motivo, clase, causa],
-    );
-    return rowCount === 1;
+    const canceladas = await cambiarFilas(db, 'clases', {
+        donde: `fila.${clases.column('id')} = $1 AND fila.${clases.column('estado')} = 'aceptada'`, valores: [clase],
+    }, {estado: 'cancelada', motivo_cancelacion: motivo, causa_cierre: causa});
+    return canceladas.length === 1;
 }
 
 /** Las clases aceptadas que cumplen `filtro` (sobre el alias clase) y ya no tienen fechas por
-    delante pasan a cerrada, en un solo UPDATE. Se llama al listar, para el alumno y para el docente,
+    delante pasan a cerrada. Se llama al listar, para el alumno y para el docente,
     así lo que ve uno no depende de que el otro haya entrado. Devuelve si cerró alguna. */
 export async function cerrarClasesTerminadas(
     db: Pick<Pool, 'query'>, filtro: string, params: readonly unknown[],
@@ -278,12 +276,11 @@ export async function cerrarClasesTerminadas(
     const terminadas = [...reglasPorClase].filter(([, reglasClase]) => !quedanFechasDesde(reglasClase, fechaHoy))
         .map(([clase]) => clase);
     if (!terminadas.length) return false;
-    const {rowCount} = await db.query(
-        `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cerrada' ` +
-        `WHERE ${clases.column('id')} = ANY($1::text[]) AND ${clases.column('estado')} = 'aceptada'`,
-        [terminadas],
-    );
-    return (rowCount ?? 0) > 0;
+    const cerradas = await cambiarFilas(db, 'clases', {
+        donde: `fila.${clases.column('id')} = ANY($1::text[]) AND fila.${clases.column('estado')} = 'aceptada'`,
+        valores: [terminadas],
+    }, {estado: 'cerrada'});
+    return cerradas.length > 0;
 }
 
 export function registerDocenteClassesApi(
@@ -347,11 +344,10 @@ export function registerDocenteClassesApi(
                     (await participantesActivos(client, clase)).flatMap(({alumno, estado}) => estado === 'aceptado' ? [alumno] : []);
                 const candidatos = await leerAceptados();
                 await bloquearAlumnos(client, candidatos);
-                /* La clase aceptada la valida el SSOT, como cualquier escritura: ya necesita su
-                   ubicación (ubicacionSegunModalidad). Se parte de la fila guardada, con la URL nueva
-                   si vino, o con la dirección del docente si la presencial es en su lugar. */
-                const campos = (['docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion'] as const)
-                    .map(campo => clases.column(campo)).join(', ');
+                /* La clase aceptada la valida el SSOT, como cualquier escritura (cambiarFilas): ya
+                   necesita su ubicación (ubicacionSegunModalidad). Va la URL nueva si vino, o la
+                   dirección del docente si la presencial es en su lugar. */
+                const campos = (['presencial', 'ubicacion'] as const).map(campo => clases.column(campo)).join(', ');
                 const {rows} = await client.query<Record<string, unknown>>(
                     `SELECT ${campos} FROM ${clases.table} ` +
                     `WHERE ${clases.column('id')} = $1 AND ${clases.column('docente')} = $2 ` +
@@ -377,33 +373,23 @@ export function registerDocenteClassesApi(
                         throw new ApiFailure(409, 'La clase es en tu lugar: cargá tu dirección en Configuración, Datos personales, para aceptarla.');
                     }
                 }
-                const aceptada = await prepareEntityWrite(claseEntity, {
-                    ...guardada,
-                    estado: decision,
-                    motivo_cancelacion: null,
-                    causa_cierre: null,
-                    ...(ubicacion === undefined ? {} : {ubicacion}),
-                }, 'update');
-                await client.query(
-                    `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('ubicacion')} = $2, ` +
-                    `${clases.column('motivo_cancelacion')} = NULL, ${clases.column('causa_cierre')} = NULL ` +
-                    `WHERE ${clases.column('id')} = $3`,
-                    [aceptada['estado'], aceptada['ubicacion'], clase],
-                );
+                await cambiarFilas(client, 'clases', {donde: `fila.${clases.column('id')} = $1`, valores: [clase]}, {
+                    estado: decision, motivo_cancelacion: null, causa_cierre: null,
+                    // la URL que vino en el pedido la revisa el tipo del SSOT al validar la fila
+                    ...(ubicacion === undefined ? {} : {ubicacion: ubicacion as string}),
+                });
                 // la primera que se acepta gana: sus alumnos salen de sus otras solicitudes en ese horario
                 await resolverChoques(client, clase, aceptados);
                 for (const alumno of aceptados) {
                     await avisar(client, [alumno], clase, alumno, 'aceptacion');
                 }
             } else {
-                const result = await client.query(
-                    `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
-                    `${clases.column('motivo_cancelacion')} = $2, ${clases.column('causa_cierre')} = 'docente' ` +
-                    `WHERE ${clases.column('id')} = $3 AND ${clases.column('docente')} = $4 ` +
-                    `AND ${clases.column('estado')} = 'pendiente' AND ${grupoArmado}`,
-                    [decision, motivo, clase, docente],
-                );
-                if (result.rowCount !== 1) throw new ApiFailure(409, noDisponible);
+                const rechazadas = await cambiarFilas(client, 'clases', {
+                    donde: `fila.${clases.column('id')} = $1 AND fila.${clases.column('docente')} = $2 ` +
+                        `AND fila.${clases.column('estado')} = 'pendiente' AND ${grupoArmadoDe('fila')}`,
+                    valores: [clase, docente],
+                }, {estado: decision, motivo_cancelacion: motivo, causa_cierre: 'docente'});
+                if (rechazadas.length !== 1) throw new ApiFailure(409, noDisponible);
             }
             await client.query('COMMIT');
             transactionStarted = false;
@@ -505,12 +491,8 @@ export function registerDocenteClassesApi(
             );
             if (!rows.length) throw new ApiFailure(409, 'La clase ya no está aceptada o no pertenece a tu perfil.');
             const aceptados = (await participantesActivos(client, clase)).filter(participante => participante.estado === 'aceptado');
-            await client.query(
-                `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ` +
-                `${clases.column('motivo_cancelacion')} = $1, ${clases.column('causa_cierre')} = 'docente' ` +
-                `WHERE ${clases.column('id')} = $2`,
-                [motivo, clase],
-            );
+            await cambiarFilas(client, 'clases', {donde: `fila.${clases.column('id')} = $1`, valores: [clase]},
+                {estado: 'cancelada', motivo_cancelacion: motivo, causa_cierre: 'docente'});
             for (const participante of aceptados) {
                 await avisar(client, [participante.alumno], clase, participante.alumno, 'cancelacion');
             }

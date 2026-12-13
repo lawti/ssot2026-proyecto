@@ -11,8 +11,8 @@ import type {Pool} from 'pg';
 import {completeEntity} from 'system-definition';
 import {ApiFailure} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
-import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
-import type {CausaCierre, EstadoParticipante, MotivoAvisoClase} from './browser-contract.js';
+import {cambiarFilas, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import type {CausaCierre, MotivoAvisoClase} from './browser-contract.js';
 import {myContext, myEntities} from './system.js';
 
 type Db = Pick<Pool, 'query'>;
@@ -63,12 +63,9 @@ export type CierreSinAlumnos = keyof typeof motivosDeCierre;
 /** Si la solicitud (bloqueada por quien llama) ya no tiene participantes activos, la cierra. */
 export async function cerrarSiQuedaVacia(db: Db, clase: string, cierre: CierreSinAlumnos): Promise<boolean> {
     if ((await participantesActivos(db, clase)).length) return false;
-    await db.query(
-        `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('motivo_cancelacion')} = $2, ` +
-        `${clases.column('causa_cierre')} = $4 ` +
-        `WHERE ${clases.column('id')} = $3 AND ${clases.column('estado')} = 'pendiente'`,
-        [cierre, motivosDeCierre[cierre].motivo, clase, motivosDeCierre[cierre].causa],
-    );
+    await cambiarFilas(db, 'clases', {
+        donde: `fila.${clases.column('id')} = $1 AND fila.${clases.column('estado')} = 'pendiente'`, valores: [clase],
+    }, {estado: cierre, motivo_cancelacion: motivosDeCierre[cierre].motivo, causa_cierre: motivosDeCierre[cierre].causa});
     return true;
 }
 
@@ -97,11 +94,9 @@ export async function sacarDeSolicitud(
     const activos = await participantesActivos(db, clase);
     const propio = activos.find(participante => participante.alumno === alumno);
     if (!propio) throw new ApiFailure(409, 'Ese alumno ya no participa de la clase.');
-    await db.query(
-        `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
-        `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3`,
-        [(propio.estado === 'aceptado' ? 'baja' : 'rechazado') satisfies EstadoParticipante, clase, alumno],
-    );
+    await cambiarFilas(db, 'participantes', {
+        donde: `fila.${participantes.column('clase')} = $1 AND fila.${participantes.column('alumno')} = $2`, valores: [clase, alumno],
+    }, {estado: propio.estado === 'aceptado' ? 'baja' : 'rechazado'});
     await cerrarSiQuedaVacia(db, clase, cierre);
     const siguen = activos.filter(participante => participante.alumno !== alumno).map(participante => participante.alumno);
     await avisar(db, [...siguen, docente, ...(motivo === 'choque' ? [alumno] : [])], clase, alumno, motivo);
