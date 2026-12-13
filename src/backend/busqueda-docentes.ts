@@ -6,7 +6,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {sqlCuentaActiva} from './cuenta-activa.js';
-import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {cambiarFilas, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './busqueda-nombre.js';
 import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
@@ -736,13 +736,12 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
                 [clase],
             );
             if (!solicitud.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
-            const result = await client.query(
-                `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
-                `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3 ` +
-                `AND ${participantes.column('estado')} = 'pendiente'`,
-                [estado, clase, alumno],
-            );
-            if (!result.rowCount) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
+            const respondidas = await cambiarFilas(client, 'participantes', {
+                donde: `fila.${participantes.column('clase')} = $1 AND fila.${participantes.column('alumno')} = $2 ` +
+                    `AND fila.${participantes.column('estado')} = 'pendiente'`,
+                valores: [clase, alumno],
+            }, {estado});
+            if (!respondidas.length) throw new ApiFailure(409, 'Esa invitación ya no está pendiente.');
             // si quien la pidió ya se bajó y este era el último invitado, la solicitud se queda sin nadie
             if (estado === 'rechazado') await cerrarSiQuedaVacia(client, clase, 'retirada');
             const armada = await client.query<{docente: string; alumno: string}>(

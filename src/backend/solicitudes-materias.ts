@@ -8,7 +8,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {entitySql} from './entity-sql.js';
 import {sqlCuentaActiva} from './cuenta-activa.js';
-import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {cambiarFilas, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {textoBuscable} from './entity-query.js';
 import {leerBusqueda} from './busqueda-nombre.js';
 import {leerTexto} from './perfil-docente.js';
@@ -27,6 +27,31 @@ const solicitudEntity = completeEntity(myContext, myEntities.solicitudes);
 const solicitanteEntity = completeEntity(myContext, myEntities.solicitantes);
 const dictadoEntity = completeEntity(myContext, myEntities.dictados);
 
+/** El docente deja de participar de esas solicitudes: su fila queda como historial, retirada.
+    Devuelve de cuántas se retiró. */
+async function retirarSolicitante(db: Pick<Pool, 'query'>, idDocente: string, ids: readonly string[]): Promise<number> {
+    const retiradas = await cambiarFilas(db, 'solicitantes', {
+        donde: `fila.${solicitantes.column('docente')} = $1 AND fila.${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
+            `AND fila.${solicitantes.column('estado')} = 'activo'`,
+        valores: [idDocente, ids],
+    }, {estado: 'retirado'});
+    return retiradas.length;
+}
+
+/** Las solicitudes abiertas que se quedaron sin ningún solicitante activo se cierran solas como
+    retiradas (system.ts, solicitud). */
+async function retirarSolicitudesSinSolicitantes(db: Pick<Pool, 'query'>, ids: readonly string[]): Promise<void> {
+    await cambiarFilas(db, 'solicitudes', {
+        alias: 'solicitud',
+        donde: `solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
+            `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
+            `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
+            `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
+            `AND solicitante.${solicitantes.column('estado')} = 'activo')`,
+        valores: [ids],
+    }, {estado: 'retirada', fecha_cierre: new Date().toISOString()});
+}
+
 export async function retirarAdhesionesActivas(db: Pick<Pool, 'query'>, idDocente: string): Promise<boolean> {
     const {rows} = await db.query<{id: string}>(
         `SELECT solicitud.${solicitudes.column('id')} AS id ` +
@@ -40,26 +65,10 @@ export async function retirarAdhesionesActivas(db: Pick<Pool, 'query'>, idDocent
     );
     const ids = rows.map(({id}) => id);
     if (!ids.length) return false;
-    const retired = await db.query(
-        `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
-        `WHERE ${solicitantes.column('docente')} = $1 ` +
-        `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
-        `AND ${solicitantes.column('estado')} = 'activo'`,
-        [idDocente, ids],
-    );
-    if (retired.rowCount !== ids.length) {
+    if (await retirarSolicitante(db, idDocente, ids) !== ids.length) {
         throw new ApiFailure(409, 'Las solicitudes cambiaron. Volvé a intentar la eliminación.');
     }
-    await db.query(
-        `UPDATE ${solicitudes.table} AS solicitud ` +
-        `SET ${solicitudes.column('estado')} = 'retirada', ${solicitudes.column('fecha_cierre')} = now() ` +
-        `WHERE solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
-        `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
-        `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
-        `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
-        `AND solicitante.${solicitantes.column('estado')} = 'activo')`,
-        [ids],
-    );
+    await retirarSolicitudesSinSolicitantes(db, ids);
     return true;
 }
 
@@ -218,13 +227,12 @@ export function registerSolicitudesMateriasApi(
                 }
                 for (const id of ids) {
                     if (relacionesPorSolicitud.get(id) === 'retirado') {
-                        const reactivada = await client.query(
-                            `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'activo' ` +
-                            `WHERE ${solicitantes.column('solicitud')} = $1 AND ${solicitantes.column('docente')} = $2 ` +
-                            `AND ${solicitantes.column('estado')} = 'retirado'`,
-                            [id, idDocente],
-                        );
-                        if (reactivada.rowCount !== 1) {
+                        const reactivadas = await cambiarFilas(client, 'solicitantes', {
+                            donde: `fila.${solicitantes.column('solicitud')} = $1 AND fila.${solicitantes.column('docente')} = $2 ` +
+                                `AND fila.${solicitantes.column('estado')} = 'retirado'`,
+                            valores: [id, idDocente],
+                        }, {estado: 'activo'});
+                        if (reactivadas.length !== 1) {
                             throw new ApiFailure(409, 'Una o más solicitudes cambiaron. Actualizá la lista e intentá de nuevo.');
                         }
                     } else {
@@ -330,14 +338,7 @@ export function registerSolicitudesMateriasApi(
                 }
             }
             if (rechazar.length) {
-                const retiradas = await client.query(
-                    `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
-                    `WHERE ${solicitantes.column('docente')} = $1 ` +
-                    `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
-                    `AND ${solicitantes.column('estado')} = 'activo'`,
-                    [idDocente, rechazar],
-                );
-                if (retiradas.rowCount !== rechazar.length) {
+                if (await retirarSolicitante(client, idDocente, rechazar) !== rechazar.length) {
                     throw new ApiFailure(409, 'Una o más solicitudes cambiaron. Actualizá la lista e intentá de nuevo.');
                 }
             }
@@ -377,26 +378,10 @@ export function registerSolicitudesMateriasApi(
             if (seleccionadas.rowCount !== ids.length) {
                 throw new ApiFailure(409, 'Una o más solicitudes ya no están pendientes para tu perfil.');
             }
-            const retiradas = await client.query(
-                `UPDATE ${solicitantes.table} SET ${solicitantes.column('estado')} = 'retirado' ` +
-                `WHERE ${solicitantes.column('docente')} = $1 ` +
-                `AND ${solicitantes.column('solicitud')} = ANY($2::text[]) ` +
-                `AND ${solicitantes.column('estado')} = 'activo'`,
-                [idDocente, ids],
-            );
-            if (retiradas.rowCount !== ids.length) {
+            if (await retirarSolicitante(client, idDocente, ids) !== ids.length) {
                 throw new ApiFailure(409, 'Una o más solicitudes ya no están pendientes para tu perfil.');
             }
-            await client.query(
-                `UPDATE ${solicitudes.table} AS solicitud ` +
-                `SET ${solicitudes.column('estado')} = 'retirada', ${solicitudes.column('fecha_cierre')} = now() ` +
-                `WHERE solicitud.${solicitudes.column('id')} = ANY($1::text[]) ` +
-                `AND solicitud.${solicitudes.column('estado')} = 'abierta' ` +
-                `AND NOT EXISTS (SELECT 1 FROM ${solicitantes.table} AS solicitante ` +
-                `WHERE solicitante.${solicitantes.column('solicitud')} = solicitud.${solicitudes.column('id')} ` +
-                `AND solicitante.${solicitantes.column('estado')} = 'activo')`,
-                [ids],
-            );
+            await retirarSolicitudesSinSolicitantes(client, ids);
             await client.query('COMMIT');
             transactionStarted = false;
         } catch (error) {

@@ -7,6 +7,7 @@ import {Temporal} from '@js-temporal/polyfill';
 import {createAuthentication} from '../dist/backend/auth.js';
 import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {slotsPorDia, slotsPorSemana, zonaHoraria} from '../dist/backend/value-types.js';
+import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'alumno-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
@@ -359,15 +360,20 @@ test('students can list pending invitations and answer only their own pending pa
     let claseRowCount = 1;
     let updateRowCount = 1;
     let activos = [{alumno: 'quien-pidio', estado: 'aceptado'}];
+    const escritos = [];
     const connect = async () => ({
         async query(sql, values) {
             calls.push({sql, values});
             if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return {rows: [], rowCount: 0};
             if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
             if (sql.startsWith('SELECT 1 FROM "ssot"."clases"')) return {rows: [], rowCount: claseRowCount};
-            if (sql.startsWith('UPDATE "ssot"."participantes"')) return {rows: [], rowCount: updateRowCount};
             if (sql.startsWith('SELECT "alumno" AS alumno')) return {rows: activos, rowCount: activos.length};
-            if (sql.startsWith('UPDATE "ssot"."clases"')) return {rows: [], rowCount: 1};
+            // la invitación sigue pendiente mientras updateRowCount lo diga
+            const cambio = responderCambio(sql, values, {escritos, filas: {
+                participantes: ([clase, alumno]) => updateRowCount ? [filaCompleta.participantes({clase, alumno, estado: 'pendiente'})] : [],
+                clases: ([id]) => [filaCompleta.clases({id})],
+            }});
+            if (cambio) return cambio;
             // ¿quedó armado el grupo? Si queda alguien aceptado, sí: se avisa al docente
             if (sql.includes('AS pendiente')) {
                 const armada = activos.length ? [{docente: 'docente-1', alumno: activos[0].alumno}] : [];
@@ -402,6 +408,7 @@ test('students can list pending invitations and answer only their own pending pa
 
     for (const estado of ['aceptado', 'rechazado']) {
         calls.length = 0;
+        escritos.length = 0;
         const respuesta = await request('/api/alumnos/invitaciones/class-1', 'PUT', {estado});
         assert.equal(respuesta.status, 204);
         // primero el alumno y después la clase: el orden de bloqueos de participaciones.ts
@@ -409,11 +416,11 @@ test('students can list pending invitations and answer only their own pending pa
         const bloqueoClase = calls.findIndex(({sql}) => sql.startsWith('SELECT 1 FROM "ssot"."clases"'));
         assert.ok(bloqueoAlumno >= 0 && bloqueoAlumno < bloqueoClase);
         assert.match(calls[bloqueoClase].sql, /"estado" = 'pendiente' FOR UPDATE$/);
-        const actualizacion = calls.find(({sql}) => sql.startsWith('UPDATE "ssot"."participantes"'));
-        assert.match(actualizacion.sql, /"clase" = \$2 AND "alumno" = \$3 AND "estado" = 'pendiente'/);
-        assert.deepEqual(actualizacion.values, [estado, 'class-1', 'alumno-id']);
+        const lectura = calls.find(({sql}) => sql.startsWith('SELECT to_jsonb(fila) AS fila FROM "ssot"."participantes"'));
+        assert.match(lectura.sql, /fila\."clase" = \$1 AND fila\."alumno" = \$2 AND fila\."estado" = 'pendiente'/);
+        assert.deepEqual(lectura.values, ['class-1', 'alumno-id']);
+        assert.deepEqual(escritos, [{tabla: 'participantes', clave: {clase: 'class-1', alumno: 'alumno-id'}, cambios: {estado}}]);
         // queda quien la pidió: la solicitud no se cierra
-        assert.ok(!calls.some(({sql}) => sql.startsWith('UPDATE "ssot"."clases"')));
         // el grupo respondió: el docente recibe el aviso de la solicitud
         const aviso = calls.find(({sql}) => sql.startsWith('INSERT INTO "ssot"."avisos"'));
         assert.ok(aviso);
@@ -424,12 +431,12 @@ test('students can list pending invitations and answer only their own pending pa
     // el último que quedaba rechaza: la solicitud se queda sin nadie y se retira
     activos = [];
     calls.length = 0;
+    escritos.length = 0;
     const ultima = await request('/api/alumnos/invitaciones/class-1', 'PUT', {estado: 'rechazado'});
     assert.equal(ultima.status, 204);
-    const cierre = calls.find(({sql}) => sql.startsWith('UPDATE "ssot"."clases"'));
-    assert.ok(cierre);
-    assert.equal(cierre.values[0], 'retirada');
-    assert.equal(cierre.values[2], 'class-1');
+    const cierre = escritos.find(({tabla}) => tabla === 'clases');
+    assert.deepEqual(cierre, {tabla: 'clases', clave: {id: 'class-1'},
+        cambios: {estado: 'retirada', motivo_cancelacion: 'Todos los alumnos se bajaron de la solicitud.', causa_cierre: 'bajas'}});
     activos = [{alumno: 'quien-pidio', estado: 'aceptado'}];
 
     calls.length = 0;

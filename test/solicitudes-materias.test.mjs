@@ -5,6 +5,7 @@ import test from 'node:test';
 import express from 'express';
 import {createAuthentication} from '../dist/backend/auth.js';
 import {registerSolicitudesMateriasApi} from '../dist/backend/solicitudes-materias.js';
+import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const user = {id: 'alumno-id', usuario: 'sofia', rol: 'alumno', version_sesion: 'version-1'};
@@ -158,6 +159,7 @@ test('docentes can search active requests excluding ones they already joined', a
 test('docentes can join active subject requests and create a new one transactionally', async t => {
     const statements = [];
     const published = [];
+    const escritos = [];
     let duplicateActiveRequest = false;
     const {request} = await start(t, async sql => {
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
@@ -180,7 +182,10 @@ test('docentes can join active subject requests and create a new one transaction
             }
             if (sql.startsWith('INSERT INTO "ssot"."solicitudes"')) return {rows: [], rowCount: 1};
             if (sql.startsWith('INSERT INTO "ssot"."solicitantes"')) return {rows: [], rowCount: 1};
-            if (sql.startsWith('UPDATE "ssot"."solicitantes"')) return {rows: [], rowCount: 1};
+            const cambio = responderCambio(sql, values, {escritos, filas: {
+                solicitantes: ([solicitud, docenteId]) => [filaCompleta.solicitantes({solicitud, docente: docenteId, estado: 'retirado'})],
+            }});
+            if (cambio) return cambio;
             return {rows: [], rowCount: 1};
         },
         release() {},
@@ -196,7 +201,9 @@ test('docentes can join active subject requests and create a new one transaction
     assert.match(resultado.solicitudes[1].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     assert.equal(resultado.solicitudes[1].materia, 'Biología marina');
     assert.equal(resultado.solicitudes[1].aprobada, false);
-    assert.match(statements.find(({sql}) => sql.startsWith('UPDATE "ssot"."solicitantes"')).sql, /SET "estado" = 'activo'/);
+    // se había retirado: vuelve a activo la misma fila, validada por el SSOT
+    assert.deepEqual(escritos, [{tabla: 'solicitantes', clave: {solicitud: 'solicitud-existente', docente: docente.id},
+        cambios: {estado: 'activo'}}]);
     assert.equal(statements.filter(({sql}) => sql.startsWith('INSERT INTO "ssot"."solicitudes"')).length, 1);
     assert.equal(statements.filter(({sql}) => sql.startsWith('INSERT INTO "ssot"."solicitantes"')).length, 1);
     assert.equal(statements.at(-1).sql, 'COMMIT');
@@ -223,6 +230,12 @@ test('docentes can retire only their selected active requests without deleting h
     let selected = [{id: 'solicitud-1'}, {id: 'solicitud-2'}];
     let updatedSolicitantes = 2;
     let connections = 0;
+    const escritos = [];
+    const filas = {
+        solicitantes: ([docenteId, ids]) => ids.slice(0, updatedSolicitantes)
+            .map(solicitud => filaCompleta.solicitantes({solicitud, docente: docenteId})),
+        solicitudes: ([ids]) => ids.map(id => filaCompleta.solicitudes({id})),
+    };
     const {request} = await start(t, async sql => {
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [docente], rowCount: 1};
@@ -236,13 +249,7 @@ test('docentes can retire only their selected active requests without deleting h
                 if (sql.startsWith('SELECT solicitud."id" AS id')) {
                     return {rows: selected, rowCount: selected.length};
                 }
-                if (sql.startsWith('UPDATE "ssot"."solicitantes"')) {
-                    return {rows: [], rowCount: updatedSolicitantes};
-                }
-                if (sql.startsWith('UPDATE "ssot"."solicitudes"')) {
-                    return {rows: [], rowCount: 1};
-                }
-                return {rows: [], rowCount: 1};
+                return responderCambio(sql, values, {filas, escritos}) ?? {rows: [], rowCount: 1};
             },
             release() {},
         };
@@ -250,11 +257,19 @@ test('docentes can retire only their selected active requests without deleting h
 
     const response = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-1', 'solicitud-2']});
     assert.equal(response.status, 204);
-    assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'UPDATE', 'UPDATE', 'COMMIT']);
+    assert.equal(statements[0].sql, 'BEGIN');
+    assert.equal(statements.at(-1).sql, 'COMMIT');
     assert.deepEqual(statements[2].values, [docente.id, ['solicitud-1', 'solicitud-2']]);
-    assert.match(statements[2].sql, /SET "estado" = 'retirado'/);
-    assert.match(statements[3].sql, /NOT EXISTS/);
-    assert.match(statements[3].sql, /SET "estado" = 'retirada', "fecha_cierre" = now\(\)/);
+    // las filas quedan como historial: el solicitante retirado, y la solicitud que se quedó sin nadie, retirada
+    assert.deepEqual(escritos.filter(({tabla}) => tabla === 'solicitantes').map(({clave, cambios}) => ({...clave, ...cambios})), [
+        {solicitud: 'solicitud-1', docente: docente.id, estado: 'retirado'},
+        {solicitud: 'solicitud-2', docente: docente.id, estado: 'retirado'},
+    ]);
+    assert.match(statements.find(({sql}) => sql.startsWith('SELECT to_jsonb(solicitud)')).sql, /NOT EXISTS/);
+    const retiradas = escritos.filter(({tabla}) => tabla === 'solicitudes');
+    assert.deepEqual(retiradas.map(({clave, cambios}) => [clave.id, cambios.estado]), [['solicitud-1', 'retirada'], ['solicitud-2', 'retirada']]);
+    assert.ok(retiradas.every(({cambios}) => !Number.isNaN(Date.parse(cambios.fecha_cierre))));
+    assert.ok(!statements.some(({sql}) => sql.startsWith('DELETE')));
     assert.deepEqual(published, ['solicitantes', 'solicitudes']);
     assert.equal(connections, 1);
 
@@ -268,7 +283,7 @@ test('docentes can retire only their selected active requests without deleting h
     selected = [{id: 'solicitud-3'}];
     const concurrent = await request('/api/docentes/solicitudes', 'DELETE', {ids: ['solicitud-3']});
     assert.equal(concurrent.status, 409);
-    assert.deepEqual(statements.slice(-4).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'UPDATE', 'ROLLBACK']);
+    assert.deepEqual(statements.slice(-4).map(({sql}) => sql.split(' ')[0]), ['BEGIN', 'SELECT', 'SELECT', 'ROLLBACK']);
     assert.deepEqual(published, ['solicitantes', 'solicitudes']);
     const empty = await request('/api/docentes/solicitudes', 'DELETE', {ids: []});
     assert.equal(empty.status, 400);
@@ -283,6 +298,7 @@ test('docentes can confirm approved request decisions transactionally', async t 
         {id: 'solicitud-aceptar', materia: 'Álgebra'},
         {id: 'solicitud-rechazar', materia: 'Biología'},
     ];
+    const escritos = [];
     const {request} = await start(t, async sql => {
         if (sql.startsWith('SELECT "id", "usuario", "rol", "version_sesion"')) {
             return {rows: [docente], rowCount: 1};
@@ -298,7 +314,10 @@ test('docentes can confirm approved request decisions transactionally', async t 
             if (sql.startsWith('SELECT count(*)::int AS cantidad')) {
                 return {rows: [{cantidad: cantidadMaterias}], rowCount: 1};
             }
-            if (sql.startsWith('UPDATE "ssot"."solicitantes"')) return {rows: [], rowCount: 1};
+            const cambio = responderCambio(sql, values, {escritos, filas: {
+                solicitantes: ([docenteId, ids]) => ids.map(solicitud => filaCompleta.solicitantes({solicitud, docente: docenteId})),
+            }});
+            if (cambio) return cambio;
             return {rows: [], rowCount: 1};
         },
         release() {},
@@ -310,12 +329,13 @@ test('docentes can confirm approved request decisions transactionally', async t 
     });
     assert.equal(response.status, 204);
     assert.deepEqual(statements.map(({sql}) => sql.split(' ')[0]), [
-        'BEGIN', 'SELECT', 'SELECT', 'SELECT', 'INSERT', 'UPDATE', 'COMMIT',
+        'BEGIN', 'SELECT', 'SELECT', 'SELECT', 'INSERT', 'SELECT', 'UPDATE', 'COMMIT',
     ]);
     assert.match(statements[4].sql, /^INSERT INTO "ssot"\."dictados"/);
     assert.deepEqual(statements[4].values, [docente.id, 'Álgebra']);
-    assert.match(statements[5].sql, /SET "estado" = 'retirado'/);
     assert.deepEqual(statements[5].values, [docente.id, ['solicitud-rechazar']]);
+    assert.deepEqual(escritos, [{tabla: 'solicitantes', clave: {solicitud: 'solicitud-rechazar', docente: docente.id},
+        cambios: {estado: 'retirado'}}]);
     assert.deepEqual(published, ['dictados', 'solicitantes']);
 
     cantidadMaterias = 30;

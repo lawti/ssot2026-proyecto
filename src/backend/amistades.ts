@@ -12,7 +12,7 @@ import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './
 import {readUsername} from './credentials.js';
 import {entitySql} from './entity-sql.js';
 import {sqlCuentaActiva} from './cuenta-activa.js';
-import {insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {cambiarFilas, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {parDeAmistad} from './validators.js';
 import {appTypeDefs} from './value-types.js';
 import {myContext, myEntities} from './system.js';
@@ -154,16 +154,12 @@ export function registerAmistadesApi(app: Express, pool: Pick<Pool, 'query' | 'c
             const motivo = previa && motivoParaNoEnviar(previa.estado, previa.enviadaPorMi);
             if (motivo) throw new ApiFailure(409, motivo);
             // la fila la valida el SSOT: tipos, amistadOrdenada y enviadaPorIntegrante
-            const solicitud = {...par, enviada_por: yo, estado: pendiente};
             if (!previa) {
+                const solicitud = {...par, enviada_por: yo, estado: pendiente};
                 await insertPreparedRow(client, amistadEntity, await prepareEntityWrite(amistadEntity, solicitud, 'create'));
             } else {
-                const fila = await prepareEntityWrite(amistadEntity, solicitud, 'update');
-                await client.query(
-                    `UPDATE ${amistades.table} AS amistad SET ${amistades.column('estado')} = $3, ` +
-                    `${amistades.column('enviada_por')} = $4, ${amistades.column('respuesta_vista')} = NULL WHERE ${delPar}`,
-                    [par.alumno_a, par.alumno_b, fila['estado'], fila['enviada_por']],
-                );
+                await cambiarFilas(client, 'amistades', {alias: 'amistad', donde: delPar, valores: [par.alumno_a, par.alumno_b]},
+                    {estado: pendiente, enviada_por: yo, respuesta_vista: null});
             }
             await client.query('COMMIT');
             transactionStarted = false;
@@ -192,13 +188,12 @@ export function registerAmistadesApi(app: Express, pool: Pick<Pool, 'query' | 'c
         const yo = principal(res).id;
         const otro = await alumnoPorUsuario(pool, req.params['usuario']);
         const par = parDeAmistad(yo, otro);
-        const result = await pool.query(
-            `UPDATE ${amistades.table} AS amistad SET ${amistades.column('estado')} = $3, ` +
-            `${amistades.column('respuesta_vista')} = NULL ` +
-            `WHERE ${delPar} AND amistad.${amistades.column('estado')} = $4 AND amistad.${amistades.column('enviada_por')} = $5`,
-            [par.alumno_a, par.alumno_b, estado, pendiente, otro],
-        );
-        if (!result.rowCount) throw new ApiFailure(409, 'Esa solicitud ya no está pendiente.');
+        const respondidas = await cambiarFilas(pool, 'amistades', {
+            alias: 'amistad',
+            donde: `${delPar} AND amistad.${amistades.column('estado')} = $3 AND amistad.${amistades.column('enviada_por')} = $4`,
+            valores: [par.alumno_a, par.alumno_b, pendiente, otro],
+        }, {estado, respuesta_vista: null});
+        if (!respondidas.length) throw new ApiFailure(409, 'Esa solicitud ya no está pendiente.');
         res.sendStatus(204);
     });
 
@@ -234,15 +229,14 @@ export function registerAmistadesApi(app: Express, pool: Pick<Pool, 'query' | 'c
         const columna = (campo: 'alumno_a' | 'alumno_b' | 'estado' | 'enviada_por' | 'respuesta_vista') =>
             `amistad.${amistades.column(campo)}`;
         if (lista.length) {
-            await pool.query(
-                `UPDATE ${amistades.table} AS amistad SET ${amistades.column('respuesta_vista')} = $2 ` +
-                `FROM ${alumnoConUsuario} ` +
-                `WHERE ${columna('enviada_por')} = $1 AND ${columna('estado')} <> $3 AND ${columna('respuesta_vista')} IS NULL ` +
-                `AND alumno.${alumnos.column('id')} <> $1 ` +
-                `AND alumno.${alumnos.column('id')} IN (${columna('alumno_a')}, ${columna('alumno_b')}) ` +
-                `AND usuario.${usuarios.column('usuario')} = ANY($4::text[])`,
-                [yo, new Date().toISOString(), pendiente, lista],
-            );
+            await cambiarFilas(pool, 'amistades', {
+                alias: 'amistad',
+                donde: `${columna('enviada_por')} = $1 AND ${columna('estado')} <> $2 AND ${columna('respuesta_vista')} IS NULL ` +
+                    `AND EXISTS (SELECT 1 FROM ${alumnoConUsuario} WHERE alumno.${alumnos.column('id')} <> $1 ` +
+                    `AND alumno.${alumnos.column('id')} IN (${columna('alumno_a')}, ${columna('alumno_b')}) ` +
+                    `AND usuario.${usuarios.column('usuario')} = ANY($3::text[]))`,
+                valores: [yo, pendiente, lista],
+            }, {respuesta_vista: new Date().toISOString()});
         }
         res.sendStatus(204);
     });

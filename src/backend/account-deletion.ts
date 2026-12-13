@@ -7,11 +7,11 @@ import {hashPassword, readPassword, verifyPassword} from './credentials.js';
 import {entitySql} from './entity-sql.js';
 import {cuentaActiva, sqlCuentaActiva} from './cuenta-activa.js';
 import type {EntityName} from './api-contract.js';
-import type {EstadoClase, EstadoParticipante} from './browser-contract.js';
+import type {EstadoClase} from './browser-contract.js';
 import {avisar, bloquearAlumnos, estadosActivos, participantesActivos, sacarDeSolicitud} from './participaciones.js';
 import {retirarAdhesionesActivas} from './solicitudes-materias.js';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
-import {entityTable} from './entity-write.js';
+import {cambiarFilas, entityTable} from './entity-write.js';
 import {subtipos, usuarios, valoresAnonimos, type Entidad} from './datos-personales.js';
 
 const confirmacionRequerida = 'Deseo eliminar mi cuenta y entiendo que esta acción es irreversible';
@@ -57,25 +57,21 @@ async function retirarClasesAlumno(db: Pick<Pool, 'query'>, idAlumno: string): P
         const propio = activos.find(({alumno}) => alumno === idAlumno);
         if (!propio) continue;
         const restantes = activos.filter(({alumno}) => alumno !== idAlumno);
-        const update = await db.query(
-            `UPDATE ${participantes.table} SET ${participantes.column('estado')} = $1 ` +
-            `WHERE ${participantes.column('clase')} = $2 AND ${participantes.column('alumno')} = $3 ` +
-            `AND ${participantes.column('estado')} = $4`,
-            [(propio.estado === 'aceptado' ? 'baja' : 'rechazado') satisfies EstadoParticipante, clase.id, idAlumno, propio.estado],
-        );
-        if (update.rowCount !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
+        const salidas = await cambiarFilas(db, 'participantes', {
+            donde: `fila.${participantes.column('clase')} = $1 AND fila.${participantes.column('alumno')} = $2 ` +
+                `AND fila.${participantes.column('estado')} = $3`,
+            valores: [clase.id, idAlumno, propio.estado],
+        }, {estado: propio.estado === 'aceptado' ? 'baja' : 'rechazado'});
+        if (salidas.length !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
         if (restantes.length) {
             await avisar(db, [...restantes.map(({alumno}) => alumno), clase.docente], clase.id, idAlumno, 'baja');
             continue;
         }
 
-        const closed = await db.query(
-            `UPDATE ${clases.table} SET ${clases.column('estado')} = 'cancelada', ` +
-            `${clases.column('motivo_cancelacion')} = $1, ${clases.column('causa_cierre')} = 'sin_alumnos' ` +
-            `WHERE ${clases.column('id')} = $2 AND ${clases.column('estado')} = 'aceptada'`,
-            ['El último alumno eliminó su cuenta.', clase.id],
-        );
-        if (closed.rowCount !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
+        const canceladas = await cambiarFilas(db, 'clases', {
+            donde: `fila.${clases.column('id')} = $1 AND fila.${clases.column('estado')} = 'aceptada'`, valores: [clase.id],
+        }, {estado: 'cancelada', motivo_cancelacion: 'El último alumno eliminó su cuenta.', causa_cierre: 'sin_alumnos'});
+        if (canceladas.length !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
         await avisar(db, [clase.docente], clase.id, idAlumno, 'baja');
     }
     return rows.length > 0;
@@ -102,14 +98,13 @@ async function cancelarClasesDocente(db: Pick<Pool, 'query'>, idDocente: string)
         [idDocente, ['pendiente', 'aceptada'] satisfies EstadoClase[]],
     );
     for (const clase of rows) {
-        const estado = clase.estado === 'aceptada' ? 'cancelada' : 'rechazada';
-        const updated = await db.query(
-            `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ` +
-            `${clases.column('motivo_cancelacion')} = $2, ${clases.column('causa_cierre')} = 'docente' ` +
-            `WHERE ${clases.column('id')} = $3 AND ${clases.column('estado')} = $4`,
-            [estado, 'El docente eliminó su cuenta.', clase.id, clase.estado],
-        );
-        if (updated.rowCount !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
+        const cerradas = await cambiarFilas(db, 'clases', {
+            donde: `fila.${clases.column('id')} = $1 AND fila.${clases.column('estado')} = $2`, valores: [clase.id, clase.estado],
+        }, {
+            estado: clase.estado === 'aceptada' ? 'cancelada' : 'rechazada',
+            motivo_cancelacion: 'El docente eliminó su cuenta.', causa_cierre: 'docente',
+        });
+        if (cerradas.length !== 1) throw new ApiFailure(409, 'Una clase cambió. Volvé a intentar la eliminación.');
         const alumnosActivos = await participantesActivos(db, clase.id);
         for (const participante of alumnosActivos) {
             await avisar(db, [participante.alumno], clase.id, participante.alumno, 'cancelacion');

@@ -5,6 +5,7 @@ import {createAuthentication} from '../dist/backend/auth.js';
 import {registerAccountDeletionApi} from '../dist/backend/account-deletion.js';
 import {hashPassword} from '../dist/backend/credentials.js';
 import {retirarAdhesionesActivas} from '../dist/backend/solicitudes-materias.js';
+import {filaCompleta, responderCambio} from './helpers/cambios.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const password = 'test-password-with-enough-length';
@@ -120,14 +121,28 @@ test('administrator account data is scrubbed in one transaction and invalidation
 
 test('active subject adhesions are retired and only emptied open requests are withdrawn', async () => {
     const queries = [];
+    const escritos = [];
+    // de las dos, solo la abierta se quedó sin solicitantes: la aceptada ya estaba cerrada
+    const filas = {
+        solicitantes: ([docente, ids]) => ids.map(solicitud => filaCompleta.solicitantes({solicitud, docente})),
+        solicitudes: [filaCompleta.solicitudes({id: 'open'})],
+    };
     const result = await retirarAdhesionesActivas({query: async (sql, values) => {
         queries.push({sql, values});
         if (sql.startsWith('SELECT solicitud.')) return {rows: [{id: 'open'}, {id: 'accepted'}], rowCount: 2};
-        if (sql.startsWith('UPDATE "ssot"."solicitantes"')) return {rows: [], rowCount: 2};
-        return {rows: [], rowCount: 1};
+        return responderCambio(sql, values, {filas, escritos}) ?? {rows: [], rowCount: 1};
     }}, 'teacher-1');
     assert.equal(result, true);
     assert.deepEqual(queries[1].values, ['teacher-1', ['open', 'accepted']]);
-    assert.match(queries[2].sql, /"estado" = 'abierta'/);
-    assert.match(queries[2].sql, /NOT EXISTS/);
+    const cierre = queries.find(({sql}) => sql.startsWith('SELECT to_jsonb(solicitud) AS fila FROM "ssot"."solicitudes"'));
+    assert.match(cierre.sql, /"estado" = 'abierta'/);
+    assert.match(cierre.sql, /NOT EXISTS/);
+    assert.deepEqual(escritos.filter(({tabla}) => tabla === 'solicitantes').map(({clave, cambios}) => ({...clave, ...cambios})), [
+        {solicitud: 'open', docente: 'teacher-1', estado: 'retirado'},
+        {solicitud: 'accepted', docente: 'teacher-1', estado: 'retirado'},
+    ]);
+    const retirada = escritos.find(({tabla}) => tabla === 'solicitudes');
+    assert.deepEqual(retirada.clave, {id: 'open'});
+    assert.equal(retirada.cambios.estado, 'retirada');
+    assert.ok(Date.parse(retirada.cambios.fecha_cierre) >= Date.parse(filas.solicitudes[0].creada));
 });

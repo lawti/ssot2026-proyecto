@@ -8,6 +8,7 @@ import {principal, type Authentication} from './auth.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {browsing} from './browsing.js';
 import {entitySql} from './entity-sql.js';
+import {cambiarFilas} from './entity-write.js';
 import type {AvisoClase, AvisosClaseResponse} from './browser-contract.js';
 
 const usuarios = entitySql('usuarios');
@@ -71,12 +72,11 @@ export function registerAvisosClasesApi(app: Express, pool: Pick<Pool, 'query'>,
     router.post('/vistos', async (req, res) => {
         const ids = leerIdsVistos(req.body);
         if (ids.length) {
-            await pool.query(
-                `UPDATE ${avisos.table} SET ${avisos.column('visto')} = $2 ` +
-                `WHERE ${avisos.column('usuario')} = $1 AND ${avisos.column('id')} = ANY($3::text[]) ` +
-                `AND ${avisos.column('visto')} IS NULL`,
-                [principal(res).id, new Date().toISOString(), ids],
-            );
+            await cambiarFilas(pool, 'avisos', {
+                donde: `fila.${avisos.column('usuario')} = $1 AND fila.${avisos.column('id')} = ANY($2::text[]) ` +
+                    `AND fila.${avisos.column('visto')} IS NULL`,
+                valores: [principal(res).id, ids],
+            }, {visto: new Date().toISOString()});
         }
         res.sendStatus(204);
     });
