@@ -1,4 +1,114 @@
-# ssot2026
+# SSOT2026: clases particulares
+
+Una plataforma que conecta docentes particulares con alumnos. El alumno busca un docente por nombre o por los horarios en que puede, reserva una clase (solo o con amigos) y la sigue en su calendario. El docente carga su disponibilidad y sus materias, y acepta o rechaza las solicitudes. Un administrador mantiene el catálogo de materias y tiene una planilla con todas las tablas.
+
+El sistema se describe una sola vez, con el framework [`system-definition`](https://github.com/ari-dc-uba-ar/system-definition), en [`src/backend/system.ts`](src/backend/system.ts). De esa descripción salen el esquema de la base, las migraciones, la API genérica, los formularios y la validación.
+
+## Cómo levantarlo
+
+Solo hace falta **git** y **Docker con Compose**. Node, la base y las migraciones corren dentro de los contenedores.
+
+**1. Clonar este repo y, al lado, el framework en la versión que usa el proyecto:**
+
+```sh
+git clone https://github.com/lawti/ssot2026-proyecto.git
+git clone https://github.com/ari-dc-uba-ar/system-definition.git
+git -C system-definition checkout 3352407
+```
+
+Las dos carpetas tienen que quedar una al lado de la otra: Docker busca el framework en `../system-definition`. La versión importa, porque las más nuevas del framework cambiaron la estructura de sus paquetes y este proyecto no compila con ellas.
+
+**2. Levantar todo:**
+
+```sh
+cd ssot2026-proyecto
+docker compose up --build -d --wait
+```
+
+La primera vez tarda unos minutos. Compose levanta PostgreSQL, crea la base desde la descripción del sistema y arranca el backend. No hace falta crear un `.env`: `compose.yaml` trae valores para uso local.
+
+**3. Cargar los datos de ejemplo (una sola vez):**
+
+```sh
+docker compose run --rm --no-deps backend npm run data:examples
+```
+
+Tiene que responder `Se cargaron 43 filas.` Si se corre de nuevo, da un error de clave duplicada y no carga nada: lo que ya está no se toca.
+
+**4. Abrir <http://localhost:3001>.**
+
+## Usuarios para probar
+
+| Usuario | Contraseña | Rol | Para ver |
+|---|---|---|---|
+| `jamaica123` | `josecito1234` | Administrador | La planilla con todas las tablas y el pedido de materia "Astronomía" para aprobar o rechazar |
+| `pia.rios` | `ejemplo-contrasena` | Docente | Una clase de Álgebra aceptada, con una fecha cancelada |
+| `martin.gomez` | `ejemplo-contrasena` | Docente | Todavía nada: la solicitud de Inglés de Valentina le llega cuando Sofía responda la invitación |
+| `laura.fernandez` | `ejemplo-contrasena` | Docente | Química y Álgebra, sin clases |
+| `sofia.lopez` | `ejemplo-contrasena` | Alumna | Su clase de Álgebra en el calendario y una invitación a Inglés para responder |
+| `tomas.perez` | `ejemplo-contrasena` | Alumno | La misma clase de Álgebra, compartida con Sofía |
+| `valentina.diaz` | `ejemplo-contrasena` | Alumna | Una solicitud de amistad para responder |
+| `juan.martinez` | `ejemplo-contrasena` | Alumno | Se dio de baja de Álgebra |
+
+El administrador se crea solo en el primer arranque. Sus códigos de recuperación aparecen una vez en `docker compose logs backend`. Las fechas de los ejemplos son de noviembre y diciembre de 2026.
+
+También se pueden crear cuentas nuevas desde "Crear cuenta" en la pantalla de inicio, como alumno o como docente.
+
+## Qué hace cada rol
+
+- **Alumno:**
+  - busca docentes por nombre o por horario y reserva una clase que se repite cada una o más semanas, solo o invitando amigos;
+  - ve sus clases en un calendario;
+  - avisa que falta a una fecha o se da de baja;
+  - gestiona amigos y corrige sus datos.
+- **Docente:**
+  - carga su disponibilidad semanal y las materias que ofrece;
+  - acepta o rechaza solicitudes;
+  - cancela una fecha o la clase entera;
+  - pide materias nuevas al catálogo.
+- **Administrador:**
+  - decide sobre las materias pedidas;
+  - edita cualquier tabla desde la planilla.
+
+El alumno y el docente tienen una campanita con las novedades. Tocar una lleva a la pantalla y la pestaña donde se atiende.
+
+## Tests
+
+Corren dentro de los contenedores, con el sistema levantado:
+
+```sh
+docker compose run --rm --no-deps backend npm run test:api    # 162 unitarios
+docker compose run --rm --no-deps backend npm run test:ssot   # 3 sobre la descripción del sistema
+docker compose run --rm migrations npm run test:crud          # 22 de integración, contra una base descartable
+```
+
+Los de integración crean su propia base temporal y no tocan la de la app. Hay además 14 tests de interfaz (`npm run test:ui`) que manejan un Chromium real; necesitan Node y un navegador en la máquina, con `BROWSER_BIN` apuntando al ejecutable.
+
+## Dónde está cada cosa
+
+| Qué | Dónde |
+|---|---|
+| La descripción del sistema: entidades, claves, tipos y reglas | [`src/backend/system.ts`](src/backend/system.ts), [`value-types.ts`](src/backend/value-types.ts), [`validators.ts`](src/backend/validators.ts) |
+| La API de cada pantalla (búsqueda, clases, amistades…) | [`src/backend/`](src/backend/) |
+| La interfaz, sin framework | [`src/frontend/`](src/frontend/) |
+| Los datos de ejemplo | [`src/backend/examples.ts`](src/backend/examples.ts) |
+| Los tests | [`test/`](test/) |
+| La documentación técnica de la plantilla (migraciones, autenticación, API) | [Al final de este README](#documentación-original-de-la-plantilla) |
+
+## Si algo falla
+
+- **Ver qué pasó al arrancar:** `docker compose logs migrations` y `docker compose logs backend`.
+- **Empezar de cero:** `docker compose down -v` borra la base, y el siguiente `up` la vuelve a crear vacía.
+- **Error al compilar en `consumers/postgres-migrations`:** el framework no está en la versión `3352407` (paso 1).
+- **Puertos ocupados:** la app usa el 3001 y PostgreSQL el 5433, los dos solo en `127.0.0.1`.
+
+---
+
+# Documentación original de la plantilla
+
+Lo que sigue es el README de la plantilla de la cátedra, en inglés y con el mismo contenido (solo bajamos un nivel los títulos): cómo funcionan las migraciones, la autenticación y el contrato entre el backend y el frontend.
+
+## ssot2026
 
 The backend defines its entities with `system-definition` in `src/backend/system.ts`.
 It exports `ssot`, the model produced by the core's `captureSystemSnapshot`, and
@@ -8,7 +118,7 @@ Missing keys and unsupported choices fail typing; the migration loader also reje
 missing, extra or invalid mappings at runtime. The app needs no PostgreSQL-specific
 SSOT constructor.
 
-## Load the SSOT
+### Load the SSOT
 
 Build the sibling `system-definition` package and its PostgreSQL consumer, then
 install this checkout's dependencies.
@@ -34,7 +144,7 @@ The load commands do not connect to PostgreSQL. Schema assessment is a separate
 read-only command. The apply command provisions initial roles and permissions,
 then executes migrations through the owner connection.
 
-## Assess schema differences
+### Assess schema differences
 
 ```sh
 npm run migration:assess
@@ -74,7 +184,7 @@ numbered SQL script and `metadata.json`; new migration IDs and directories also
 carry the sequence prefix. Metadata preserves schema snapshots, decisions, checks
 and frozen validators. Passwords remain in database settings.
 
-## Migration decisions
+### Migration decisions
 
 Collect choices for an existing migration draft:
 
@@ -89,7 +199,7 @@ answers are saved while other changes remain pending; invalid or stale answers
 leave the draft untouched. No project adapter or conflict report is required.
 Inference, generation and apply reuse the same decision validation.
 
-## Migration assembly
+### Migration assembly
 
 `createMigrationDraft` creates an editable draft from the loaded backend SSOT and
 source schema. `assembleMigration` orders schema SQL, transformations and checks
@@ -106,7 +216,7 @@ npm run test:assembly
 This test creates a migration from the backend SSOT, saves it, loads its files and
 executes the saved SQL on an owned scratch database to verify the resulting schema.
 
-## Migration history
+### Migration history
 
 The migration library uses an ordered core catalog and the database's recorded
 baseline/current pointer. Applied migrations must be an unchanged prefix; later
@@ -182,7 +292,7 @@ rewrite a database's migration journal.
 `npm run test:migrations` verifies the saved artifact hashes and the per-table grant
 policy without connecting to PostgreSQL.
 
-## Run the backend
+### Run the backend
 
 Only Docker with Compose is required on the host. Node, npm and the migration
 CLI run inside the image and containers.
@@ -250,7 +360,7 @@ boundary. A check referenced at a later boundary runs again after the intervenin
 For a host process, configure `.env` (including `JWT_SECRET`), start PostgreSQL, build, and run `npm start`.
 PostgreSQL is exposed on `127.0.0.1:5433`; the backend defaults to port 3001, also used by Docker.
 
-## Authentication and users
+### Authentication and users
 
 Set `JWT_SECRET` to a random secret of at least 32 bytes before starting the backend
 or Compose. Generate one with
@@ -346,7 +456,7 @@ share a limit of 20 requests per IP per 15 minutes in each backend process.
 | `POST /api/auth/recovery-codes` | Bearer JWT | `{contrasena}` → `{codes}` |
 | `POST /api/auth/logout` | Bearer JWT | HTTP 204 |
 
-## Optional example data with tab-plus
+### Optional example data with tab-plus
 
 After applying migrations, load the small fictional dataset explicitly:
 
@@ -383,7 +493,7 @@ To supply your own directory, use `npm run data:examples -- path/to/data` after
 building. `npm run test:data` checks parsing, SSOT validation, foreign keys and
 rollback in an isolated database.
 
-## Frontend and API contract
+### Frontend and API contract
 
 Open `http://localhost:3001/` after starting the backend (`/menu` redirects there).
 The TypeScript page discovers entities from the API. A searchable left drawer

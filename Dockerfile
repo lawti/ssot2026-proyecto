@@ -11,7 +11,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY src ./src
 RUN npm run migration:load
-COPY migrations ./migrations
+# migrations/ es local de cada uno (.gitignore): el servicio de migraciones la monta como volumen
+RUN mkdir -p migrations
 COPY test ./test
 COPY examples ./examples
 
