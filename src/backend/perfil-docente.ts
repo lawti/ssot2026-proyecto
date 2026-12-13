@@ -13,7 +13,8 @@ import {leerBusqueda} from './busqueda-nombre.js';
 import {hoy, minutosDeHora, semanaDe, sqlReglasDeClases, type ReglaClaseRow} from './busqueda-docentes.js';
 import {leerMaterias, maximoMaterias} from './materias.js';
 import {appTypeBehaviours, minutosPorSlot, slotsPorDia, slotsPorSemana} from './value-types.js';
-import type {DocenteHorariosResponse, DocenteMateriasResponse, RegistroMaterias} from './browser-contract.js';
+import type {DocenteHorariosResponse, DocenteMateriasResponse, DocenteModalidadesResponse, RegistroMaterias} from './browser-contract.js';
+import {guardarModalidades, leerModalidades, modalidadesDe} from './modalidades.js';
 import type {EntityName} from './api-contract.js';
 
 const docentes = entitySql('docentes');
@@ -188,6 +189,29 @@ export function registerPerfilDocenteApi(
         }
         publish('dictados');
         res.sendStatus(204);
+    });
+    // cómo da clases: lo que ofrece y si tiene dirección, que hace falta para darlas en su lugar
+    docenteRouter.get('/modalidades', async (_req, res) => {
+        res.json(await modalidadesDe(pool, principal(res).id) satisfies DocenteModalidadesResponse);
+    });
+    docenteRouter.put('/modalidades', async (req, res) => {
+        const modalidades = leerModalidades(readObject(req.body, ['modalidades'])['modalidades']);
+        const id = principal(res).id;
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            // el docente bloqueado: su dirección no cambia mientras se verifican las reglas
+            await client.query(`SELECT 1 FROM ${docentes.table} WHERE ${docentes.column('id')} = $1 FOR UPDATE`, [id]);
+            await guardarModalidades(client, id, modalidades);
+            await client.query('COMMIT');
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+        publish('modalidades');
+        res.json(await modalidadesDe(pool, id) satisfies DocenteModalidadesResponse);
     });
     docenteRouter.get('/horarios', async (_req, res) => {
         const id = principal(res).id;

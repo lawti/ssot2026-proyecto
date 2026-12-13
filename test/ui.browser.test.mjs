@@ -330,8 +330,9 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 // Runs last because it removes the sample rows; "Actualizar" reloads them, as no live event reports SQL changes.
                 const notice = "return [document.querySelector('[aria-label=\"Agregar fila\"]').disabled, ...[...document.querySelectorAll('.reference-notice > *')].map(e=>e.getAttribute('aria-label') ?? e.textContent)]";
                 /* Las materias que ofrece cada docente (dictados) necesitan al menos un docente y una materia. Se
-                   vacían las dos, con lo que depende de ellas: las adhesiones a solicitudes y los dictados. */
-                await pool.query('DELETE FROM ssot.solicitantes; DELETE FROM ssot.dictados; DELETE FROM ssot.docentes; DELETE FROM ssot.materias');
+                   vacían las dos, con lo que depende de ellas: las adhesiones a solicitudes, los dictados y las
+                   modalidades de los docentes. */
+                await pool.query('DELETE FROM ssot.solicitantes; DELETE FROM ssot.dictados; DELETE FROM ssot.modalidades; DELETE FROM ssot.docentes; DELETE FROM ssot.materias');
                 await evaluate("document.querySelector('[data-entity=dictados]').click()");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias que ofrece cada docente'"));
                 await evaluate("document.querySelector('[aria-label=Actualizar]').click()");

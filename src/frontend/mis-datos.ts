@@ -38,7 +38,8 @@ const leer = (campos: readonly Campo[]): EntityRow =>
     Object.fromEntries(campos.map(campo => [campo.column.name, campo.read() ?? null]));
 const leerPartes = (partes: Partes): PerfilResponse['valores'] => ({usuario: leer(partes.usuario), perfil: leer(partes.perfil)});
 
-export function crearFormularioPerfil(): FormularioPerfil {
+/** alGuardar: después de guardar, por ejemplo para releer lo que depende de estos datos. */
+export function crearFormularioPerfil({alGuardar}: {alGuardar?: () => void} = {}): FormularioPerfil {
     const elemento = element('div');
     elemento.className = 'mis-datos-contenedor';
     const status = element('p');
@@ -105,6 +106,7 @@ export function crearFormularioPerfil(): FormularioPerfil {
                 guardados = JSON.stringify(datos);
                 actualizarBoton();
                 status.textContent = 'Tus datos se guardaron.';
+                alGuardar?.();
             })
             .catch((error: unknown) => {
                 const ubicados = error instanceof ApiRequestError && mostrarProblemas(error.problems);

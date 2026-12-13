@@ -3,6 +3,7 @@ import test from 'node:test';
 import express from 'express';
 import {Temporal} from '@js-temporal/polyfill';
 import {createAuthentication} from '../dist/backend/auth.js';
+import {completarModalidades} from '../dist/backend/modalidades.js';
 import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {slotsPorDia, slotsPorSemana, zonaHoraria} from '../dist/backend/value-types.js';
 import {withTestDatabase} from './helpers/database.mjs';
@@ -40,6 +41,8 @@ test('PostgreSQL: a friend becomes a pending participant and a non-friend is rej
             [requester.id, invitee.id, 'aceptada', new Date().toISOString()],
         );
 
+        // lo que hace el arranque: los docentes ofrecen todas las modalidades que pueden (modalidades.ts)
+        await completarModalidades(pool);
         const app = express();
         const auth = createAuthentication(pool, secret);
         registerDocenteSearchApi(app, pool, auth);

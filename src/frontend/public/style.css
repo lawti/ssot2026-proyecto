@@ -234,6 +234,16 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .reserva-invitaciones label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .reserva-invitaciones input[type=checkbox] { width: auto; margin: 0; }
 .reserva-invitaciones .actions { margin-top: 12px; }
+/* cómo da clases un docente: el selector del registro y la Configuración, y el filtro de la búsqueda */
+.selector-modalidades, .filtro-modalidades { display: grid; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.selector-modalidades legend, .filtro-modalidades legend { padding: 0 4px; font-weight: 600; }
+.selector-modalidades > p, .filtro-modalidades > p { margin: 0; }
+.selector-modalidades label, .filtro-modalidades label { display: flex; align-items: center; gap: 8px; font-weight: normal; cursor: pointer; }
+.selector-modalidades input[type=checkbox], .filtro-modalidades input[type=checkbox] { width: auto; margin: 0; }
+.selector-modalidades label:has(input:disabled) { cursor: default; opacity: .6; }
+/* en la Configuración, del ancho del formulario de datos y con su mismo recuadro */
+.config-modalidades { max-width: 560px; margin-top: 16px; }
+.config-modalidades .selector-modalidades { margin-top: 0; padding: 12px 16px; border-radius: 8px; background: var(--surface); }
 .reserva-clase-pantalla { display: grid; align-content: start; flex: 1; gap: 12px; width: 100%; max-width: 920px; min-height: 0; margin: 0 auto; overflow-y: auto; }
 .reserva-clase-pantalla > h1 { margin: 0; padding: 14px 16px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface-alt); }
 .reserva-pantalla-estado { min-height: 24px; margin: 8px 0 12px; }

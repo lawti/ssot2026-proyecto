@@ -85,6 +85,7 @@ const editors = {
     intervaloSemanas: integerEditor,
     rol: enumEditor,
     nivelAcademico: enumEditor,
+    modalidad: enumEditor,
     estadoClase: enumEditor,
     causaCierre: enumEditor,
     estadoSolicitud: enumEditor,

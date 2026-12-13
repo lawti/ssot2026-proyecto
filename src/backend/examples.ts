@@ -59,7 +59,7 @@ export async function loadExamples(pool: Pool): Promise<number> {
         await create('docentes', {id: martin, rol: 'docente', descripcion: 'Profesor de inglés, preparo exámenes internacionales.',
             disponibilidad: disponibilidad([{dias: [1, 3], desde: 14, hasta: 20}, {dias: [5], desde: 9, hasta: 13}]), direccion: null});
         await create('docentes', {id: laura, rol: 'docente', descripcion: 'Química y álgebra para secundario y CBC.',
-            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}]), direccion: null});
+            disponibilidad: disponibilidad([{dias: semana, desde: 9, hasta: 12}]), direccion: 'Av. Rivadavia 5000, CABA'});
         await create('alumnos', {id: sofia, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: tomas, rol: 'alumno', nivel_academico: 'secundario'});
         await create('alumnos', {id: valentina, rol: 'alumno', nivel_academico: 'universitario'});
@@ -68,6 +68,11 @@ export async function loadExamples(pool: Pool): Promise<number> {
         for (const materia of ['Álgebra', 'Física', 'Inglés', 'Química']) await create('materias', {materia});
         for (const [docente, materia] of [[pia, 'Álgebra'], [pia, 'Física'], [martin, 'Inglés'], [laura, 'Química'], [laura, 'Álgebra']] as const) {
             await create('dictados', {docente, materia});
+        }
+        // cómo da clases cada uno: Pía va a domicilio o da virtual, Martín solo virtual, Laura en su casa o virtual
+        for (const [docente, modalidad] of [[pia, 'a_domicilio'], [pia, 'virtual'], [martin, 'virtual'],
+            [laura, 'en_su_lugar'], [laura, 'virtual']] as const) {
+            await create('modalidades', {docente, modalidad});
         }
 
         // amistades: el par se guarda ordenado, sin importar quién la envió

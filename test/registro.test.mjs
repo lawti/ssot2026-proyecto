@@ -5,6 +5,7 @@ import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerRegistroApi} from '../dist/backend/registro.js';
 import {verifyPassword} from '../dist/backend/credentials.js';
 import {textoBuscable} from '../dist/frontend/texto.js';
+import {esConsultaModalidades} from './helpers/modalidades.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
 const password = 'una-contrasena-larga';
@@ -24,6 +25,12 @@ async function start(t, fail, catalogo = ['Álgebra', 'Física']) {
             statements.push({sql, values});
             const code = fail && sql.startsWith('INSERT') && fail(sql);
             if (code) throw Object.assign(new Error('internal detail'), {code: code === true ? '23505' : code});
+            // lo que ofrece el docente recién insertado, como lo leería la base (modalidades.ts)
+            if (esConsultaModalidades(sql)) {
+                const direccion = insertedAll('docentes')[0]?.direccion ?? null;
+                const filas = insertedAll('modalidades').map(({modalidad}) => ({modalidad, direccion}));
+                return {rows: filas.length ? filas : [{modalidad: null, direccion}], rowCount: Math.max(filas.length, 1)};
+            }
             return {rows: [], rowCount: 1};
         },
         release() {},
@@ -77,6 +84,7 @@ test('the registration form fields come from the SSOT, without what the server a
     assert.deepEqual(names(campos.perfiles.alumno), ['nivel_academico']);
     assert.deepEqual(names(campos.perfiles.docente), ['disponibilidad', 'descripcion', 'direccion']);
     assert.deepEqual(campos.eligenMaterias, ['docente']);
+    assert.deepEqual(campos.eligenModalidades, ['docente']);
     assert.deepEqual(campos.perfiles.alumno[0].constraints.options, ['inicial', 'primario', 'secundario', 'terciario', 'universitario', 'posgrado', 'otro']);
     assert.equal(campos.usuario.at(-1).type, 'password');
 });
@@ -113,6 +121,34 @@ test('a docente can register without availability, description or address yet', 
     assert.equal(inserted('alumnos'), undefined);
     // sin materias elegidas ofrece "Libre" (system.ts), así se lo puede reservar igual (issue #39)
     assert.deepEqual(insertedAll('dictados'), [{docente: inserted('usuarios').id, materia: 'Libre'}]);
+    // sin elegir cómo da clases, ofrece todas las que puede: sin dirección, no en su lugar
+    assert.deepEqual(insertedAll('modalidades').map(({modalidad}) => modalidad), ['a_domicilio', 'virtual']);
+});
+
+test('a docente chooses how they teach; at their place only with an address, and at least one', async t => {
+    const conDireccion = {...docente, perfil: {...docente.perfil, direccion: 'Calle 1'}};
+    const todas = await start(t);
+    assert.equal((await todas.request('/api/registro', 'POST', conDireccion)).status, 201);
+    assert.deepEqual(todas.insertedAll('modalidades').map(({modalidad}) => modalidad), ['en_su_lugar', 'a_domicilio', 'virtual']);
+
+    const elegidas = await start(t);
+    assert.equal((await elegidas.request('/api/registro', 'POST', {...docente, modalidades: ['virtual']})).status, 201);
+    assert.deepEqual(elegidas.insertedAll('modalidades').map(({modalidad}) => modalidad), ['virtual']);
+
+    for (const [cuerpo, mensaje] of [
+        [{...docente, modalidades: ['en_su_lugar']}, /cargala en tus datos/],
+        [{...docente, modalidades: []}, /al menos una/],
+    ]) {
+        const invalido = await start(t);
+        const response = await invalido.request('/api/registro', 'POST', cuerpo);
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, mensaje);
+        assert.equal(invalido.statements.at(-1).sql, 'ROLLBACK');
+    }
+    const alumnoQueElige = await start(t);
+    assert.equal((await alumnoQueElige.request('/api/registro', 'POST', {...alumno, modalidades: ['virtual']})).status, 400);
+    const inventada = await start(t);
+    assert.equal((await inventada.request('/api/registro', 'POST', {...docente, modalidades: ['por carta']})).status, 400);
 });
 
 test('the subject catalog is public and comes complete while it fits the client limit', async t => {
@@ -138,8 +174,11 @@ test('a docente can register with the subjects they teach, in the same transacti
     const {request, statements, inserted, insertedAll} = await start(t);
     const response = await request('/api/registro', 'POST', {...docente, materias: ['Álgebra', 'Física']});
     assert.equal(response.status, 201);
-    assert.deepEqual(statements.map(({sql}) => sql.split(' (')[0]), ['BEGIN', 'INSERT INTO "ssot"."usuarios"',
-        'INSERT INTO "ssot"."docentes"', 'INSERT INTO "ssot"."dictados"', 'INSERT INTO "ssot"."dictados"', 'COMMIT']);
+    // antes de confirmar se verifican las modalidades (modalidades.ts)
+    assert.ok(esConsultaModalidades(statements.at(-2).sql));
+    assert.deepEqual(statements.filter(({sql}) => !esConsultaModalidades(sql)).map(({sql}) => sql.split(' (')[0]), ['BEGIN',
+        'INSERT INTO "ssot"."usuarios"', 'INSERT INTO "ssot"."docentes"', 'INSERT INTO "ssot"."dictados"', 'INSERT INTO "ssot"."dictados"',
+        'INSERT INTO "ssot"."modalidades"', 'INSERT INTO "ssot"."modalidades"', 'COMMIT']);
     const id = inserted('usuarios').id;
     assert.deepEqual(insertedAll('dictados'), [{docente: id, materia: 'Álgebra'}, {docente: id, materia: 'Física'}]);
 });

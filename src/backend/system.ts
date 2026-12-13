@@ -214,7 +214,16 @@ const solicitante = defineRecord(myTypes, {
     estado: {type: 'estadoSolicitante', label: 'Estado', nullable: false},
 });
 
-const ctx3 = withRecords(ctx2, {amistad, dictado, solicitante})
+/* Cómo da clases el docente: una fila por cada forma que ofrece (los valores del tipo modalidad).
+   Ofrece al menos una, y "en su lugar" solo con una dirección cargada: son reglas entre tablas, de la
+   app (modalidades.ts). Al registrarse ofrece todas las que puede, y después lo cambia en su
+   Configuración. El alumno reserva solo de alguna de estas formas. */
+const modalidad = defineRecord(myTypes, {
+    docente: {...extractPk(docentes).id, label: 'Docente', requeridoPorReferido: true},
+    modalidad: {type: 'modalidad', label: 'Modalidad', nullable: false},
+});
+
+const ctx3 = withRecords(ctx2, {amistad, dictado, solicitante, modalidad})
 
 const amistades = defineEntity(ctx3, {
     name: 'amistades',
@@ -235,6 +244,13 @@ const dictados = defineEntity(ctx3, {
         docente: {entity: 'docentes', fields: {docente: 'id'}},
         materia: {entity: 'materias', fields: materias.pk},
     },
+});
+
+const modalidades = defineEntity(ctx3, {
+    name: 'modalidades',
+    record: 'modalidad',
+    pk: ['docente', 'modalidad'],
+    fks: {docente: {entity: 'docentes', fields: {docente: 'id'}}},
 });
 
 const solicitantes = defineEntity(ctx3, {
@@ -419,14 +435,14 @@ export const myRecords = ctx6
 
 export const myEntities = defineEntities({
     usuarios, materias, solicitudes, alumnos, docentes,
-    amistades, dictados, solicitantes, clases, reglas_horarias, participantes, avisos, cancelaciones, ausencias,
+    amistades, dictados, modalidades, solicitantes, clases, reglas_horarias, participantes, avisos, cancelaciones, ausencias,
 })
 
 // Presentation is app-owned metadata; browsers receive it through the API.
 export const entityLabels = {
     usuarios: 'Usuarios', materias: 'Materias', solicitudes: 'Solicitudes de materia',
     alumnos: 'Alumnos', docentes: 'Docentes', amistades: 'Amistades',
-    dictados: 'Materias que ofrece cada docente', solicitantes: 'Solicitantes',
+    dictados: 'Materias que ofrece cada docente', modalidades: 'Cómo da clases cada docente', solicitantes: 'Solicitantes',
     clases: 'Clases', reglas_horarias: 'Reglas horarias', participantes: 'Participantes',
     avisos: 'Avisos de clases',
     cancelaciones: 'Repeticiones canceladas',
@@ -462,6 +478,7 @@ export const sqlMapping = {
     estadoSolicitante: sqlTypes.text,
     estadoParticipante: sqlTypes.text,
     motivoAviso: sqlTypes.text,
+    modalidad: sqlTypes.text,
     fecha: sqlTypes.date,
     hora: sqlTypes.time,
     instante: sqlTypes.timestampWithTimeZone,

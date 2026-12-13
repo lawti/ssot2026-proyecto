@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import {createAuthentication} from '../dist/backend/auth.js';
+import {completarModalidades} from '../dist/backend/modalidades.js';
 import {registerPerfilApi} from '../dist/backend/perfil.js';
 import {withTestDatabase} from './helpers/database.mjs';
 
@@ -26,6 +27,8 @@ test('PostgreSQL: each user corrects their own personal data with the SSOT field
         await pool.query('INSERT INTO ssot.docentes (id, rol, disponibilidad, descripcion, direccion) VALUES ($1, $2, $3, NULL, NULL)',
             [docente.id, docente.rol, '1'.repeat(336)]);
 
+        // lo que hace el arranque: los docentes ofrecen todas las modalidades que pueden (modalidades.ts)
+        await completarModalidades(pool);
         const app = express();
         const auth = createAuthentication(pool, secret);
         registerPerfilApi(app, pool, auth);

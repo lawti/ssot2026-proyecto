@@ -11,6 +11,7 @@ import {leerBusqueda, leerLimite, sqlCoincideNombre, sqlOrdenPorNombre} from './
 import {browsing} from './browsing.js';
 import {readUsername} from './credentials.js';
 import {leerMaterias} from './materias.js';
+import {leerModalidades, modalidadDeReserva, modalidadesDe, sqlOfreceAlguna} from './modalidades.js';
 import {appTypeBehaviours, appTypeDefs, diasPorSemana, minutosPorSlot, slotsPorDia, slotsPorSemana, zonaHoraria} from './value-types.js';
 import type {AmistadesDisponiblesResponse, ConfiguracionBusquedaHorario, EstadoAmistad, DocenteReservaResponse, DocentesBusquedaHorarioResponse, DuracionClaseConfig, InvitacionClase, InvitacionesClaseResponse, PeriodicidadClase, RespuestaInvitacionClase, ReservaClaseResponse} from './browser-contract.js';
 import type {DocentesBusquedaResponse, StoredRow} from './api-contract.js';
@@ -177,6 +178,9 @@ function leerRepeticiones(value: unknown): bigint | null {
 // en la query string una sola materia llega como texto y varias como lista; la regla es la común
 const materiasDeConsulta = (value: unknown): string[] =>
     leerMaterias(value === undefined ? [] : typeof value === 'string' ? [value] : value);
+// lo mismo con las modalidades: ninguna es "cualquiera"
+const modalidadesDeConsulta = (value: unknown) =>
+    leerModalidades(value === undefined ? [] : typeof value === 'string' ? [value] : value);
 
 // un posInteger del SSOT que llega en JSON
 function leerEnteroPositivoJson(value: unknown, mensaje: string): number {
@@ -603,15 +607,18 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         // el nombre de usuario se lee con la misma regla con que se guarda (transform 'username')
         const usuario = readUsername(req.params['usuario']);
         const {rows} = await pool.query<DocenteReservaRow>(
-            `SELECT docente.${docentes.column('direccion')} AS direccion, ` +
+            `SELECT docente.${docentes.column('id')} AS id, docente.${docentes.column('direccion')} AS direccion, ` +
             `docente.${docentes.column('disponibilidad')} AS disponibilidad FROM ${docenteConUsuario} ` +
             `WHERE usuario.${usuarios.column('usuario')} = $1`,
             [usuario],
         );
         if (!rows[0]) throw new ApiFailure(404, 'No se encontró ese docente.');
+        // lo que se le puede pedir: "en su lugar" solo si tiene dirección (modalidades.ts)
+        const {modalidades, tieneDireccion} = await modalidadesDe(pool, rows[0].id);
         res.json({
-            tieneDireccion: Boolean(rows[0].direccion?.trim()),
+            tieneDireccion,
             disponibilidad: rows[0].disponibilidad,
+            modalidades: modalidades.filter(modalidad => modalidad !== 'en_su_lugar' || tieneDireccion),
         } satisfies DocenteReservaResponse);
     });
     router.post('/reservas', async (req, res) => {
@@ -623,10 +630,15 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             transactionStarted = true;
             const docente = await validarDisponibilidadReserva(client, reserva);
 
-            /* presencial sin dirección: es en el lugar del docente, que la pone al aceptar
-               (ubicacionSegunModalidad). Hace falta que tenga una, pero no se copia todavía. */
-            if (reserva.clase.presencial === true && reserva.clase.ubicacion === null && !docente.direccion?.trim()) {
+            /* Se reserva de una forma que el docente ofrece (modalidades.ts). Presencial sin dirección
+               es en su lugar: la pone al aceptar (ubicacionSegunModalidad), y hace falta que tenga una. */
+            const ofrecidas = await modalidadesDe(client, docente.id);
+            const pedida = modalidadDeReserva(reserva.clase);
+            if (pedida === 'en_su_lugar' && !ofrecidas.tieneDireccion) {
                 throw new ApiFailure(409, 'El docente no tiene una dirección cargada. Elegí otra ubicación.');
+            }
+            if (!ofrecidas.modalidades.includes(pedida)) {
+                throw new ApiFailure(409, 'Ese docente no da clases de esa forma. Elegí otra modalidad.');
             }
             // la clase la valida el SSOT (tipos y ubicacionSegunModalidad), con problemas por campo
             const clase = await prepareEntityWrite(claseEntity, {
@@ -784,6 +796,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
         const disponibilidad = leerDisponibilidad(req.query['disponibilidad']);
         const duracion = leerDuracion(req.query['duracion']);
         const materias = materiasDeConsulta(req.query['materia']);
+        const modalidades = modalidadesDeConsulta(req.query['modalidad']);
         const intervalo = leerIntervalo(req.query['intervaloSemanas']);
         const repeticiones = leerRepeticiones(req.query['repeticiones']);
         // opcional: solo ese docente, para reservar desde su perfil sin calcular todos los demás
@@ -812,7 +825,9 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `WHERE ${disponibilidadDocente} IS NOT NULL AND bit_count(${interseccion}) > 0 ` +
             `AND ($4::text IS NULL OR ${nombreUsuario} = $4::text) ` +
             `AND (cardinality($3::text[]) = 0 OR EXISTS (` +
-            `SELECT 1 FROM ${dictadosDelDocente} AND ${dictadoMateria} = ANY($3::text[])))` +
+            `SELECT 1 FROM ${dictadosDelDocente} AND ${dictadoMateria} = ANY($3::text[]))) ` +
+            // de alguna de las formas pedidas (modalidades.ts)
+            `AND (cardinality($5::text[]) = 0 OR ${sqlOfreceAlguna('docente', '$5')})` +
             `), clasificados AS (` +
             `SELECT candidato.*, ` +
             `(SELECT count(*) FROM generate_series(0, ${slotsPorSemana} - $2::integer) AS inicio(slot) ` +
@@ -831,7 +846,7 @@ export function registerDocenteSearchApi(app: Express, pool: Pick<Pool, 'query' 
             `LEAST(maximo_tramo_bloques, $2::integer) * ${duracionClaseConfig.pasoMinutos} AS "duracionDisponibleMinutos" ` +
             `FROM clasificados ORDER BY cantidad_bloques_completos DESC, maximo_tramo_bloques DESC, ` +
             `total_bloques DESC, apellido, nombre, usuario`,
-            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias, soloDocente],
+            [disponibilidad, duracion / duracionClaseConfig.pasoMinutos, materias, soloDocente, modalidades],
         );
         const idsDocentes = rows.map(row => row.idDocente);
         const reglasAceptadas = idsDocentes.length ? await pool.query<ReglaClaseRow>(

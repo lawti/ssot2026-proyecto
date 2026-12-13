@@ -6,6 +6,7 @@ import test from 'node:test';
 import express from 'express';
 import {Temporal} from '@js-temporal/polyfill';
 import {createAuthentication} from '../dist/backend/auth.js';
+import {completarModalidades} from '../dist/backend/modalidades.js';
 import {registerDocenteSearchApi} from '../dist/backend/busqueda-docentes.js';
 import {registerDocenteClassesApi} from '../dist/backend/clases-docentes.js';
 import {registerAlumnoClassesApi} from '../dist/backend/clases-alumnos.js';
@@ -72,6 +73,8 @@ test('PostgreSQL: a student skips one date or a range, nobody left cancels the d
             await pool.query(`INSERT INTO ssot.participantes (clase, alumno, estado) VALUES ($1, $2, 'aceptado')`, [algebra, alumno.id]);
         }
 
+        // lo que hace el arranque: los docentes ofrecen todas las modalidades que pueden (modalidades.ts)
+        await completarModalidades(pool);
         const app = express();
         const auth = createAuthentication(pool, secret);
         registerAlumnoClassesApi(app, pool, auth);

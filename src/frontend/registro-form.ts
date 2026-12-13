@@ -14,6 +14,7 @@ import {element} from './dom.js';
 import {messageOf} from './messages.js';
 import {createValueField} from './value-field.js';
 import {crearSelectorMaterias} from './selector-materias.js';
+import {crearSelectorModalidades, todasLasModalidades} from './modalidades.js';
 import {registroMaterias} from './api.js';
 
 type Campo = {column: EntityInputColumn; field: HTMLElement; error: HTMLElement; read: () => EntityRow[string] | undefined};
@@ -94,8 +95,23 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
         const esHorario = (column: EntityInputColumn) => column.type === 'disponibilidad';
         const horarios = campos.perfiles[rol].filter(esHorario).map(column => crearHorario(column, grupoHorarios));
         const eligeMaterias = campos.eligenMaterias.includes(rol);
-        return {rol, radio, grupo, grupoHorarios, horarios, eligeMaterias,
-            campos: crearCampos(campos.perfiles[rol].filter(column => !esHorario(column)), grupo),
+        const camposPerfil = crearCampos(campos.perfiles[rol].filter(column => !esHorario(column)), grupo);
+        /* cómo da clases: de entrada todas, y "en mi dirección" en cuanto escribe una (modalidades.ts).
+           Va después de sus datos, que tienen la dirección. */
+        let modalidades: ReturnType<typeof crearSelectorModalidades> | undefined;
+        if (campos.eligenModalidades.includes(rol)) {
+            modalidades = crearSelectorModalidades(`registro-${rol}-modalidad`);
+            const direccion = camposPerfil.find(campo => campo.column.name === 'direccion');
+            const tieneDireccion = (): boolean => {
+                const valor = direccion?.read();
+                return typeof valor === 'string' && !!valor.trim();
+            };
+            modalidades.reiniciar(todasLasModalidades, tieneDireccion(), true);
+            direccion?.field.addEventListener('input', () => modalidades!.ponerDireccion(tieneDireccion()));
+            grupo.append(modalidades.elemento);
+        }
+        return {rol, radio, grupo, grupoHorarios, horarios, eligeMaterias, modalidades,
+            campos: camposPerfil,
             // los pasos de este rol, en orden: los optativos solo si tiene algo que cargar en ellos
             pasos: pasos.filter(paso => paso === 'datos' || (paso === 'horarios' ? horarios.length > 0 : eligeMaterias))};
     });
@@ -191,9 +207,10 @@ export function createRegistroForm(campos: RegistroCampos, form: HTMLFormElement
     return {
         valid: datosValidos,
         read: (): RegistroRequest => {
-            const {rol, campos, horarios, eligeMaterias} = elegido()!;
+            const {rol, campos, horarios, eligeMaterias, modalidades} = elegido()!;
             const elegidas = eligeMaterias ? materias.elegidas() : [];
-            return {rol, usuario: leer(usuario), perfil: {...leer(campos), ...leer(horarios)}, ...(elegidas.length ? {materias: elegidas} : {})};
+            return {rol, usuario: leer(usuario), perfil: {...leer(campos), ...leer(horarios)}, ...(elegidas.length ? {materias: elegidas} : {}),
+                ...(modalidades ? {modalidades: modalidades.elegidas()} : {})};
         },
         // los nombres de usuario y de perfil no se repiten, así que cada problema tiene un solo lugar
         problems: (problems: readonly Problem[]): boolean => {
