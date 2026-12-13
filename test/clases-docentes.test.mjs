@@ -99,6 +99,7 @@ test('teacher requests list contains only pending classes owned by that teacher 
    consulta de choques); `reglasPropias` las de la clase que se acepta. */
 async function aceptarSolicitud(t, guardada, cuerpo, {
     participantes = {c1: [{alumno: 'a1', estado: 'aceptado'}]}, reglasPropias = [], otras = [], alLeerParticipantes,
+    direccionDocente = null,
 } = {}) {
     const operations = [];
     const activos = structuredClone(participantes);
@@ -115,6 +116,7 @@ async function aceptarSolicitud(t, guardada, cuerpo, {
             }
             if (sql.includes('FOR UPDATE OF alumno')) return {rows: values[0].map(id => ({id})), rowCount: values[0].length};
             if (sql.startsWith('SELECT "docente", "materia"')) return {rows: guardada ? [guardada] : [], rowCount: guardada ? 1 : 0};
+            if (sql.startsWith('SELECT "direccion" AS direccion FROM "ssot"."docentes"')) return {rows: [{direccion: direccionDocente}], rowCount: 1};
             if (sql.startsWith('UPDATE "ssot"."clases" SET "estado" = $1, "ubicacion"')) return {rows: [], rowCount: 1};
             if (sql.includes('FROM "ssot"."participantes" AS participante JOIN "ssot"."clases" AS clase')) {
                 return {rows: otras, rowCount: otras.length};
@@ -295,6 +297,27 @@ test('a virtual class is accepted only with a valid URL, validated by the SSOT',
     assert.equal(conUrl.response.status, 204);
     assert.deepEqual(conUrl.operations.find(({sql}) => sql.startsWith('UPDATE')).values,
         ['aceptada', 'https://meet.ejemplo.com/algebra', 'c1']);
+});
+
+test('a class at the teacher place takes the teacher address at acceptance, not before', async t => {
+    const enSuLugar = {...presencial, ubicacion: null};
+    // la dirección de hoy del docente, aunque al reservar tuviera otra
+    const aceptada = await aceptarSolicitud(t, enSuLugar, {}, {direccionDocente: 'Av. Nueva 100'});
+    assert.equal(aceptada.response.status, 204);
+    const lectura = aceptada.operations.find(({sql}) => sql.startsWith('SELECT "direccion" AS direccion FROM "ssot"."docentes"'));
+    assert.deepEqual(lectura.values, ['docente-1']);
+    assert.deepEqual(aceptada.operations.find(({sql}) => sql.startsWith('UPDATE')).values, ['aceptada', 'Av. Nueva 100', 'c1']);
+
+    // sin dirección cargada no la puede aceptar, y no cambia nada
+    const sinDireccion = await aceptarSolicitud(t, enSuLugar, {}, {direccionDocente: '  '});
+    assert.equal(sinDireccion.response.status, 409);
+    assert.match((await sinDireccion.response.json()).error, /cargá tu dirección/);
+    assert.ok(!sinDireccion.operations.some(({sql}) => sql.startsWith('UPDATE')));
+    assert.equal(sinDireccion.operations.at(-1).sql, 'ROLLBACK');
+
+    // con una dirección propia del alumno, no se lee la del docente
+    const propia = await aceptarSolicitud(t, presencial);
+    assert.ok(!propia.operations.some(({sql}) => sql.includes('FROM "ssot"."docentes"')));
 });
 
 test('the URL is only given when accepting', async t => {

@@ -633,6 +633,9 @@ export function createDocenteWorkspace(
                         } else modalidad.append(document.createTextNode(clase.ubicacion));
                     } catch { modalidad.append(document.createTextNode(clase.ubicacion)); }
                 } else modalidad.append(document.createTextNode(clase.ubicacion));
+            } else if (clase.presencial) {
+                // en su lugar: su dirección entra a la clase al aceptarla
+                modalidad.append(document.createTextNode('En tu dirección'));
             }
             fila.append(modalidad);
 

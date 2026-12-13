@@ -254,8 +254,11 @@ const clase = defineRecord(myTypes, {
     id: {type: 'text', nullable: false, writable: false as const, visible: false as const, onCreate: 'uuid' as const},
     ...extractPk(dictados),
     presencial: {type: 'boolean', label: 'Presencial', nullable: false},
+    /* Vacía mientras la clase está pendiente si la pone el docente al aceptarla: la URL de una
+       virtual, o su dirección de ese momento si la presencial es en su lugar. Así la dirección del
+       docente no se copia antes del acuerdo, y si se muda mientras tanto vale la nueva. */
     ubicacion: {type: 'text', label: 'Ubicación', nullable: true, isName: true,
-        description: 'dirección si es presencial, URL si es virtual; se completa al aceptar una clase virtual'},
+        description: 'dirección si es presencial, URL si es virtual; vacía mientras está pendiente si la pone el docente al aceptar'},
     // lo maneja el docente: acepta, rechaza o cancela. Una clase confirmada es una aceptada
     estado: {type: 'estadoClase', label: 'Estado', nullable: false},
     motivo_cancelacion: {type: 'text', label: 'Motivo de cancelación', nullable: true, maxLength: 200},

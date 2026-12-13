@@ -1,5 +1,6 @@
-/* La dirección del docente es un dato personal: el alumno la ve recién cuando el docente acepta la
-   clase. Una dirección que puso el alumno la ve siempre. Contra PostgreSQL, de punta a punta. */
+/* La dirección del docente es un dato personal: entra a la clase recién cuando el docente la acepta,
+   y es la que tiene en ese momento. Una dirección que puso el alumno la ve siempre. Contra
+   PostgreSQL, de punta a punta. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
@@ -67,25 +68,33 @@ test('PostgreSQL: the teacher address reaches the student only once the class is
             assert.equal(JSON.parse(textoDatos).tieneDireccion, true);
             assert.ok(!textoDatos.includes(direccion));
 
-            const enLoDelDocente = await reservar('18:00', {ubicacion: null, enLugarDelDocente: true});
-            assert.equal(enLoDelDocente.status, 201, await enLoDelDocente.clone().text());
-            const {clase} = await enLoDelDocente.json();
+            // presencial sin dirección: en el lugar del docente
+            const enSuLugar = await reservar('18:00', {ubicacion: null});
+            assert.equal(enSuLugar.status, 201, await enSuLugar.clone().text());
+            const {clase} = await enSuLugar.json();
             const propia = await reservar('19:00', {ubicacion: 'Mi casa 1'});
             assert.equal(propia.status, 201, await propia.clone().text());
 
-            // pendiente: la dirección del docente no le llega; la propia, sí
+            // pendiente: la dirección del docente no está en la clase; la propia, sí
+            const ubicacionGuardada = async () =>
+                (await pool.query('SELECT ubicacion FROM ssot.clases WHERE id = $1', [clase])).rows[0].ubicacion;
+            assert.equal(await ubicacionGuardada(), null);
             const pendientes = await clasesDelAlumno();
             assert.ok(!pendientes.includes(direccion));
             assert.equal(JSON.parse(pendientes).clases.find(({id}) => id === clase).ubicacion, null);
             assert.ok(pendientes.includes('Mi casa 1'));
-            // la docente sí ve dónde es la clase que le piden
             const solicitudes = await (await request('/api/docentes/clases/solicitudes', docente.usuario)).json();
-            assert.equal(solicitudes.clases.find(({id}) => id === clase).ubicacion, direccion);
+            assert.equal(solicitudes.clases.find(({id}) => id === clase).ubicacion, null);
 
-            // aceptada: ahora el alumno la ve
+            // la docente se muda antes de aceptar: vale la dirección nueva, y la vieja no aparece nunca
+            const nueva = 'Calle Nueva 100';
+            await pool.query('UPDATE ssot.docentes SET direccion = $1 WHERE id = $2', [nueva, docente.id]);
             const aceptar = await request(`/api/docentes/clases/solicitudes/${clase}`, docente.usuario, 'PUT', {decision: 'aceptar'});
             assert.equal(aceptar.status, 204, await aceptar.clone().text());
-            assert.equal(JSON.parse(await clasesDelAlumno()).clases.find(({id}) => id === clase).ubicacion, direccion);
+            assert.equal(await ubicacionGuardada(), nueva);
+            const aceptadas = await clasesDelAlumno();
+            assert.equal(JSON.parse(aceptadas).clases.find(({id}) => id === clase).ubicacion, nueva);
+            assert.ok(!aceptadas.includes(direccion));
         } finally {
             await new Promise(resolve => server.close(resolve));
         }

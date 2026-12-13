@@ -16,6 +16,7 @@ import {myContext, myEntities} from './system.js';
 
 const clases = entitySql('clases');
 const alumnos = entitySql('alumnos');
+const docentes = entitySql('docentes');
 const usuarios = entitySql('usuarios');
 const participantes = entitySql('participantes');
 const reglas = entitySql('reglas_horarias');
@@ -346,8 +347,9 @@ export function registerDocenteClassesApi(
                     (await participantesActivos(client, clase)).flatMap(({alumno, estado}) => estado === 'aceptado' ? [alumno] : []);
                 const candidatos = await leerAceptados();
                 await bloquearAlumnos(client, candidatos);
-                /* La clase aceptada la valida el SSOT, como cualquier escritura: una virtual necesita
-                   su URL (ubicacionSegunModalidad). Se parte de la fila guardada, con la URL nueva si vino. */
+                /* La clase aceptada la valida el SSOT, como cualquier escritura: ya necesita su
+                   ubicación (ubicacionSegunModalidad). Se parte de la fila guardada, con la URL nueva
+                   si vino, o con la dirección del docente si la presencial es en su lugar. */
                 const campos = (['docente', 'materia', 'presencial', 'ubicacion', 'estado', 'motivo_cancelacion'] as const)
                     .map(campo => clases.column(campo)).join(', ');
                 const {rows} = await client.query<Record<string, unknown>>(
@@ -362,12 +364,25 @@ export function registerDocenteClassesApi(
                 if (aceptados.some(alumno => !candidatos.includes(alumno))) {
                     throw new ApiFailure(409, 'La solicitud cambió mientras la aceptabas. Volvé a intentar.');
                 }
+                let ubicacion = body['ubicacion'];
+                if (ubicacion === undefined && guardada['presencial'] === true && guardada['ubicacion'] === null) {
+                    // en su lugar: su dirección de hoy queda como la acordada
+                    const {rows: [suya]} = await client.query<{direccion: string | null}>(
+                        `SELECT ${docentes.column('direccion')} AS direccion FROM ${docentes.table} ` +
+                        `WHERE ${docentes.column('id')} = $1`,
+                        [docente],
+                    );
+                    ubicacion = suya?.direccion?.trim() || undefined;
+                    if (ubicacion === undefined) {
+                        throw new ApiFailure(409, 'La clase es en tu lugar: cargá tu dirección en Configuración, Datos personales, para aceptarla.');
+                    }
+                }
                 const aceptada = await prepareEntityWrite(claseEntity, {
                     ...guardada,
                     estado: decision,
                     motivo_cancelacion: null,
                     causa_cierre: null,
-                    ...(body['ubicacion'] === undefined ? {} : {ubicacion: body['ubicacion']}),
+                    ...(ubicacion === undefined ? {} : {ubicacion}),
                 }, 'update');
                 await client.query(
                     `UPDATE ${clases.table} SET ${clases.column('estado')} = $1, ${clases.column('ubicacion')} = $2, ` +
